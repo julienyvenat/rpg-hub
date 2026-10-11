@@ -14,6 +14,9 @@ from starlette.responses import JSONResponse
 from rpg_hub.config import Settings
 from rpg_hub.core.accounts import AccountError, Accounts, csrf
 
+HTTP_CODES={400:"bad_request",401:"unauthorized",403:"forbidden",404:"not_found",
+            409:"conflict",422:"validation_error",429:"rate_limited",500:"internal_error",503:"service_unavailable"}
+
 
 def normalize_username(value):
     value=unicodedata.normalize("NFKC",value).strip().casefold()
@@ -68,8 +71,8 @@ def create_app(settings=None):
     app.state.accounts=accounts
     app.state.settings=settings
 
-    def error(request,code,status,headers=None):
-        return JSONResponse({"error":{"code":code,"message":code,"details":[]},"request_id":request.state.request_id},status_code=status,headers=headers)
+    def error(request,code,status,headers=None,details=None):
+        return JSONResponse({"error":{"code":code,"message":code,"details":details or []},"request_id":request.state.request_id},status_code=status,headers=headers)
 
     @app.middleware("http")
     async def correlate(request,call_next):
@@ -92,15 +95,17 @@ def create_app(settings=None):
     @app.exception_handler(AccountError)
     async def account_error(request,exc):
         headers={"Retry-After":"900"} if exc.status==429 else None
-        return error(request,exc.code,exc.status,headers)
+        code=HTTP_CODES.get(exc.status,"bad_request")
+        details=[{"code":exc.code}] if exc.code!=code else []
+        return error(request,code,exc.status,headers,details)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request,exc):
-        return error(request,"invalid_request",422)
+        return error(request,"validation_error",422)
 
     @app.exception_handler(HTTPException)
     async def http_error(request,exc):
-        return error(request,"not_found" if exc.status_code==404 else "request_failed",exc.status_code,exc.headers)
+        return error(request,HTTP_CODES.get(exc.status_code,"bad_request"),exc.status_code,exc.headers)
 
     def origin(request:Request):
         if request.headers.get("Origin")!=settings.origin:
@@ -117,7 +122,7 @@ def create_app(settings=None):
 
     @app.get("/healthz")
     def health():
-        return {"status":"ok"}
+        return {"status":"ok","service":"rpg-hub"}
 
     @app.post("/api/v1/auth/register",dependencies=[Depends(origin)],status_code=201)
     def register(body:Registration,request:Request):

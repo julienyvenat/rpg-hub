@@ -1,5 +1,6 @@
 import argparse
 from getpass import getpass
+import sys
 
 from rpg_hub.config import Settings
 
@@ -20,8 +21,11 @@ def main():
         uvicorn.run(create_app(),host=args.host,port=args.port,log_config=LOG_CONFIG,access_log=False,proxy_headers=False)
         return
     from rpg_hub.api.app import Credentials, create_app
-    app=create_app(Settings.from_env())
+    if not sys.stdin.isatty() or not sys.stderr.isatty():
+        raise SystemExit("Bootstrap requires a private interactive terminal")
+    app=None
     try:
+        app=create_app(Settings.from_env())
         username=input("Username: ")
         password=getpass("Password: ")
         confirmation=getpass("Confirm password: ")
@@ -30,8 +34,11 @@ def main():
         values=Credentials(username=username,password=password)
         user=app.state.accounts.bootstrap(values.username,values.password)
         print("Created: "+user.id)
+    except Exception:
+        raise SystemExit("Admin creation failed: check account input and configuration") from None
     finally:
-        app.state.accounts.close()
+        if app is not None:
+            app.state.accounts.close()
 
 
 if __name__=="__main__":

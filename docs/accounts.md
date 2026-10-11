@@ -9,6 +9,8 @@ le cookie production reste `__Host-rpg-session`, Secure, HttpOnly, host-only.
 Créer le premier administrateur via `.venv/bin/rpg-hub bootstrap-admin` :
 username sur entrée standard, mot de passe et confirmation via getpass ;
 aucun secret en argument ou sortie. Un second bootstrap est refusé.
+Un terminal interactif privé est obligatoire ; la validation ne renvoie
+jamais l'exception brute ni le mot de passe saisi.
 Inscription publique désactivée par défaut. L'administrateur connecté crée
 une invitation avec Origin exact et X-CSRF-Token, et remet manuellement le
 token à son destinataire. Pas d'envoi mail ni communication automatique.

@@ -151,15 +151,16 @@ def test_rate_limit_persists_and_is_atomic(app):
 def test_invalid_login_reset_requests_validation_and_error_correlation(client,app):
     admin(app)
     assert login(client,"missing").status_code==401
-    assert login(client,password="Incorrect-private-password").json()["error"]["code"]=="invalid_credentials"
+    incorrect=login(client,password="Incorrect-private-password").json()["error"]
+    assert incorrect["code"]=="unauthorized" and incorrect["details"]==[{"code":"invalid_credentials"}]
     known=client.post("/api/v1/auth/reset-requests",headers={"Origin":ORIGIN},json={"username":"admin"})
     unknown=client.post("/api/v1/auth/reset-requests",headers={"Origin":ORIGIN},json={"username":"missing"})
     assert known.status_code==unknown.status_code==202 and known.json()==unknown.json()
     response=client.post("/api/v1/auth/login",headers={"Origin":ORIGIN,"X-Request-ID":"21b3acb1-e015-439f-8f07-55c7c90fdf4a"},json={"username":"admin","password":"SECRET"})
-    assert response.status_code==422 and "SECRET" not in response.text
+    assert response.status_code==422 and response.json()["error"]["code"]=="validation_error" and "SECRET" not in response.text
     assert response.json()["request_id"]==response.headers["x-request-id"]
     assert client.get("/missing").json()["error"]["code"]=="not_found"
-    assert client.get("/healthz").json()=={"status":"ok"}
+    assert client.get("/healthz").json()=={"status":"ok","service":"rpg-hub"}
     assert "/api/v1/auth/login" in client.get("/api/openapi.json").json()["paths"]
 
 
@@ -218,3 +219,31 @@ def test_cli_serve_config_and_revoked_admin_transaction(app,monkeypatch):
     main()
     assert captured[0][0]==(app,)
     assert captured[0][1]["port"]==8123 and captured[0][1]["proxy_headers"] is False and captured[0][1]["access_log"] is False
+
+
+@pytest.mark.parametrize("username,password",[("admin","SECRET"),("admin","SECRET"*30),("invalid/user","SECRET-long-password")])
+def test_bootstrap_validation_never_prints_password(app,monkeypatch,capsys,username,password):
+    import sys
+    import rpg_hub.api.app as api
+    import rpg_hub.cli as cli
+    monkeypatch.setattr(api,"create_app",lambda *args:app)
+    monkeypatch.setattr(sys,"argv",["rpg-hub","bootstrap-admin"])
+    monkeypatch.setattr(sys.stdin,"isatty",lambda:True)
+    monkeypatch.setattr(sys.stderr,"isatty",lambda:True)
+    monkeypatch.setattr("builtins.input",lambda *args:username)
+    monkeypatch.setattr(cli,"getpass",lambda *args:password)
+    with pytest.raises(SystemExit) as caught:
+        cli.main()
+    captured=capsys.readouterr()
+    assert "SECRET" not in str(caught.value)+captured.out+captured.err
+    assert str(caught.value)=="Admin creation failed: check account input and configuration"
+    assert caught.value.__suppress_context__
+
+
+def test_bootstrap_without_private_terminal_rejected(monkeypatch):
+    import sys
+    from rpg_hub.cli import main
+    monkeypatch.setattr(sys,"argv",["rpg-hub","bootstrap-admin"])
+    monkeypatch.setattr(sys.stdin,"isatty",lambda:False)
+    with pytest.raises(SystemExit,match="private interactive terminal"):
+        main()
