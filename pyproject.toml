@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rpg-hub"
+version = "0.1.0"
+description = "Comptes, campagnes et identité de la plateforme RPG"
+requires-python = ">=3.10"
+dependencies = ["fastapi>=0.115,<1", "sqlmodel>=0.0.22,<1", "uvicorn>=0.30,<1", "argon2-cffi>=23.1,<26", "httpx>=0.27,<1"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+
+[project.scripts]
+rpg-hub = "rpg_hub.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["rpg_hub*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

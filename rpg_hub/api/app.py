@@ -1,0 +1,173 @@
+from contextlib import asynccontextmanager
+import logging
+import re
+import time
+import unicodedata
+from uuid import UUID, uuid4
+
+from fastapi import Depends, FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from starlette.exceptions import HTTPException
+from starlette.responses import JSONResponse
+
+from rpg_hub.config import Settings
+from rpg_hub.core.accounts import AccountError, Accounts, csrf
+
+
+def normalize_username(value):
+    value=unicodedata.normalize("NFKC",value).strip().casefold()
+    if not re.fullmatch(r"[a-z0-9_.-]{3,64}",value):
+        raise ValueError("Invalid username")
+    return value
+
+
+class Input(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+
+
+class Credentials(Input):
+    username: str = Field(max_length=128)
+    password: str = Field(min_length=12,max_length=128)
+    _username=field_validator("username")(normalize_username)
+
+
+class Registration(Credentials):
+    invitation: str | None = Field(default=None,min_length=20,max_length=128)
+
+
+class Reset(Input):
+    token: str = Field(min_length=20,max_length=128)
+    password: str = Field(min_length=12,max_length=128)
+
+
+class ResetRequest(Input):
+    username: str = Field(max_length=128)
+    _username=field_validator("username")(normalize_username)
+
+
+class AdminReset(Input):
+    user_id: str = Field(pattern=r"^user/[0-9a-f-]{36}$")
+
+
+def user_view(user):
+    return {"id":user.id,"username":user.username,"role":user.global_role}
+
+
+def create_app(settings=None):
+    settings=settings or Settings.from_env()
+    settings.data_dir.mkdir(parents=True,exist_ok=True)
+    if settings.data_dir.is_symlink():
+        raise ValueError("Invalid hub data directory")
+    accounts=Accounts(settings.database_url,registration=settings.registration)
+    @asynccontextmanager
+    async def lifespan(app):
+        yield
+        accounts.close()
+    app=FastAPI(title="RPG Hub",version="0.1.0",docs_url="/api/docs",openapi_url="/api/openapi.json",lifespan=lifespan)
+    app.state.accounts=accounts
+    app.state.settings=settings
+
+    def error(request,code,status,headers=None):
+        return JSONResponse({"error":{"code":code,"message":code,"details":[]},"request_id":request.state.request_id},status_code=status,headers=headers)
+
+    @app.middleware("http")
+    async def correlate(request,call_next):
+        value=request.headers.get("X-Request-ID","")
+        try:
+            ident=str(UUID(value))
+        except ValueError:
+            ident=str(uuid4())
+        request.state.request_id=ident
+        start=time.monotonic()
+        try:
+            response=await call_next(request)
+        except Exception:
+            response=error(request,"internal_error",500)
+        response.headers["X-Request-ID"]=ident
+        logging.getLogger("rpg.hub").info("http_request",extra={"event":"http_request","request_id":ident,
+            "method":request.method,"status":response.status_code,"duration_ms":round((time.monotonic()-start)*1000,2)})
+        return response
+
+    @app.exception_handler(AccountError)
+    async def account_error(request,exc):
+        headers={"Retry-After":"900"} if exc.status==429 else None
+        return error(request,exc.code,exc.status,headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request,exc):
+        return error(request,"invalid_request",422)
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request,exc):
+        return error(request,"not_found" if exc.status_code==404 else "request_failed",exc.status_code,exc.headers)
+
+    def origin(request:Request):
+        if request.headers.get("Origin")!=settings.origin:
+            raise AccountError("origin_invalid",403)
+
+    def current(request:Request):
+        return accounts.authenticate(request.cookies.get(settings.cookie_name))[0]
+
+    def mutation(request:Request, _:None=Depends(origin)):
+        return accounts.mutation(request.cookies.get(settings.cookie_name),request.headers.get("X-CSRF-Token"))
+
+    def ip(request):
+        return request.client.host if request.client else "unknown"
+
+    @app.get("/healthz")
+    def health():
+        return {"status":"ok"}
+
+    @app.post("/api/v1/auth/register",dependencies=[Depends(origin)],status_code=201)
+    def register(body:Registration,request:Request):
+        accounts.throttle("register",body.username,ip(request))
+        return user_view(accounts.register(body.username,body.password,body.invitation))
+
+    @app.post("/api/v1/auth/login",dependencies=[Depends(origin)])
+    def login(body:Credentials,request:Request,response:Response):
+        user,cookie=accounts.login(body.username,body.password,ip(request))
+        response.set_cookie(settings.cookie_name,cookie,max_age=8*3600,secure=not settings.development,
+                            httponly=True,samesite="lax",path="/")
+        response.headers["Cache-Control"]="no-store"
+        return {"user":user_view(user),"csrf_token":csrf(cookie)}
+
+    @app.get("/api/v1/auth/me")
+    def me(request:Request,response:Response,user=Depends(current)):
+        response.headers["Cache-Control"]="no-store"
+        return {"user":user_view(user),"csrf_token":csrf(request.cookies[settings.cookie_name])}
+
+    @app.post("/api/v1/auth/logout")
+    def logout(request:Request,response:Response,user=Depends(mutation)):
+        accounts.logout(request.cookies[settings.cookie_name])
+        response.delete_cookie(settings.cookie_name,path="/",secure=not settings.development,httponly=True,samesite="lax")
+        return {"status":"ok"}
+
+    @app.post("/api/v1/auth/logout-all")
+    def logout_all(request:Request,user=Depends(mutation)):
+        accounts.logout(request.cookies[settings.cookie_name],global_logout=True)
+        return {"status":"ok"}
+
+    @app.post("/api/v1/auth/reset-requests",dependencies=[Depends(origin)],status_code=202)
+    def reset_request(body:ResetRequest,request:Request):
+        accounts.throttle("reset-request",body.username,ip(request))
+        return {"status":"accepted"}
+
+    @app.post("/api/v1/auth/reset",dependencies=[Depends(origin)])
+    def reset(body:Reset,request:Request):
+        accounts.reset(body.token,body.password,ip(request))
+        return {"status":"ok"}
+
+    @app.post("/api/v1/admin/account-invitations",status_code=201)
+    def invitation(request:Request,response:Response,user=Depends(mutation)):
+        token=accounts.invite(user.id,cookie=request.cookies[settings.cookie_name])
+        response.headers["Cache-Control"]="no-store"
+        return {"token":token}
+
+    @app.post("/api/v1/admin/password-resets",status_code=201)
+    def admin_reset(body:AdminReset,request:Request,response:Response,user=Depends(mutation)):
+        token=accounts.reset_token(user.id,body.user_id,cookie=request.cookies[settings.cookie_name])
+        response.headers["Cache-Control"]="no-store"
+        return {"token":token}
+
+    return app

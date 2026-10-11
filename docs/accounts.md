@@ -1,0 +1,50 @@
+# Comptes et invitations
+
+Installer `python3 -m venv .venv` puis `.venv/bin/python -m pip install -e '.[dev]'`.
+Lancer `.venv/bin/rpg-hub serve`. Santé `/healthz`, API docs `/api/docs`.
+Pour un navigateur local HTTP, activer explicitement `HUB_DEVELOPMENT=true`
+et `HUB_ORIGIN=http://127.0.0.1:8000`. Le cookie de dev porte un autre nom ;
+le cookie production reste `__Host-rpg-session`, Secure, HttpOnly, host-only.
+
+Créer le premier administrateur via `.venv/bin/rpg-hub bootstrap-admin` :
+username sur entrée standard, mot de passe et confirmation via getpass ;
+aucun secret en argument ou sortie. Un second bootstrap est refusé.
+Inscription publique désactivée par défaut. L'administrateur connecté crée
+une invitation avec Origin exact et X-CSRF-Token, et remet manuellement le
+token à son destinataire. Pas d'envoi mail ni communication automatique.
+
+Mots de passe 12–128 caractères, Argon2id (64 MiB, trois passes, quatre lanes).
+Deux calculs de mot de passe simultanés au maximum dans un processus.
+Usernames ASCII normalisés NFKC/casefold, 3–64 caractères alphanumériques,
+point, tiret, underscore. Aucune migration AIGM effectuée ; vérification de
+hashes bcrypt historiques éventuels relève d'une migration ultérieure.
+
+Les cookies et tokens invitation/reset sont aléatoires 256 bits ; seul SHA-256
+est conservé. Sessions huit heures ; invitations deux jours ; reset trente
+minutes. CSRF dérivé par HMAC du cookie opaque avec contexte fixe, puis haché
+en base ; `/auth/me` retrouve le CSRF sans stocker de secret réutilisable en
+clair. Chaque mutation par cookie contrôle Origin et CSRF. Invitations/reset
+administratifs revérifient la session et le compte sous le verrou transactionnel.
+
+Une invitation n'est consommée qu'une fois, atomiquement avec la création du
+compte. Le reset administratif exige un utilisateur courant admin, est rendu
+une fois en réponse no-store ; un reset plus récent invalide les liens précédents.
+La consommation d'un reset change le hash et révoque toutes les sessions.
+`/auth/reset-requests` rend toujours accepted sans signaler l'existence du
+compte et sans créer de lien public. Une désactivation de compte invalide ses
+sessions et sa connexion. Toutes les erreurs sont génériques et corrélées.
+
+Limites persistantes : dix tentatives par username/action et trente par
+IP/action sur quinze minutes ; compteurs consommés atomiquement avant calcul
+coûteux. L'adresse vient du pair HTTP, sans confiance automatique envers
+X-Forwarded-For. Un reverse proxy nécessite une configuration de confiance
+explicite à l'étape déploiement. Les compteurs périmés sont purgés à l'usage.
+
+SQLite est l'implémentation locale à cette étape. Migrations et validation
+PostgreSQL restent nécessaires avant déploiement (contrat de spec) ; aucune
+bascule de données actuelle. JWT/JWKS/SSO appartiennent à la tâche 03, React
+à 07 et MCP métier à 08. Les routes comptes possèdent déjà les sessions et
+protections utilisées par ces futures intégrations.
+
+Tests : `.venv/bin/python -m pytest -q`. Les fixtures créent uniquement des
+comptes fictifs et des bases temporaires ; aucun compte réel n'est créé.

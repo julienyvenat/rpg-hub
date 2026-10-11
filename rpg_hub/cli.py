@@ -1,0 +1,38 @@
+import argparse
+from getpass import getpass
+
+from rpg_hub.config import Settings
+
+
+def main():
+    parser=argparse.ArgumentParser(prog="rpg-hub")
+    commands=parser.add_subparsers(dest="command",required=True)
+    serve=commands.add_parser("serve")
+    serve.add_argument("--host",default="127.0.0.1")
+    serve.add_argument("--port",type=int,default=8000)
+    commands.add_parser("bootstrap-admin")
+    args=parser.parse_args()
+    if args.command=="serve":
+        import uvicorn
+        from rpg_hub.api.app import create_app
+        from rpg_hub.core.observability import configure_logging, LOG_CONFIG
+        configure_logging()
+        uvicorn.run(create_app(),host=args.host,port=args.port,log_config=LOG_CONFIG,access_log=False,proxy_headers=False)
+        return
+    from rpg_hub.api.app import Credentials, create_app
+    app=create_app(Settings.from_env())
+    try:
+        username=input("Username: ")
+        password=getpass("Password: ")
+        confirmation=getpass("Confirm password: ")
+        if password!=confirmation:
+            raise ValueError("Password confirmation differs")
+        values=Credentials(username=username,password=password)
+        user=app.state.accounts.bootstrap(values.username,values.password)
+        print("Created: "+user.id)
+    finally:
+        app.state.accounts.close()
+
+
+if __name__=="__main__":
+    main()
