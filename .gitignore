@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.sqlite
+*.db
+*.egg-info/
+.env
+var/
+node_modules/
+dist/
+.ai/
+AGENTS.md
+CLAUDE.md
