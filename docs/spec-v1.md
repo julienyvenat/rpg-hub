@@ -3,7 +3,7 @@
 ## Périmètre et décisions
 
 Hub gère comptes, invitations, identité/SSO, campagnes, sessions et journal.
-Frontend **React + TypeScript + Vite**, backend **FastAPI + SQLModel**.
+Frontend **React 19 + TypeScript + Vite + Tailwind**, backend **FastAPI + SQLModel**.
 Les contrats [conventions](../../docs/conventions-inter-services.md) et
 [identité](../../docs/identity-v1.md) sont normatifs. Dépôt local indépendant,
 aucun remote ni push à cette étape.
