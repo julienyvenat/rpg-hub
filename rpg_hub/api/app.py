@@ -175,4 +175,6 @@ def create_app(settings=None):
         response.headers["Cache-Control"]="no-store"
         return {"token":token}
 
+    from rpg_hub.identity.routes import register_identity
+    register_identity(app,accounts,settings,Input,mutation)
     return app

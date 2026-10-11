@@ -1,0 +1,157 @@
+import base64
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+from time import time
+from urllib.parse import parse_qs,urlsplit
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlmodel import Session,select
+
+from rpg_hub.api.app import create_app
+from rpg_hub.config import Settings
+from rpg_hub.core.accounts import AccountError
+from rpg_hub.identity.issuer import SSOCode,SigningKey,ServiceClient
+from rpg_hub.identity.reference import InvalidIdentity,verify_token
+
+ORIGIN='https://hub.test'
+PASSWORD='A-private-long-password'
+
+
+@pytest.fixture
+def setup(tmp_path):
+    app=create_app(Settings(tmp_path,'sqlite:///'+str(tmp_path/'hub.sqlite'),origin=ORIGIN))
+    user=app.state.accounts.bootstrap('admin',PASSWORD)
+    issuer=app.state.issuer
+    issuer.rotate()
+    _,cookie=app.state.accounts.login('admin',PASSWORD,'local')
+    yield app,user,cookie
+    app.state.accounts.close()
+
+
+def verify(app,token,audience):
+    return verify_token(token,app.state.issuer.jwks(),issuer=ORIGIN,audience=audience)
+
+
+def test_rotation_production_claims_private_files(setup):
+    app,user,cookie=setup
+    old=app.state.issuer.user_token(cookie,'rpg-characters')['access_token']
+    claims=verify(app,old,'rpg-characters')
+    assert claims['sub']==user.id and claims['token_use']=='user'
+    assert claims['exp']-claims['iat']==900 and claims['campaigns']=={}
+    assert 'hub:admin' not in claims['scope']
+    app.state.issuer.rotate()
+    assert verify(app,old,'rpg-characters')==claims
+    assert len(app.state.issuer.jwks()['keys'])==2
+    public=app.state.issuer.jwks()
+    assert all(not set(k)&{'d','p','q','dp','dq','qi'} for k in public['keys'])
+    assert all(path.stat().st_mode&0o777==0o600 for path in app.state.issuer.key_dir.glob('*.pem'))
+    with Session(app.state.accounts.engine) as session:
+        record=session.exec(select(SigningKey).where(SigningKey.active==False)).one()
+        record.retired_at=time()-1201;session.add(record);session.commit()
+    with pytest.raises(InvalidIdentity):
+        verify(app,old,'rpg-characters')
+
+
+def test_machine_grants_non_impersonation_and_revocation(setup):
+    app,user,cookie=setup
+    issuer=app.state.issuer
+    secret=issuer.register_service(user.id,cookie,'media',{'rpg-hub':['hub:membership']},{'campaign/demo':'gm'},True)
+    token=issuer.service_token('media',secret,'rpg-hub',['hub:membership'])['access_token']
+    claims=verify(app,token,'rpg-hub')
+    assert claims['sub']=='service/media' and claims['roles']==['service'] and claims['exp']-claims['iat']==300
+    for args in [('bad-secret','rpg-hub',['hub:membership']), (secret,'rpg-hub',['hub:admin']), (secret,'rpg-characters',['characters:read'])]:
+        with pytest.raises(AccountError):
+            issuer.service_token('media',*args)
+    with Session(app.state.accounts.engine) as session:
+        client=session.get(ServiceClient,'media');client.active=False;session.add(client);session.commit()
+    with pytest.raises(AccountError):
+        issuer.service_token('media',secret,'rpg-hub',['hub:membership'])
+
+
+def sso(setup):
+    app,user,cookie=setup
+    issuer=app.state.issuer
+    redirect='https://characters.test/auth/callback'
+    issuer.register_ui(user.id,cookie,'characters',redirect)
+    verifier='x'*64
+    challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+    code=issuer.authorize(cookie,'characters',redirect,challenge)
+    return issuer,redirect,verifier,code
+
+
+def test_pkce_single_use_replay_concurrency(setup):
+    issuer,redirect,verifier,code=sso(setup)
+    with pytest.raises(AccountError):
+        issuer.exchange(code,'characters',redirect,'wrong-verifier'*4)
+    def redeem(_):
+        try:return issuer.exchange(code,'characters',redirect,verifier)
+        except AccountError as exc:return exc.code
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(redeem,[1,2]))
+    assert sum(isinstance(x,dict) for x in results)==1
+    assert results.count('invalid_grant')==1
+    verify(setup[0],next(x for x in results if isinstance(x,dict))['access_token'],'rpg-characters')
+
+
+def test_sso_expiry_logout_and_redirect_binding(setup):
+    issuer,redirect,verifier,code=sso(setup)
+    for client,uri in [('codex',redirect),('characters',redirect+'/evil')]:
+        with pytest.raises(AccountError):issuer.exchange(code,client,uri,verifier)
+    with Session(issuer.accounts.engine) as session:
+        record=session.exec(select(SSOCode)).one();record.expires=time()-1;session.add(record);session.commit()
+    with pytest.raises(AccountError):issuer.exchange(code,'characters',redirect,verifier)
+    app,user,cookie=setup
+    code=issuer.authorize(cookie,'characters',redirect,base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('='))
+    issuer.accounts.logout(cookie)
+    with pytest.raises(AccountError):issuer.exchange(code,'characters',redirect,verifier)
+
+
+def test_routes_csrf_no_browser_secrets_and_public_jwks(setup):
+    app,user,cookie=setup
+    with TestClient(app,base_url=ORIGIN) as client:
+        response=client.get('/.well-known/jwks.json')
+        assert response.status_code==200 and 'private' not in response.text
+        login=client.post('/api/v1/auth/login',headers={'Origin':ORIGIN},json={'username':'admin','password':PASSWORD})
+        headers={'Origin':ORIGIN,'X-CSRF-Token':login.json()['csrf_token']}
+        assert client.post('/api/v1/auth/token',json={'audience':'rpg-media'}).status_code==403
+        result=client.post('/api/v1/auth/token',headers=headers,json={'audience':'rpg-media'})
+        assert result.status_code==200 and result.headers['Cache-Control']=='no-store'
+        verify(app,result.json()['access_token'],'rpg-media')
+        response=client.post('/api/v1/auth/service-token',headers={'Origin':ORIGIN},json={'service':'media','secret':'x'*43,'audience':'rpg-hub','scopes':['hub:membership']})
+        assert response.status_code==403
+        assert client.post('/api/v1/auth/token',headers=headers,json={'audience':'rpg-media','sub':'user/other'}).status_code==422
+
+
+def test_no_implicit_keys_or_untrusted_ui_registration(tmp_path):
+    app=create_app(Settings(tmp_path,'sqlite:///'+str(tmp_path/'hub.sqlite'),origin=ORIGIN))
+    try:
+        assert app.state.issuer.jwks()=={'keys':[]}
+        user=app.state.accounts.bootstrap('admin',PASSWORD)
+        _,cookie=app.state.accounts.login('admin',PASSWORD,'local')
+        with pytest.raises(AccountError) as exc:app.state.issuer.user_token(cookie,'rpg-media')
+        assert exc.value.status==503
+        for redirect in ['http://unsafe.test/callback','https://u:p@test/callback','https://test/callback?evil=x','https://*.test/callback']:
+            with pytest.raises(AccountError):app.state.issuer.register_ui(user.id,cookie,'characters',redirect)
+    finally:app.state.accounts.close()
+
+
+def test_get_consent_no_write_and_browser_post_roundtrip(setup):
+    app,user,cookie=setup
+    issuer,redirect,verifier,_=sso(setup)
+    challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+    with TestClient(app,base_url=ORIGIN) as client:
+        login=client.post('/api/v1/auth/login',headers={'Origin':ORIGIN},json={'username':'admin','password':PASSWORD})
+        params={'client_id':'characters','redirect_uri':redirect,'code_challenge':challenge,
+                'code_challenge_method':'S256','state':'s'*43}
+        with Session(app.state.accounts.engine) as session:before=len(session.exec(select(SSOCode)).all())
+        response=client.get('/oauth/authorize',params=params)
+        assert response.status_code==200 and 'form-action' in response.headers['Content-Security-Policy']
+        with Session(app.state.accounts.engine) as session:assert len(session.exec(select(SSOCode)).all())==before
+        response=client.post('/oauth/authorize/confirm',headers={'Origin':ORIGIN},data=params|{'csrf_token':login.json()['csrf_token']},follow_redirects=False)
+        assert response.status_code==303 and response.headers['Referrer-Policy']=='no-referrer'
+        query=parse_qs(urlsplit(response.headers['Location']).query)
+        assert query['state']==['s'*43] and 'access_token' not in response.headers['Location']
+        response=client.post('/oauth/token',json={'client_id':'characters','redirect_uri':redirect,'code':query['code'][0],'code_verifier':verifier})
+        assert response.status_code==200
+        verify(app,response.json()['access_token'],'rpg-characters')

@@ -1,0 +1,262 @@
+"""Production issuer. Keys are provisioned explicitly, never on server startup."""
+from __future__ import annotations
+
+import base64
+from datetime import timedelta
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+from time import time
+from uuid import uuid4
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+import jwt
+from sqlalchemy import Column, JSON
+from sqlmodel import Field, Session, SQLModel, select
+
+from rpg_hub.core.accounts import AccountError, BrowserSession, User, digest, now, utc
+from .reference import SERVICE_NAMES, validate_claims, verify_token
+
+SCOPES = {
+ 'rules': {'read'}, 'media': {'read','generate'}, 'characters': {'read','write','state'},
+ 'codex': {'read','write','reveal'}, 'gm-agents': {'read','write','run'},
+ 'hub': {'read','write','state','append','membership','admin'}, 'table': {'read','write','state'},
+}
+
+
+class SigningKey(SQLModel, table=True):
+    kid: str = Field(primary_key=True)
+    public_jwk: dict = Field(sa_column=Column(JSON, nullable=False))
+    active: bool = True
+    retired_at: float | None = None
+
+
+class ServiceClient(SQLModel, table=True):
+    service: str = Field(primary_key=True)
+    secret_hash: str
+    active: bool = True
+    grants: dict = Field(sa_column=Column(JSON, nullable=False))
+    campaigns: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    global_membership: bool = False
+
+
+class UIClient(SQLModel, table=True):
+    client_id: str = Field(primary_key=True)
+    redirect_uri: str
+    audience: str
+    scopes: list = Field(sa_column=Column(JSON, nullable=False))
+    active: bool = True
+
+
+class SSOCode(SQLModel, table=True):
+    code_hash: str = Field(primary_key=True)
+    browser_hash: str
+    client_id: str
+    redirect_uri: str
+    challenge: str
+    expires: float
+    used: bool = False
+
+
+def private_bytes(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > 16384:
+            raise ValueError('Invalid private key file')
+        with os.fdopen(fd, 'rb', closefd=False) as stream:
+            return stream.read(16385)
+    finally:
+        os.close(fd)
+
+
+def validate_grants(grants):
+    if not isinstance(grants, dict) or not grants:
+        raise AccountError('invalid_grants',422)
+    for audience, scopes in grants.items():
+        service = audience.removeprefix('rpg-')
+        allowed = {service+':'+s for s in SCOPES.get(service,set())}
+        if audience != 'rpg-'+service or not isinstance(scopes,list) or not scopes or len(scopes)!=len(set(scopes)) or any(s not in allowed for s in scopes):
+            raise AccountError('invalid_grants',422)
+
+
+class Issuer:
+    def __init__(self, accounts, settings, membership=None):
+        self.accounts,self.settings = accounts,settings
+        self.key_dir = settings.data_dir / 'identity-private'
+        self.membership = membership or (lambda session, user: {})
+        SQLModel.metadata.create_all(accounts.engine)
+
+    def rotate(self):
+        self.key_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info=self.key_dir.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077:
+            raise ValueError('Invalid key directory')
+        key = rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        kid = 'key-'+str(uuid4())
+        data = key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption())
+        path = self.key_dir/(kid+'.pem')
+        fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        try:
+            with os.fdopen(fd,'wb',closefd=False) as stream:
+                stream.write(data);stream.flush();os.fsync(fd)
+        finally:
+            os.close(fd)
+        jwk=json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+        jwk.update(kid=kid,alg='RS256',use='sig')
+        try:
+            with Session(self.accounts.engine) as session:
+                self.accounts.transaction(session)
+                keys=session.exec(select(SigningKey)).all()
+                retained=[k for k in keys if k.active or k.retired_at is not None and k.retired_at>time()-1200]
+                if len(retained)>=8:
+                    raise AccountError('rotation_limit',409)
+                for old in keys:
+                    if old.active:
+                        old.active=False;old.retired_at=time();session.add(old)
+                session.add(SigningKey(kid=kid,public_jwk=jwk));session.commit()
+        except Exception:
+            path.unlink()
+            raise
+        return kid
+
+    def jwks(self, session=None):
+        if session is None:
+            with Session(self.accounts.engine) as session:
+                return self.jwks(session)
+        keys=session.exec(select(SigningKey).order_by(SigningKey.kid)).all()
+        return {'keys':[k.public_jwk for k in keys if k.active or k.retired_at is not None and k.retired_at>time()-1200]}
+
+    def sign(self, session, *, subject, use, audience, scopes, roles, campaigns):
+        keys=session.exec(select(SigningKey).where(SigningKey.active==True)).all()
+        if len(keys)!=1:
+            raise AccountError('issuer_unavailable',503)
+        record=keys[0]
+        try:
+            key=serialization.load_pem_private_key(private_bytes(self.key_dir/(record.kid+'.pem')),password=None)
+            if not isinstance(key,rsa.RSAPrivateKey) or key.key_size<2048:
+                raise ValueError()
+            public=json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+            if public['n']!=record.public_jwk['n'] or public['e']!=record.public_jwk['e']:
+                raise ValueError()
+        except Exception:
+            raise AccountError('issuer_unavailable',503) from None
+        timestamp=int(time())
+        claims={'iss':self.settings.origin,'aud':audience,'sub':subject,'token_use':use,'scope':scopes,
+                'roles':roles,'campaigns':campaigns,'iat':timestamp,'nbf':timestamp,
+                'exp':timestamp+(900 if use=='user' else 300),'jti':str(uuid4())}
+        validate_claims(claims)
+        return {'access_token':jwt.encode(claims,key,algorithm='RS256',headers={'typ':'at+jwt','kid':record.kid}),
+                'token_type':'Bearer','expires_in':claims['exp']-timestamp}
+
+    def browser(self, session, cookie):
+        record=session.get(BrowserSession,digest(cookie or ''))
+        if record is None or record.revoked or utc(record.expires_at)<=now():
+            raise AccountError('unauthorized',401)
+        user=session.get(User,record.user_id)
+        if user is None or not user.active:
+            raise AccountError('unauthorized',401)
+        return user,record
+
+    def user_token(self, cookie, audience):
+        service=audience.removeprefix('rpg-')
+        if audience!='rpg-'+service or service not in SCOPES:
+            raise AccountError('invalid_audience',422)
+        with Session(self.accounts.engine) as session:
+            self.accounts.transaction(session)
+            user,_=self.browser(session,cookie)
+            # Admin authority is never delegated to a service token by this browser flow.
+            scopes=[service+':'+s for s in sorted(SCOPES[service]-{'admin','membership'})]
+            return self.sign(session,subject=user.id,use='user',audience=audience,scopes=scopes,
+                             roles=[user.global_role],campaigns=self.membership(session,user))
+
+    def register_service(self, admin, cookie, service, grants, campaigns, global_membership=False):
+        validate_grants(grants)
+        if service not in SERVICE_NAMES or not isinstance(campaigns,dict) or any(not re.fullmatch(r'campaign/[a-z0-9]+(?:[_-][a-z0-9]+)*',k) or v!='gm' for k,v in campaigns.items()):
+            raise AccountError('invalid_service',422)
+        secret=secrets.token_urlsafe(32)
+        with Session(self.accounts.engine) as session:
+            self.accounts.transaction(session)
+            self.accounts.require_admin(session,admin,cookie)
+            record=session.get(ServiceClient,service) or ServiceClient(service=service,secret_hash='',grants={})
+            record.secret_hash=digest(secret);record.grants=grants;record.campaigns=campaigns
+            record.global_membership=global_membership;record.active=True
+            session.add(record);session.commit()
+        return secret
+
+    def revoke_service(self, admin, cookie, service):
+        with Session(self.accounts.engine) as session:
+            self.accounts.transaction(session)
+            self.accounts.require_admin(session,admin,cookie)
+            record=session.get(ServiceClient,service)
+            if record is None:
+                raise AccountError('not_found',404)
+            record.active=False;session.add(record);session.commit()
+
+    def service_token(self, service, secret, audience, scopes):
+        with Session(self.accounts.engine) as session:
+            self.accounts.transaction(session)
+            client=session.get(ServiceClient,service)
+            known=client.secret_hash if client else digest('dummy-service-secret')
+            valid=secrets.compare_digest(known,digest(secret))
+            if not valid or client is None or not client.active:
+                raise AccountError('unauthorized',401)
+            permitted=client.grants.get(audience,[])
+            if not scopes or len(scopes)!=len(set(scopes)) or any(s not in permitted for s in scopes):
+                raise AccountError('forbidden',403)
+            return self.sign(session,subject='service/'+service,use='service',audience=audience,
+                             scopes=scopes,roles=['service'],campaigns=client.campaigns)
+
+    def register_ui(self, admin, cookie, client_id, redirect_uri):
+        from urllib.parse import urlsplit
+        if client_id not in ('characters','codex','table'):
+            raise AccountError('invalid_client',422)
+        parsed=urlsplit(redirect_uri)
+        if not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or '*' in redirect_uri or not parsed.path or (parsed.scheme!='https' and not(self.settings.development and parsed.scheme=='http' and parsed.hostname in ('localhost','127.0.0.1','::1'))):
+            raise AccountError('invalid_redirect',422)
+        with Session(self.accounts.engine) as session:
+            self.accounts.transaction(session)
+            self.accounts.require_admin(session,admin,cookie)
+            record=UIClient(client_id=client_id,redirect_uri=redirect_uri,audience='rpg-'+client_id,
+                            scopes=[client_id+':'+s for s in sorted(SCOPES[client_id])])
+            session.merge(record);session.commit()
+
+    def authorize(self, cookie, client_id, redirect_uri, challenge):
+        if not re.fullmatch(r'[A-Za-z0-9_-]{43}',challenge):
+            raise AccountError('invalid_pkce',422)
+        code=secrets.token_urlsafe(32)
+        with Session(self.accounts.engine) as session:
+            self.accounts.transaction(session)
+            self.browser(session,cookie)
+            client=session.get(UIClient,client_id)
+            if client is None or not client.active or client.redirect_uri!=redirect_uri:
+                raise AccountError('invalid_client',403)
+            session.add(SSOCode(code_hash=digest(code),browser_hash=digest(cookie),client_id=client_id,
+                                redirect_uri=redirect_uri,challenge=challenge,expires=time()+60));session.commit()
+        return code
+
+    def exchange(self, code, client_id, redirect_uri, verifier):
+        if not re.fullmatch(r'[A-Za-z0-9._~-]{43,128}',verifier):
+            raise AccountError('invalid_grant',403)
+        challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+        with Session(self.accounts.engine) as session:
+            self.accounts.transaction(session)
+            record=session.get(SSOCode,digest(code))
+            client=session.get(UIClient,client_id)
+            if record is None or record.used or record.expires<=time() or client is None or not client.active or record.client_id!=client_id or record.redirect_uri!=redirect_uri or client.redirect_uri!=redirect_uri or not secrets.compare_digest(record.challenge,challenge):
+                raise AccountError('invalid_grant',403)
+            browser=session.get(BrowserSession,record.browser_hash)
+            if browser is None or browser.revoked or utc(browser.expires_at)<=now():
+                raise AccountError('invalid_grant',403)
+            user=session.get(User,browser.user_id)
+            if user is None or not user.active:
+                raise AccountError('invalid_grant',403)
+            result=self.sign(session,subject=user.id,use='user',audience=client.audience,scopes=client.scopes,
+                             roles=[user.global_role],campaigns=self.membership(session,user))
+            record.used=True;session.add(record);session.commit()
+            return result

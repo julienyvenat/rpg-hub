@@ -12,6 +12,7 @@ def main():
     serve.add_argument("--host",default="127.0.0.1")
     serve.add_argument("--port",type=int,default=8000)
     commands.add_parser("bootstrap-admin")
+    commands.add_parser("identity-rotate",help="créer explicitement une clé ou tourner la clé de signature")
     args=parser.parse_args()
     if args.command=="serve":
         import uvicorn
@@ -19,6 +20,14 @@ def main():
         from rpg_hub.core.observability import configure_logging, LOG_CONFIG
         configure_logging()
         uvicorn.run(create_app(),host=args.host,port=args.port,log_config=LOG_CONFIG,access_log=False,proxy_headers=False)
+        return
+    if args.command=="identity-rotate":
+        from rpg_hub.api.app import create_app
+        app=create_app()
+        try:
+            print("Active kid: "+app.state.issuer.rotate())
+        finally:
+            app.state.accounts.close()
         return
     from rpg_hub.api.app import Credentials, create_app
     if not sys.stdin.isatty() or not sys.stderr.isatty():
