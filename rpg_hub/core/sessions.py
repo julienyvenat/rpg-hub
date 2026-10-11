@@ -1,0 +1,137 @@
+"""Versioned session lifecycle and current membership-filtered lobby presence."""
+from datetime import datetime, timedelta
+from uuid import uuid4
+
+from sqlalchemy import Column, JSON, func
+from sqlmodel import Field, Session, SQLModel, select
+
+from .accounts import AccountError, User, now, utc
+from .campaigns import Membership
+
+
+class GameSession(SQLModel, table=True):
+    id: str = Field(default_factory=lambda: 'session/'+str(uuid4()), primary_key=True)
+    campaign_id: str = Field(foreign_key='campaign.id', index=True)
+    names: dict = Field(sa_column=Column(JSON, nullable=False))
+    scheduled_at: datetime
+    state: str = 'planned'
+    voice_enabled: bool = False
+    version: int = 1
+
+
+class SessionParticipant(SQLModel, table=True):
+    session_id: str = Field(foreign_key='gamesession.id', primary_key=True)
+    user_id: str = Field(foreign_key='user.id', primary_key=True)
+    character_ref: str | None = None
+    last_seen: datetime
+    active: bool = True
+
+
+NEXT_STATE = {'planned': 'open', 'open': 'running', 'running': 'closed'}
+
+
+class Sessions:
+    def __init__(self, accounts, campaigns):
+        self.accounts = accounts
+        self.campaigns = campaigns
+        SQLModel.metadata.create_all(accounts.engine)
+
+    def member(self, db, actor, ident, gm=False):
+        game = db.get(GameSession, ident)
+        if game is None:
+            raise AccountError('not_found', 404)
+        campaign, role = self.campaigns.member(db, actor, game.campaign_id, gm)
+        return game, campaign, role
+
+    def get(self, actor, ident):
+        with Session(self.accounts.engine) as db:
+            return self.member(db, actor, ident)
+
+    def plan(self, actor, campaign_id, names, scheduled_at):
+        if actor['token_use'] != 'user':
+            raise AccountError('forbidden', 403)
+        if scheduled_at.tzinfo is None or scheduled_at.utcoffset() is None:
+            raise AccountError('timezone_required', 422)
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            self.campaigns.member(db, actor, campaign_id, gm=True)
+            game = GameSession(campaign_id=campaign_id, names=names, scheduled_at=utc(scheduled_at))
+            db.add(game)
+            db.commit()
+            db.refresh(game)
+            return game
+
+    def list(self, actor, campaign_id, limit=50, offset=0):
+        with Session(self.accounts.engine) as db:
+            self.campaigns.member(db, actor, campaign_id)
+            statement = select(GameSession).where(GameSession.campaign_id == campaign_id)
+            total = db.exec(select(func.count()).select_from(statement.subquery())).one()
+            rows = db.exec(statement.order_by(GameSession.scheduled_at, GameSession.id).offset(offset).limit(limit)).all()
+            return rows, total
+
+    def update(self, actor, ident, version, *, state=None, names=None, scheduled_at=None, voice_enabled=None):
+        if actor['token_use'] != 'user':
+            raise AccountError('forbidden', 403)
+        if scheduled_at is not None and (scheduled_at.tzinfo is None or scheduled_at.utcoffset() is None):
+            raise AccountError('timezone_required', 422)
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            game, _, _ = self.member(db, actor, ident, gm=True)
+            if game.version != version:
+                raise AccountError('conflict', 409)
+            if game.state == 'closed' or state is not None and NEXT_STATE.get(game.state) != state:
+                raise AccountError('invalid_transition', 409)
+            if scheduled_at is not None and game.state != 'planned':
+                raise AccountError('schedule_locked', 409)
+            if state is not None:
+                game.state = state
+            if names is not None:
+                game.names = names
+            if scheduled_at is not None:
+                game.scheduled_at = utc(scheduled_at)
+            if voice_enabled is not None:
+                game.voice_enabled = voice_enabled
+            game.version += 1
+            db.add(game)
+            db.commit()
+            db.refresh(game)
+            return game
+
+    def presence(self, actor, ident, character_ref):
+        if actor['token_use'] != 'user':
+            raise AccountError('forbidden', 403)
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            game, campaign, role = self.member(db, actor, ident)
+            if game.state not in ('open', 'running'):
+                raise AccountError('lobby_closed', 409)
+            member = db.get(Membership, (campaign.id, actor['sub']))
+            if member.character_ref != character_ref or role == 'player' and character_ref is None:
+                raise AccountError('character_assignment_required', 422)
+            participant = db.get(SessionParticipant, (ident, actor['sub']))
+            if participant is None:
+                participant = SessionParticipant(session_id=ident, user_id=actor['sub'], last_seen=now())
+            participant.active = True
+            participant.character_ref = character_ref
+            participant.last_seen = now()
+            db.add(participant)
+            db.commit()
+            db.refresh(participant)
+            return participant
+
+    def context(self, actor, ident, limit=50, offset=0):
+        with Session(self.accounts.engine) as db:
+            game, campaign, role = self.member(db, actor, ident)
+            # Filter active users, membership and presence in SQL before count/pagination.
+            statement = (select(SessionParticipant, Membership.role)
+                         .join(User, User.id == SessionParticipant.user_id)
+                         .join(Membership, (Membership.user_id == SessionParticipant.user_id) &
+                               (Membership.campaign_id == campaign.id))
+                         .where(SessionParticipant.session_id == ident, SessionParticipant.active == True,
+                                User.active == True, Membership.active == True,
+                                SessionParticipant.last_seen > now()-timedelta(seconds=90)))
+            if game.state == 'closed':
+                statement = statement.where(False)
+            total = db.exec(select(func.count()).select_from(statement.subquery())).one()
+            participants = db.exec(statement.order_by(SessionParticipant.user_id).offset(offset).limit(limit)).all()
+            return game, campaign, role, participants, total

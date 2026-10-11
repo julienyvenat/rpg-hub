@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 from pydantic import BaseModel,ConfigDict
 
@@ -50,3 +51,45 @@ class IdentityCheck(View):
     campaign_ref: str
     active: bool
     role: Literal['gm','player']|None
+
+
+class SessionView(View):
+    id: str
+    campaign_ref: str
+    names: Names
+    name: str | None
+    content_lang: Literal['en','fr'] | None
+    lang: Literal['en','fr']
+    scheduled_at: datetime
+    state: Literal['planned','open','running','closed']
+    voice_enabled: bool
+    version: int
+    table_url: str | None
+
+
+class SessionPage(View):
+    items: list[SessionView]
+    total: int
+    limit: int
+    offset: int
+    lang: Literal['en','fr']
+
+
+class PresenceView(View):
+    user_id: str
+    role: Literal['gm','player']
+    character_ref: str | None
+    last_seen: datetime
+
+
+class SessionContext(View):
+    session: SessionView
+    campaign_ref: str
+    universe_ref: str
+    edition_id: str
+    gm_type: Literal['human','ai']
+    viewer_role: Literal['gm','player']
+    participants: list[PresenceView]
+    total: int
+    limit: int
+    offset: int

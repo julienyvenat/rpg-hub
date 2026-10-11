@@ -39,6 +39,7 @@ class CampaignInvitation(SQLModel,table=True):
 class Campaigns:
     def __init__(self,accounts):
         self.accounts=accounts
+        from .sessions import GameSession,SessionParticipant
         SQLModel.metadata.create_all(accounts.engine)
 
     def claims(self,session,user):
@@ -159,7 +160,12 @@ class Campaigns:
             if record is None or not record.active:
                 raise AccountError('not_found',404)
             record.active=False;record.character_ref=None;session.add(record)
-            # Session participants will be deactivated here when hub05 adds them.
+            from .sessions import SessionParticipant,GameSession
+            participants=session.exec(select(SessionParticipant).join(GameSession).where(
+                GameSession.campaign_id==campaign_id,SessionParticipant.user_id==user_id,
+                SessionParticipant.active==True)).all()
+            for participant in participants:
+                participant.active=False;session.add(participant)
             session.commit()
 
     def assign(self,actor,campaign_id,character_ref):
@@ -168,7 +174,13 @@ class Campaigns:
         with Session(self.accounts.engine) as session:
             self.accounts.transaction(session)
             self.member(session,actor,campaign_id)
+            from .sessions import GameSession,SessionParticipant
+            locked=session.exec(select(SessionParticipant).join(GameSession).where(
+                GameSession.campaign_id==campaign_id,GameSession.state.in_(['open','running']),
+                SessionParticipant.user_id==actor['sub'],SessionParticipant.active==True)).first()
             record=session.get(Membership,(campaign_id,actor['sub']))
+            if locked is not None and record.character_ref!=character_ref:
+                raise AccountError('character_locked',409)
             record.character_ref=character_ref;session.add(record);session.commit()
 
     def check(self,caller,subject,campaign_ref):

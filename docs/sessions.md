@@ -1,0 +1,41 @@
+# Sessions et lobby
+
+Une campagne peut contenir plusieurs sessions. Le MJ humain courant planifie
+une session (nom FR/EN, date ISO8601 avec fuseau), puis effectue les transitions
+`planned → open → running → closed`. Chaque PATCH exige `expected_version` et
+incrémente la version ; une transition concurrente ou invalide répond409.
+Une session fermée est immuable. La date se modifie uniquement à l'état planned.
+La voix reste désactivée par défaut et exige une activation explicite du MJ.
+Les comptes admin et clients machine n'obtiennent pas ce droit automatiquement.
+
+Les membres courants peuvent consulter la liste et le contexte de session.
+Le contexte contient uniquement des références : campagne, univers, édition,
+rôle du lecteur et participants actuellement présents ; aucun contenu privé de
+fiche ni secret MJ du codex n'y est copié. Les permissions des services de
+contenu restent nécessaires pour dereférencer leurs données.
+
+`PUT /api/v1/sessions/{uuid}/presence` est autorisé aux humains membres actifs
+sur une session open/running, par cookie avec Origin+CSRF ou JWT hub:state.
+Le joueur doit avoir un personnage assigné ; le MJ peut participer sans fiche.
+Une fiche renseignée est revalidée auprès de characters (propriétaire, campagne,
+univers et édition), puis l'assignation actuelle est revérifiée en transaction.
+Une dépendance indisponible échoue503 avant toute écriture de présence.
+
+La présence expire après90secondes sans heartbeat. Le contexte filtre en SQL
+utilisateurs et adhésions actifs, participants actifs et présence récente avant
+calcul du total et pagination (maximum200). GET n'écrit pas pour expirer les
+présences. Une exclusion désactive immédiatement les participants correspondants
+dans toutes les sessions ; le journal et les références historiques restent
+conservés. Changer de fiche pendant une participation à une session open/running
+est refusé409, même après expiration de présence ; la fermeture libère ce verrou.
+
+Une session running fournit un lien de lancement construit exclusivement depuis
+`HUB_TABLE_ORIGIN` (HTTPS fixe ; HTTP loopback en développement seulement) et son
+UUID : `/sessions/{uuid}`. Aucun lien externe client ni JWT n'entre dans l'URL.
+Le frontend table et son SSO restent à implémenter ; ce ticket expose le contrat
+de lancement et le lobby HTTP avec polling, sans prétendre une intégration live.
+
+Routes : liste/planification sous `/api/v1/campaigns/{uuid}/sessions`, PATCH sous
+`/api/v1/sessions/{uuid}`, puis `/context` et `/presence`. Les réponses privées
+sont no-store et corrélées. REST/MCP métier global et interface React sont
+couverts par les tickets08 et07.
