@@ -57,7 +57,7 @@ def user_view(user):
     return {"id":user.id,"username":user.username,"role":user.global_role}
 
 
-def create_app(settings=None):
+def create_app(settings=None,*,dependencies=None):
     settings=settings or Settings.from_env()
     settings.data_dir.mkdir(parents=True,exist_ok=True)
     if settings.data_dir.is_symlink():
@@ -88,13 +88,15 @@ def create_app(settings=None):
         except Exception:
             response=error(request,"internal_error",500)
         response.headers["X-Request-ID"]=ident
+        if request.url.path!="/.well-known/jwks.json":
+            response.headers["Cache-Control"]="no-store"
         logging.getLogger("rpg.hub").info("http_request",extra={"event":"http_request","request_id":ident,
             "method":request.method,"status":response.status_code,"duration_ms":round((time.monotonic()-start)*1000,2)})
         return response
 
     @app.exception_handler(AccountError)
     async def account_error(request,exc):
-        headers={"Retry-After":"900"} if exc.status==429 else None
+        headers={"Retry-After":"900"} if exc.status==429 else {"WWW-Authenticate":"Bearer"} if exc.status==401 else None
         code=HTTP_CODES.get(exc.status,"bad_request")
         details=[{"code":exc.code}] if exc.code!=code else []
         return error(request,code,exc.status,headers,details)
@@ -177,4 +179,6 @@ def create_app(settings=None):
 
     from rpg_hub.identity.routes import register_identity
     register_identity(app,accounts,settings,Input,mutation)
+    from rpg_hub.api.campaigns import register_campaigns
+    register_campaigns(app,accounts,settings,Input,dependencies)
     return app

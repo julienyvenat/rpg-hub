@@ -1,0 +1,61 @@
+"""Fixed-origin authenticated reads; never forward a hub audience token."""
+import os
+from urllib.parse import urlsplit
+import re
+
+import httpx
+from sqlmodel import Session
+from .accounts import AccountError,User
+
+
+class Dependencies:
+    def __init__(self,issuer,settings):
+        self.issuer,self.settings=issuer,settings
+        self.origins={name:os.environ.get('HUB_'+name.upper()+'_ORIGIN','https://'+name+'.jdr.yvenat.eu') for name in ('rules','codex','characters')}
+        for origin in self.origins.values():
+            p=urlsplit(origin)
+            if not p.hostname or p.path or p.query or p.fragment or p.username or p.password or (p.scheme!='https' and not(settings.development and p.scheme=='http' and p.hostname in ('localhost','127.0.0.1','::1'))):
+                raise ValueError('Invalid dependency origin')
+
+    def read(self,service,path,actor,request_id):
+        headers={'X-Request-ID':request_id,'Accept':'application/json'}
+        if service!='rules':
+            with Session(self.issuer.accounts.engine) as session:
+                self.issuer.accounts.transaction(session)
+                user=session.get(User,actor['sub'])
+                if actor['token_use']!='user' or user is None or not user.active:
+                    raise AccountError('forbidden',403)
+                headers['Authorization']='Bearer '+self.issuer.sign(session,subject=user.id,use='user',audience='rpg-'+service,
+                    scopes=[service+':read'],roles=[user.global_role],campaigns=self.issuer.membership(session,user))['access_token']
+        try:
+            with httpx.Client(timeout=5,follow_redirects=False,trust_env=False) as client:
+                with client.stream('GET',self.origins[service]+path,headers=headers) as response:
+                    if response.status_code==404:
+                        raise AccountError('invalid_reference',422)
+                    response.raise_for_status()
+                    raw=bytearray()
+                    for chunk in response.iter_bytes():
+                        raw.extend(chunk)
+                        if len(raw)>256*1024:raise ValueError()
+                    import json
+                    data=json.loads(raw)
+                    return data.get('data',data)
+        except AccountError:
+            raise
+        except Exception:
+            raise AccountError('dependency_unavailable',503) from None
+
+    def universe(self,universe_ref,edition_id,actor,request_id):
+        if not re.fullmatch(r'codex:universe/[a-z0-9]+(?:[_-][a-z0-9]+)*',universe_ref) or not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*',edition_id):
+            raise AccountError('invalid_reference',422)
+        edition=self.read('rules','/api/v1/editions/'+edition_id,actor,request_id)
+        universe=self.read('codex','/api/v1/universes/'+universe_ref.split('/')[-1],actor,request_id)
+        if not isinstance(edition,dict) or edition.get('id')!=edition_id or not isinstance(universe,dict) or universe.get('id')!=universe_ref.removeprefix('codex:') or universe.get('edition_id')!=edition_id:
+            raise AccountError('invalid_reference',422)
+
+    def character(self,character_ref,campaign,actor,request_id):
+        if not re.fullmatch(r'characters:character/[a-z0-9]+(?:[_-][a-z0-9]+)*',character_ref):
+            raise AccountError('invalid_reference',422)
+        character=self.read('characters','/api/v1/characters/'+character_ref.split('/')[-1],actor,request_id)
+        if not isinstance(character,dict) or character.get('id')!=character_ref.removeprefix('characters:') or character.get('owner_sub')!=actor['sub'] or character.get('campaign_ref')!=campaign.id or character.get('edition_id')!=campaign.edition_id or character.get('universe_ref')!=campaign.universe_ref:
+            raise AccountError('invalid_character',422)
