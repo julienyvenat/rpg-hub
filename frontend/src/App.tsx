@@ -1,0 +1,20 @@
+import {useState} from 'react';
+import {BrowserRouter, Link, Navigate, Outlet, Route, Routes} from 'react-router-dom';
+import {AuthProvider, useAuth} from './context/AuthContext';
+import {useResource} from './hooks/useResource';
+import {Feedback} from './components/Feedback';
+import Login from './pages/Login';
+import Register from './pages/Register';
+import Dashboard from './pages/Dashboard';
+import Campaign from './pages/Campaign';
+import Lobby from './pages/Lobby';
+import Journal from './pages/Journal';
+import type {Links} from './types';
+function Protected() { const auth = useAuth(); return auth.user ? <Outlet/> : <Navigate to="/login" replace/>; }
+function Layout() {
+  const auth = useAuth(); const links = useResource<Links>('/ui/config'); const [error, setError] = useState('');
+  if (auth.loading) return <main><Feedback loading/></main>;
+  if (auth.error) return <main><Feedback error={auth.error}/><button onClick={() => void auth.refresh()}>Réessayer</button></main>;
+  return <><header className="site-header"><Link className="brand" to={auth.user ? '/dashboard' : '/login'}><span className="brand-mark" aria-hidden="true">◆</span> RPG Hub</Link><nav aria-label="Navigation principale">{auth.user && <Link to="/dashboard">Campagnes</Link>}{links.data && <><a href={links.data.characters} rel="noreferrer">Personnages</a><a href={links.data.codex} rel="noreferrer">Univers</a><a href={links.data.rules} rel="noreferrer">Règles</a></>}{auth.user && <button className="secondary" onClick={() => {void auth.logout().catch(err => setError((err as Error).message));}}>Déconnexion</button>}</nav></header><main><Feedback error={error || links.error}/><Routes><Route path="/" element={<Navigate to={auth.user ? '/dashboard' : '/login'} replace/>}/><Route path="/login" element={<Login/>}/><Route path="/register" element={<Register/>}/><Route element={<Protected/>}><Route path="/dashboard" element={<Dashboard/>}/><Route path="/campaigns/:id" element={<Campaign/>}/><Route path="/sessions/:id/lobby" element={<Lobby/>}/><Route path="/sessions/:id/journal" element={<Journal/>}/></Route><Route path="*" element={<section className="panel"><h1>Page introuvable</h1><Link to="/">Retour à l'accueil</Link></section>}/></Routes></main><footer>RPG Hub · Les belles histoires se jouent ensemble.</footer></>;
+}
+export default function App() { return <BrowserRouter><AuthProvider><Layout/></AuthProvider></BrowserRouter>; }

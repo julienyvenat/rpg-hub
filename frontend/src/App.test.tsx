@@ -1,0 +1,29 @@
+import {render, screen, fireEvent, waitFor} from '@testing-library/react';
+import {afterEach, expect, it, vi} from 'vitest';
+import App from './App';
+afterEach(() => {vi.unstubAllGlobals(); history.replaceState(null, '', '/');});
+it('redirects anonymous users and logs in through a cookie session', async () => {
+  const calls: {path: string; options?: RequestInit}[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    calls.push({path, options});
+    if (path.endsWith('/auth/me?optional=true')) return new Response('{"user":null,"csrf_token":null}');
+    if (path.endsWith('/ui/config')) return new Response(JSON.stringify({characters: 'https://characters.test', codex: 'https://codex.test', rules: 'https://rules.test'}));
+    if (path.endsWith('/auth/login')) return new Response(JSON.stringify({user: {id: 'user/test', username: 'alice', role: 'user'}, csrf_token: 'csrf'}));
+    return new Response('{"items":[],"total":0,"limit":20,"offset":0}');
+  }));
+  render(<App/>);
+  await screen.findByRole('heading', {name: 'Retrouvez votre table.'});
+  fireEvent.change(screen.getByLabelText('Identifiant'), {target: {value: 'alice'}});
+  fireEvent.change(screen.getByLabelText('Mot de passe'), {target: {value: 'A-private-long-password'}});
+  fireEvent.click(screen.getByRole('button', {name: 'Se connecter'}));
+  await screen.findByRole('heading', {name: 'Bonjour, alice.'});
+  expect(calls.find(c => c.path.endsWith('/auth/login'))?.options?.credentials).toBe('same-origin');
+  expect(localStorage.length).toBe(0); expect(sessionStorage.length).toBe(0);
+  await waitFor(() => expect(screen.getByRole('link', {name: 'Règles'})).toHaveAttribute('href', 'https://rules.test'));
+});
+it('renders server failures with a retry action instead of an empty login screen', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', {status: 503})));
+  render(<App/>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('temporairement indisponible');
+  expect(screen.getByRole('button', {name: 'Réessayer'})).toBeVisible();
+});

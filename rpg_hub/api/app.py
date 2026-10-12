@@ -140,8 +140,14 @@ def create_app(settings=None,*,dependencies=None):
         return {"user":user_view(user),"csrf_token":csrf(cookie)}
 
     @app.get("/api/v1/auth/me")
-    def me(request:Request,response:Response,user=Depends(current)):
+    def me(request:Request,response:Response,optional:bool=False):
         response.headers["Cache-Control"]="no-store"
+        try:
+            user=accounts.authenticate(request.cookies.get(settings.cookie_name))[0]
+        except AccountError as exc:
+            if optional and exc.status==401:
+                return {"user":None,"csrf_token":None}
+            raise
         return {"user":user_view(user),"csrf_token":csrf(request.cookies[settings.cookie_name])}
 
     @app.post("/api/v1/auth/logout")
@@ -185,4 +191,6 @@ def create_app(settings=None,*,dependencies=None):
     register_sessions(app,accounts,settings,Input)
     from .journal import register_journal
     register_journal(app,accounts,Input)
+    from .frontend import register_frontend
+    register_frontend(app,settings)
     return app

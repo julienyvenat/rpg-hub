@@ -1,0 +1,63 @@
+"""Same-origin React assets and approved service navigation origins."""
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from fastapi.staticfiles import StaticFiles
+from starlette.responses import FileResponse
+
+from rpg_hub.core.accounts import AccountError
+
+
+def service_origin(name, settings):
+    value = os.environ.get('HUB_'+name.upper()+'_ORIGIN', 'https://'+name+'.jdr.yvenat.eu')
+    parsed = urlsplit(value)
+    if (not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment
+            or parsed.path not in ('', '/') or (parsed.scheme != 'https' and not
+                (settings.development and parsed.scheme == 'http' and parsed.hostname in
+                 ('localhost', '127.0.0.1', '::1')))):
+        raise ValueError('Invalid '+name+' origin')
+    return value.rstrip('/')
+
+
+def register_frontend(app, settings):
+    origins = {name: service_origin(name, settings) for name in ('characters', 'codex', 'rules')}
+    directory = Path(os.environ.get('HUB_FRONTEND_DIR', str(Path(__file__).parents[2]/'frontend'/'dist')))
+    headers = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+               'X-Content-Type-Options': 'nosniff',
+               'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; "
+               "connect-src 'self'; img-src 'self'; font-src 'self'; object-src 'none'; "
+               "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}
+    if (directory/'assets').is_dir():
+        app.mount('/assets', StaticFiles(directory=directory/'assets'), name='frontend-assets')
+
+    @app.get('/api/v1/ui/config')
+    def configuration():
+        return origins
+
+    @app.get('/favicon.svg', include_in_schema=False)
+    def favicon():
+        if not (directory/'favicon.svg').is_file():
+            raise AccountError('not_found', 404)
+        return FileResponse(directory/'favicon.svg', media_type='image/svg+xml', headers=headers)
+
+    def index():
+        if not (directory/'index.html').is_file():
+            raise AccountError('frontend_not_built', 503)
+        return FileResponse(directory/'index.html', headers=headers)
+
+    for path in ('/', '/login', '/register', '/dashboard'):
+        app.add_api_route(path, index, methods=['GET'], include_in_schema=False)
+
+    @app.get('/campaigns/{ident}', include_in_schema=False)
+    def campaign(ident: UUID):
+        return index()
+
+    @app.get('/sessions/{ident}/lobby', include_in_schema=False)
+    def lobby(ident: UUID):
+        return index()
+
+    @app.get('/sessions/{ident}/journal', include_in_schema=False)
+    def journal(ident: UUID):
+        return index()

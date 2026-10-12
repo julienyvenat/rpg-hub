@@ -1,0 +1,10 @@
+export type User = {id: string; username: string; role: string};
+export type Campaign = {id: string; names: {fr?: string; en?: string}; name: string; owner_id: string; universe_ref: string; edition_id: string; gm_type: 'human' | 'ai'; version: number};
+export type Game = {id: string; name: string; campaign_ref: string; state: 'planned' | 'open' | 'running' | 'closed'; scheduled_at: string; version: number; voice_enabled: boolean; table_url: string | null};
+export type Member = {user_id: string; role: 'gm' | 'player'; character_ref: string | null};
+export type Page<T> = {items: T[]; total: number; limit: number; offset: number};
+export type Context = {session: Game; campaign_ref: string; viewer_role: 'gm' | 'player'; participants: (Member & {last_seen: string})[]; total: number};
+export type Entry = {id: string; sequence: number; type: string; text: string; data: Record<string, unknown>; visibility: string; sender_ref: string; created_at: string};
+export type Links = {characters: string; codex: string; rules: string};
+export const uuid = (ref: string) => ref.split('/')[1];
+export const stateName = {planned: 'Planifiée', open: 'Lobby ouvert', running: 'En cours', closed: 'Terminée'};
