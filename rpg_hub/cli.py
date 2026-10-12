@@ -13,7 +13,19 @@ def main():
     serve.add_argument("--port",type=int,default=8000)
     commands.add_parser("bootstrap-admin")
     commands.add_parser("identity-rotate",help="créer explicitement une clé ou tourner la clé de signature")
+    commands.add_parser("mcp",help="servir les outils MCP protégés en stdio")
     args=parser.parse_args()
+    if args.command=="mcp":
+        from rpg_hub.api.app import create_app
+        from rpg_hub.mcp.server import create_mcp
+        from rpg_hub.core.observability import configure_logging
+        configure_logging()
+        app=create_app()
+        try:
+            create_mcp(app,transport='stdio').run('stdio')
+        finally:
+            app.state.accounts.close()
+        return
     if args.command=="serve":
         import uvicorn
         from rpg_hub.api.app import create_app

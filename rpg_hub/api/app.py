@@ -4,12 +4,15 @@ import re
 import time
 import unicodedata
 from uuid import UUID, uuid4
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
+from starlette.routing import Match
 
 from rpg_hub.config import Settings
 from rpg_hub.core.accounts import AccountError, Accounts, csrf
@@ -65,14 +68,31 @@ def create_app(settings=None,*,dependencies=None):
     accounts=Accounts(settings.database_url,registration=settings.registration)
     @asynccontextmanager
     async def lifespan(app):
-        yield
-        accounts.close()
+        try:
+            async with app.state.mcp_app.router.lifespan_context(app.state.mcp_app):
+                yield
+        finally:
+            accounts.close()
     app=FastAPI(title="RPG Hub",version="0.1.0",docs_url="/api/docs",openapi_url="/api/openapi.json",lifespan=lifespan)
     app.state.accounts=accounts
     app.state.settings=settings
 
     def error(request,code,status,headers=None,details=None):
         return JSONResponse({"error":{"code":code,"message":code,"details":details or []},"request_id":request.state.request_id},status_code=status,headers=headers)
+
+    def invalid_query(request):
+        if not request.url.path.startswith('/api/v1/') or not request.query_params:
+            return False
+        for route in app.routes:
+            if isinstance(route,APIRoute) and route.matches(request.scope)[0]==Match.FULL:
+                pending=[route.dependant]
+                allowed=set()
+                while pending:
+                    dependency=pending.pop()
+                    allowed.update(field.alias for field in dependency.query_params)
+                    pending.extend(dependency.dependencies)
+                return any(key not in allowed or len(request.query_params.getlist(key))!=1 for key in request.query_params)
+        return False
 
     @app.middleware("http")
     async def correlate(request,call_next):
@@ -84,7 +104,7 @@ def create_app(settings=None,*,dependencies=None):
         request.state.request_id=ident
         start=time.monotonic()
         try:
-            response=await call_next(request)
+            response=error(request,'validation_error',422) if invalid_query(request) else await call_next(request)
         except Exception:
             response=error(request,"internal_error",500)
         response.headers["X-Request-ID"]=ident
@@ -193,4 +213,15 @@ def create_app(settings=None,*,dependencies=None):
     register_journal(app,accounts,Input)
     from .frontend import register_frontend
     register_frontend(app,settings)
+    from mcp.server.transport_security import TransportSecuritySettings
+    from starlette.routing import Route
+    from rpg_hub.mcp.server import create_mcp
+    mcp=create_mcp(app)
+    mcp_app=mcp.streamable_http_app(json_response=True,stateless_http=True,max_request_body_size=256*1024,
+            transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,
+                allowed_hosts=[urlsplit(settings.origin).netloc,'localhost','localhost:*','127.0.0.1','127.0.0.1:*','[::1]','[::1]:*'],
+                allowed_origins=[settings.origin]))
+    app.state.mcp=mcp
+    app.state.mcp_app=mcp_app
+    app.router.routes.append(Route('/mcp',endpoint=mcp_app,methods=['GET','POST','DELETE']))
     return app

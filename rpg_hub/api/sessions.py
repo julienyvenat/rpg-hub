@@ -11,6 +11,7 @@ from rpg_hub.core.accounts import AccountError, utc
 from rpg_hub.core.sessions import Sessions
 from rpg_hub.core.references import CHARACTER_PATTERN
 from .views import SessionView, SessionPage, SessionContext
+from .projections import session_view, context_view
 
 
 def table_origin(settings):
@@ -28,6 +29,7 @@ def register_sessions(app, accounts, settings, Input):
     app.state.sessions = store
     scoped = app.state.hub_scoped
     origin = table_origin(settings)
+    app.state.table_origin=origin
 
     class Names(Input):
         en: str | None = Field(default=None, max_length=200)
@@ -55,12 +57,7 @@ def register_sessions(app, accounts, settings, Input):
         character_ref: str | None = Field(default=None, pattern=CHARACTER_PATTERN, max_length=128)
 
     def view(game, lang):
-        return {'id': game.id, 'campaign_ref': game.campaign_id, 'names': game.names,
-                'name': game.names.get(lang) or game.names.get('en'),
-                'content_lang': lang if game.names.get(lang) else 'en' if game.names.get('en') else None,
-                'lang': lang, 'scheduled_at': utc(game.scheduled_at), 'state': game.state,
-                'voice_enabled': game.voice_enabled, 'version': game.version,
-                'table_url': origin+'/sessions/'+game.id.removeprefix('session/') if game.state == 'running' else None}
+        return session_view(game,lang,origin)
 
     @app.get('/api/v1/campaigns/{ident}/sessions', response_model=SessionPage)
     def listing(ident: UUID, lang: Literal['en','fr']='en', limit: int=Query(50,ge=1,le=200),
@@ -88,13 +85,7 @@ def register_sessions(app, accounts, settings, Input):
     @app.get('/api/v1/sessions/{ident}/context',response_model=SessionContext)
     def context(ident: UUID,lang: Literal['en','fr']='en',limit: int=Query(50,ge=1,le=200),
                 offset: int=Query(0,ge=0), actor=Depends(scoped('hub:read'))):
-        game,campaign,role,rows,total = store.context(actor,'session/'+str(ident),limit,offset)
-        # References only: no private character data or MJ-only codex payload is forwarded.
-        return {'session':view(game,lang),'campaign_ref':campaign.id,'universe_ref':campaign.universe_ref,
-                'edition_id':campaign.edition_id,'gm_type':campaign.gm_type,'viewer_role':role,
-                'participants':[{'user_id':p.user_id,'role':r,'character_ref':p.character_ref,
-                                 'last_seen':utc(p.last_seen)} for p,r in rows],
-                'total':total,'limit':limit,'offset':offset}
+        return context_view(store.context(actor,'session/'+str(ident),limit,offset),lang,origin,limit,offset)
 
     @app.put('/api/v1/sessions/{ident}/presence')
     def presence(ident: UUID,body: Presence,request: Request,actor=Depends(scoped('hub:state',True))):

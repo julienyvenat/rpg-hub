@@ -4,15 +4,14 @@ from uuid import UUID
 
 from fastapi import Depends,Query,Request,Response
 from fastapi.security import HTTPAuthorizationCredentials,HTTPBearer
-from pydantic import Field
-from sqlmodel import Session
+from pydantic import Field, StrictInt
 
-from rpg_hub.core.accounts import AccountError,User
+from rpg_hub.core.accounts import AccountError
 from rpg_hub.core.campaigns import Campaigns
 from rpg_hub.core.dependencies import Dependencies
 from rpg_hub.core.references import CHARACTER_PATTERN
-from rpg_hub.identity.issuer import ServiceClient
-from rpg_hub.identity.reference import InvalidIdentity,verify_token
+from rpg_hub.identity.auth import HubIdentity
+from .projections import campaign_view
 
 
 def register_campaigns(app,accounts,settings,Input,dependencies=None):
@@ -22,30 +21,20 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
     dependencies=dependencies or Dependencies(issuer,settings)
     app.state.campaigns=campaigns
     app.state.dependencies=dependencies
+    identity=HubIdentity(accounts,issuer,settings)
+    app.state.hub_identity=identity
     bearer=HTTPBearer(auto_error=False)
 
     def principal(request:Request,credentials:HTTPAuthorizationCredentials|None=Depends(bearer)):
         if request.headers.get('Authorization') is not None:
             if credentials is None:
                 raise AccountError('unauthorized',401)
-            try:
-                actor=verify_token(credentials.credentials,issuer.jwks(),issuer=settings.origin,audience='rpg-hub',development=settings.development)
-            except InvalidIdentity:
-                raise AccountError('unauthorized',401) from None
+            return identity.bearer(credentials.credentials)
         else:
             user,_=accounts.authenticate(request.cookies.get(settings.cookie_name))
             actor={'sub':user.id,'token_use':'user','roles':[user.global_role],
                    'scope':['hub:read','hub:write','hub:state','hub:append'],'campaigns':{}}
-        with Session(accounts.engine) as session:
-            if actor['token_use']=='service':
-                client=session.get(ServiceClient,actor['sub'].removeprefix('service/'))
-                if client is None or not client.active or any(s not in client.grants.get('rpg-hub',[]) for s in actor['scope']):
-                    raise AccountError('unauthorized',401)
-            else:
-                user=session.get(User,actor['sub'])
-                if user is None or not user.active:
-                    raise AccountError('unauthorized',401)
-        return actor
+        return identity.current(actor)
     app.state.hub_principal=principal
 
     def scoped(scope,mutation=False):
@@ -73,7 +62,7 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
     class Update(Input):
         names: Names
         gm_type: Literal['human','ai']
-        expected_version: int = Field(ge=1)
+        expected_version: StrictInt = Field(ge=1)
 
     class Invitation(Input):
         token: str = Field(min_length=32,max_length=128)
@@ -81,12 +70,7 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
     class Character(Input):
         character_ref: str = Field(pattern=CHARACTER_PATTERN,max_length=128)
 
-    def view(campaign,lang):
-        return {'id':campaign.id,'owner_id':campaign.owner_id,'names':campaign.names,
-                'name':campaign.names.get(lang) or campaign.names.get('en'),
-                'content_lang':lang if campaign.names.get(lang) else 'en' if campaign.names.get('en') else None,
-                'lang':lang,'universe_ref':campaign.universe_ref,'edition_id':campaign.edition_id,
-                'gm_type':campaign.gm_type,'version':campaign.version}
+    view=campaign_view
 
     @app.get('/api/v1/campaigns',response_model=CampaignPage)
     def listing(lang:Literal['en','fr']='en',limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0),actor=Depends(scoped('hub:read'))):
