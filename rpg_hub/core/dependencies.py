@@ -6,11 +6,13 @@ import re
 import httpx
 from sqlmodel import Session
 from .accounts import AccountError,User
+from .references import character_reference
 
 
 class Dependencies:
-    def __init__(self,issuer,settings):
+    def __init__(self,issuer,settings,*,transport=None):
         self.issuer,self.settings=issuer,settings
+        self.transport=transport
         self.origins={name:os.environ.get('HUB_'+name.upper()+'_ORIGIN','https://'+name+'.jdr.yvenat.eu') for name in ('rules','codex','characters')}
         for origin in self.origins.values():
             p=urlsplit(origin)
@@ -28,7 +30,7 @@ class Dependencies:
                 headers['Authorization']='Bearer '+self.issuer.sign(session,subject=user.id,use='user',audience='rpg-'+service,
                     scopes=[service+':read'],roles=[user.global_role],campaigns=self.issuer.membership(session,user))['access_token']
         try:
-            with httpx.Client(timeout=5,follow_redirects=False,trust_env=False) as client:
+            with httpx.Client(timeout=5,follow_redirects=False,trust_env=False,transport=self.transport) as client:
                 with client.stream('GET',self.origins[service]+path,headers=headers) as response:
                     if response.status_code==404:
                         raise AccountError('invalid_reference',422)
@@ -54,8 +56,7 @@ class Dependencies:
             raise AccountError('invalid_reference',422)
 
     def character(self,character_ref,campaign,actor,request_id):
-        if not re.fullmatch(r'characters:character/[a-z0-9]+(?:[_-][a-z0-9]+)*',character_ref):
-            raise AccountError('invalid_reference',422)
+        character_reference(character_ref)
         character=self.read('characters','/api/v1/characters/'+character_ref.split('/')[-1],actor,request_id)
         if not isinstance(character,dict) or character.get('id')!=character_ref.removeprefix('characters:') or character.get('owner_sub')!=actor['sub'] or character.get('campaign_ref')!=campaign.id or character.get('edition_id')!=campaign.edition_id or character.get('universe_ref')!=campaign.universe_ref:
             raise AccountError('invalid_character',422)

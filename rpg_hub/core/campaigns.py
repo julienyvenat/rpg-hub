@@ -7,6 +7,7 @@ from sqlalchemy import Column,JSON,func
 from sqlmodel import Field,Session,SQLModel,select
 
 from .accounts import AccountError,User,digest,now,utc
+from .references import character_reference
 from rpg_hub.identity.issuer import ServiceClient
 
 
@@ -169,6 +170,7 @@ class Campaigns:
             session.commit()
 
     def assign(self,actor,campaign_id,character_ref):
+        character_reference(character_ref)
         if actor['token_use']!='user':
             raise AccountError('forbidden',403)
         with Session(self.accounts.engine) as session:

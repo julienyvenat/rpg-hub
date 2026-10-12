@@ -68,25 +68,25 @@ def test_presence_expiry_assignment_lock_and_exclusion(setup):
     with pytest.raises(AccountError): store.presence(gm,game.id,None)
     store.update(gm,game.id,1,state='open')
     with pytest.raises(AccountError): store.presence(alice,game.id,None)
-    app.state.campaigns.assign(alice,campaign.id,'character/alice')
-    store.presence(alice,game.id,'character/alice')
+    app.state.campaigns.assign(alice,campaign.id,'characters:character/alice')
+    store.presence(alice,game.id,'characters:character/alice')
     store.presence(gm,game.id,None)
     context=store.context(alice,game.id,limit=1)
     assert context[-1]==2 and len(context[-2])==1
     assert store.context(gm,game.id,offset=99)[-2]==[]
-    with pytest.raises(AccountError) as error: app.state.campaigns.assign(alice,campaign.id,'character/another')
+    with pytest.raises(AccountError) as error: app.state.campaigns.assign(alice,campaign.id,'characters:character/another')
     assert error.value.status==409
     with Session(app.state.accounts.engine) as db:
         participant=db.get(SessionParticipant,(game.id,alice['sub']))
         participant.last_seen=now()-timedelta(seconds=91)
         db.add(participant);db.commit()
     assert store.context(gm,game.id)[-1]==1
-    store.presence(alice,game.id,'character/alice')
+    store.presence(alice,game.id,'characters:character/alice')
     app.state.campaigns.remove(gm,campaign.id,alice['sub'])
     assert store.context(gm,game.id)[-1]==1
     with Session(app.state.accounts.engine) as db:
         assert db.get(SessionParticipant,(game.id,alice['sub'])).active is False
-    with pytest.raises(AccountError): store.presence(alice,game.id,'character/alice')
+    with pytest.raises(AccountError): store.presence(alice,game.id,'characters:character/alice')
     store.update(gm,game.id,2,state='running')
     store.update(gm,game.id,3,state='closed')
     assert store.context(gm,game.id)[-1]==0
@@ -128,7 +128,7 @@ def test_routes_csrf_context_safe_table_url_and_dependency_failure(setup):
         assert 'token' not in running.json()['table_url']
         def unavailable(*args): raise AccountError('dependency_unavailable',503)
         app.state.dependencies.character=unavailable
-        assert client.put(route+'/presence',json={'character_ref':'character/admin'},headers=h).status_code==503
+        assert client.put(route+'/presence',json={'character_ref':'characters:character/admin'},headers=h).status_code==503
 
 
 def test_table_origin_rejects_untrusted_configuration(tmp_path,monkeypatch):

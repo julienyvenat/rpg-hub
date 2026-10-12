@@ -10,6 +10,7 @@ from sqlmodel import Session
 from rpg_hub.core.accounts import AccountError,User
 from rpg_hub.core.campaigns import Campaigns
 from rpg_hub.core.dependencies import Dependencies
+from rpg_hub.core.references import CHARACTER_PATTERN
 from rpg_hub.identity.issuer import ServiceClient
 from rpg_hub.identity.reference import InvalidIdentity,verify_token
 
@@ -78,7 +79,7 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
         token: str = Field(min_length=32,max_length=128)
 
     class Character(Input):
-        character_ref: str = Field(max_length=128)
+        character_ref: str = Field(pattern=CHARACTER_PATTERN,max_length=128)
 
     def view(campaign,lang):
         return {'id':campaign.id,'owner_id':campaign.owner_id,'names':campaign.names,

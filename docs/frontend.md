@@ -38,8 +38,12 @@ et règles proviennent d'origines fixes validées côté serveur dans
 `HUB_RULES_ORIGIN`. HTTPS requis hors loopback en développement.
 Ces liens ne transmettent aucun JWT ; chaque service gère son propre SSO.
 
+Les références de fiches sont canoniques `characters:character/<identifiant>`
+pour association, stockage, présence et contexte. Un préfixe absent est refusé.
+
 Les services codex/characters restent requis pour les validations réelles.
-Les E2E utilisent des dépendances externes injectées et une base temporaire,
+Les E2E utilisent les validateurs réels avec un transport HTTP strict injecté
+pour les services externes et une base temporaire,
 mais des comptes, cookies, CSRF et règles de journal réels.
 
 ```sh

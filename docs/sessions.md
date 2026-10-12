@@ -39,3 +39,7 @@ Routes : liste/planification sous `/api/v1/campaigns/{uuid}/sessions`, PATCH sou
 `/api/v1/sessions/{uuid}`, puis `/context` et `/presence`. Les réponses privées
 sont no-store et corrélées. REST/MCP métier global et interface React sont
 couverts par les tickets08 et07.
+
+Association et présence utilisent la même référence canonique
+`characters:character/<identifiant>`, validée par characters ; le préfixe
+service est conservé dans le roster et le contexte.

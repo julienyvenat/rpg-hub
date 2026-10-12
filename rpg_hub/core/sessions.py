@@ -7,6 +7,7 @@ from sqlmodel import Field, Session, SQLModel, select
 
 from .accounts import AccountError, User, now, utc
 from .campaigns import Membership
+from .references import character_reference
 
 
 class GameSession(SQLModel, table=True):
@@ -98,6 +99,8 @@ class Sessions:
             return game
 
     def presence(self, actor, ident, character_ref):
+        if character_ref is not None:
+            character_reference(character_ref)
         if actor['token_use'] != 'user':
             raise AccountError('forbidden', 403)
         with Session(self.accounts.engine) as db:

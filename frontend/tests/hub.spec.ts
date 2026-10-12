@@ -32,7 +32,7 @@ test('two accounts at 390px: campaign, character, lobby, journal, CSRF and isola
   await player.getByLabel("Code d'invitation", {exact: true}).fill(invitation);
   await player.getByRole('button', {name: "Accepter l'invitation"}).click();
   await expect(player.getByRole('heading', {name: 'La porte des brumes'})).toBeVisible();
-  await player.getByLabel('Référence du personnage', {exact: true}).fill('character/alice');
+  await player.getByLabel('Référence du personnage', {exact: true}).fill('characters:character/alice');
   await player.getByRole('button', {name: 'Associer le personnage'}).click();
   await expect(player.getByText('Action effectuée.', {exact: true})).toBeVisible();
   await gm.getByLabel('Nom de la session').fill('Le premier soir');
@@ -44,7 +44,7 @@ test('two accounts at 390px: campaign, character, lobby, journal, CSRF and isola
   await gm.getByRole('button', {name: 'Ouvrir le lobby'}).click();
   await expect(gm.getByRole('button', {name: 'Démarrer la session'})).toBeVisible();
   await player.goto(lobbyURL);
-  await player.getByLabel('Votre référence de personnage', {exact: true}).fill('character/alice');
+  await player.getByLabel('Votre référence de personnage', {exact: true}).fill('characters:character/alice');
   await player.getByRole('button', {name: 'Signaler ma présence'}).click();
   await expect(player.getByText('Votre présence est actualisée automatiquement.')).toBeVisible(); await fit(player);
   await gm.getByRole('button', {name: 'Démarrer la session'}).click();

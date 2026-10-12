@@ -129,8 +129,7 @@ def test_real_gateway_closed_origins_and_payload_checks(setup,monkeypatch):
     def respond(request):
         captured.append(request)
         return httpx.Response(200,json=responses.get(request.url.path,{}))
-    original_client=httpx.Client
-    monkeypatch.setattr(httpx,'Client',lambda **kwargs:original_client(transport=httpx.MockTransport(respond),**kwargs))
+    gateway.transport=httpx.MockTransport(respond)
     from uuid import uuid4
     gateway.universe('codex:universe/demo','dnd5e-srd-5.2.1',gm,str(uuid4()))
     assert captured[0].url.host=='rules.jdr.yvenat.eu' and 'Authorization' not in captured[0].headers

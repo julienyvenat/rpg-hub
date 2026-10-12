@@ -9,6 +9,7 @@ from pydantic import Field, StrictBool, StrictInt, field_validator
 
 from rpg_hub.core.accounts import AccountError, utc
 from rpg_hub.core.sessions import Sessions
+from rpg_hub.core.references import CHARACTER_PATTERN
 from .views import SessionView, SessionPage, SessionContext
 
 
@@ -51,7 +52,7 @@ def register_sessions(app, accounts, settings, Input):
         _date = field_validator('scheduled_at', mode='before')(iso_date)
 
     class Presence(Input):
-        character_ref: str | None = Field(default=None, pattern=r'^character/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=128)
+        character_ref: str | None = Field(default=None, pattern=CHARACTER_PATTERN, max_length=128)
 
     def view(game, lang):
         return {'id': game.id, 'campaign_ref': game.campaign_id, 'names': game.names,
