@@ -183,4 +183,6 @@ def create_app(settings=None,*,dependencies=None):
     register_campaigns(app,accounts,settings,Input,dependencies)
     from .sessions import register_sessions
     register_sessions(app,accounts,settings,Input)
+    from .journal import register_journal
+    register_journal(app,accounts,Input)
     return app

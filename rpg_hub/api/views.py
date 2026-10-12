@@ -93,3 +93,24 @@ class SessionContext(View):
     total: int
     limit: int
     offset: int
+
+
+class LogView(View):
+    id: str
+    session_id: str
+    sequence: int
+    event_id: str
+    sender_ref: str
+    type: Literal['message','narration','roll','effect']
+    text: str
+    data: dict
+    visibility: Literal['public','gm','owner']
+    owner_sub: str | None
+    created_at: datetime
+
+
+class LogPage(View):
+    items: list[LogView]
+    total: int
+    limit: int
+    offset: int
