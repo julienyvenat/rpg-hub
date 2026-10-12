@@ -1,5 +1,5 @@
 from typing import Literal
-from urllib.parse import urlencode, parse_qs
+from urllib.parse import urlencode, parse_qs, urlsplit
 
 from fastapi import Depends, Request, Response
 from pydantic import Field
@@ -36,7 +36,7 @@ def register_identity(app, accounts, settings, Input, mutation):
         redirect_uri: str = Field(max_length=512)
 
     class Authorization(UIRegistration):
-        code_challenge: str = Field(min_length=43,max_length=43)
+        code_challenge: str = Field(min_length=43,max_length=43,pattern=r'^[A-Za-z0-9_-]+$')
         code_challenge_method: Literal['S256']
         state: str = Field(min_length=32,max_length=128,pattern=r'^[A-Za-z0-9_-]+$')
 
@@ -86,16 +86,23 @@ def register_identity(app, accounts, settings, Input, mutation):
                                state=state,code_challenge_method=code_challenge_method)
         except Exception:
             raise AccountError('invalid_request',422) from None
-        accounts.authenticate(request.cookies.get(settings.cookie_name))
         with Session(accounts.engine) as session:
             client=session.get(UIClient,body.client_id)
             if client is None or not client.active or client.redirect_uri!=body.redirect_uri:
                 raise AccountError('invalid_client',403)
+        try:
+            accounts.authenticate(request.cookies.get(settings.cookie_name))
+        except AccountError as exc:
+            if exc.status != 401:
+                raise
+            target='/oauth/authorize?'+urlencode(body.model_dump())
+            return RedirectResponse('/login?'+urlencode({'next':target}),status_code=303,
+                                    headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
         fields=body.model_dump()|{'csrf_token':csrf(request.cookies[settings.cookie_name])}
         hidden=''.join('<input type="hidden" name="'+escape(k,quote=True)+'" value="'+escape(v,quote=True)+'">' for k,v in fields.items())
         return HTMLResponse('<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Connexion RPG</title><h1>Connexion '+escape(body.client_id)+'</h1><form method="post" action="/oauth/authorize/confirm">'+hidden+'<button>Continuer / Continue</button></form></html>',
-                            headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer',
-                                     'Content-Security-Policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'"})
+                            headers={'Cache-Control':'no-store','Referrer-Policy':'same-origin',
+                                     'Content-Security-Policy':"default-src 'none'; form-action 'self' "+urlsplit(body.redirect_uri).scheme+'://'+urlsplit(body.redirect_uri).netloc+"; frame-ancestors 'none'"})
 
     @app.post('/oauth/authorize/confirm',include_in_schema=False)
     async def confirm(request:Request):

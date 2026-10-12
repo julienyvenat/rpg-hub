@@ -7,7 +7,8 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:sso": "playwright test --config playwright.sso.config.ts"
   },
   "dependencies": {
     "react": "^19.0.0",

@@ -131,7 +131,7 @@ def test_no_implicit_keys_or_untrusted_ui_registration(tmp_path):
         _,cookie=app.state.accounts.login('admin',PASSWORD,'local')
         with pytest.raises(AccountError) as exc:app.state.issuer.user_token(cookie,'rpg-media')
         assert exc.value.status==503
-        for redirect in ['http://unsafe.test/callback','https://u:p@test/callback','https://test/callback?evil=x','https://*.test/callback']:
+        for redirect in ['http://unsafe.test/callback','https://u:p@test/callback','https://test/callback?evil=x','https://*.test/callback','https://test;unsafe/callback','https://test:bad/callback','https://test/line break']:
             with pytest.raises(AccountError):app.state.issuer.register_ui(user.id,cookie,'characters',redirect)
     finally:app.state.accounts.close()
 
@@ -146,7 +146,8 @@ def test_get_consent_no_write_and_browser_post_roundtrip(setup):
                 'code_challenge_method':'S256','state':'s'*43}
         with Session(app.state.accounts.engine) as session:before=len(session.exec(select(SSOCode)).all())
         response=client.get('/oauth/authorize',params=params)
-        assert response.status_code==200 and 'form-action' in response.headers['Content-Security-Policy']
+        assert response.status_code==200 and "form-action 'self' https://characters.test" in response.headers['Content-Security-Policy']
+        assert response.headers['Referrer-Policy']=='same-origin'
         with Session(app.state.accounts.engine) as session:assert len(session.exec(select(SSOCode)).all())==before
         response=client.post('/oauth/authorize/confirm',headers={'Origin':ORIGIN},data=params|{'csrf_token':login.json()['csrf_token']},follow_redirects=False)
         assert response.status_code==303 and response.headers['Referrer-Policy']=='no-referrer'
@@ -155,3 +156,23 @@ def test_get_consent_no_write_and_browser_post_roundtrip(setup):
         response=client.post('/oauth/token',json={'client_id':'characters','redirect_uri':redirect,'code':query['code'][0],'code_verifier':verifier})
         assert response.status_code==200
         verify(app,response.json()['access_token'],'rpg-characters')
+
+
+def test_anonymous_sso_redirects_to_local_login_without_issuing_code(setup):
+    app, user, cookie = setup
+    issuer, redirect, verifier, _ = sso(setup)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+    params = {'client_id': 'characters', 'redirect_uri': redirect, 'code_challenge': challenge,
+              'code_challenge_method': 'S256', 'state': 's'*43}
+    with TestClient(app, base_url=ORIGIN) as client:
+        with Session(app.state.accounts.engine) as db: before = len(db.exec(select(SSOCode)).all())
+        response = client.get('/oauth/authorize', params=params, follow_redirects=False)
+        assert response.status_code == 303
+        login = urlsplit(response.headers['Location'])
+        assert login.path == '/login' and not login.netloc
+        target = parse_qs(login.query)['next'][0]
+        assert urlsplit(target).path == '/oauth/authorize'
+        assert parse_qs(urlsplit(target).query) == {k: [v] for k, v in params.items()}
+        with Session(app.state.accounts.engine) as db: assert len(db.exec(select(SSOCode)).all()) == before
+        assert client.get('/oauth/authorize', params=params | {'redirect_uri': 'https://evil.test/callback'}, follow_redirects=False).status_code == 403
+        assert client.get('/oauth/authorize', params=params | {'code_challenge': '<'*43}, follow_redirects=False).status_code == 422

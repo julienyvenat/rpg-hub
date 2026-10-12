@@ -36,6 +36,7 @@ def register_frontend(app, settings):
     def configuration():
         return origins
 
+    @app.get('/favicon.ico', include_in_schema=False)
     @app.get('/favicon.svg', include_in_schema=False)
     def favicon():
         if not (directory/'favicon.svg').is_file():

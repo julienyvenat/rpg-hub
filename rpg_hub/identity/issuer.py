@@ -216,8 +216,16 @@ class Issuer:
         from urllib.parse import urlsplit
         if client_id not in ('characters','codex','table'):
             raise AccountError('invalid_client',422)
-        parsed=urlsplit(redirect_uri)
-        if not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or '*' in redirect_uri or not parsed.path or (parsed.scheme!='https' and not(self.settings.development and parsed.scheme=='http' and parsed.hostname in ('localhost','127.0.0.1','::1'))):
+        try:
+            parsed=urlsplit(redirect_uri)
+            parsed.port
+        except ValueError:
+            raise AccountError('invalid_redirect',422) from None
+        if (not parsed.hostname or not re.fullmatch(r'[a-zA-Z0-9.:-]+',parsed.hostname)
+                or any(c.isspace() for c in redirect_uri) or parsed.username or parsed.password
+                or parsed.query or parsed.fragment or '*' in redirect_uri or not parsed.path
+                or (parsed.scheme!='https' and not(self.settings.development and parsed.scheme=='http'
+                    and parsed.hostname in ('localhost','127.0.0.1','::1')))):
             raise AccountError('invalid_redirect',422)
         with Session(self.accounts.engine) as session:
             self.accounts.transaction(session)
