@@ -1,0 +1,33 @@
+FROM node:22-bookworm-slim AS frontend
+WORKDIR /build
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY frontend/ ./
+RUN npm run build
+
+FROM python:3.11-slim-bookworm AS builder
+ENV PIP_NO_CACHE_DIR=1
+WORKDIR /build
+COPY pyproject.toml README.md ./
+COPY rpg_hub/ ./rpg_hub/
+RUN python -m pip wheel --wheel-dir /wheels .
+
+FROM python:3.11-slim-bookworm AS runtime
+ARG RPG_UID=10001
+ARG RPG_GID=10001
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
+    HUB_DATA_DIR=/var/hub HUB_DATABASE_URL=sqlite:////var/hub/hub.sqlite \
+    HUB_FRONTEND_DIR=/app/frontend HUB_DEVELOPMENT=false HUB_REGISTRATION_ENABLED=false
+COPY --from=builder /wheels /wheels
+RUN python -m pip install --no-index --find-links=/wheels rpg-hub \
+    && rm -rf /wheels \
+    && groupadd --gid ${RPG_GID} rpg \
+    && useradd --create-home --uid ${RPG_UID} --gid ${RPG_GID} rpg \
+    && mkdir -p /var/hub && chown rpg:rpg /var/hub
+WORKDIR /app
+COPY --from=frontend /build/dist/ /app/frontend/
+USER rpg
+EXPOSE 8000
+VOLUME ["/var/hub"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=4)"]
+CMD ["rpg-hub", "serve", "--host", "0.0.0.0", "--port", "8000"]

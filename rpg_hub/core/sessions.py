@@ -35,7 +35,6 @@ class Sessions:
     def __init__(self, accounts, campaigns):
         self.accounts = accounts
         self.campaigns = campaigns
-        SQLModel.metadata.create_all(accounts.engine)
 
     def member(self, db, actor, ident, gm=False):
         game = db.get(GameSession, ident)

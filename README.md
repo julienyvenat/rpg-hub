@@ -1,13 +1,182 @@
 # rpg-hub
 
-Comptes, campagnes, sessions et journal de la plateforme RPG.
-Frontend React, backend FastAPI/SQLModel, API REST et MCP.
+Comptes, identité/SSO, campagnes, sessions et journal : FastAPI/SQLModel,
+frontend React intégré, MCP HTTP `/mcp` et stdio.
 
-Contrat v1 : [docs/spec-v1.md](docs/spec-v1.md).
-Comptes et sessions locales : [docs/accounts.md](docs/accounts.md).
-Identité : [docs/identity.md](docs/identity.md).
-Campagnes et sessions : [docs/campaigns.md](docs/campaigns.md), [docs/sessions.md](docs/sessions.md).
-Journal : [docs/journal.md](docs/journal.md).
-Interface React et lancement local : [docs/frontend.md](docs/frontend.md).
-Façade MCP HTTP/stdio : [docs/mcp.md](docs/mcp.md).
-Dépôt local, sans déploiement. Docker reste au ticket 09.
+**Julien exécutera les commandes Docker. L'agent n'a construit ni démarré
+l'image et n'a effectué aucun déploiement.** YAML et wheel sont validés
+statiquement ; les tests PostgreSQL ont utilisé un serveur local14.24 sans
+Docker. L'image PostgreSQL16 et la configuration Traefik restent à vérifier.
+
+## Préparer la production
+
+Traefik doit déjà fournir HTTPS/certificats sur `websecure` et partager le réseau
+externe `net-multimedia`. Configurer les DNS et conserver `HUB_DEVELOPMENT=false`
+et l'inscription publique désactivée. Ce dépôt ne déploie pas Traefik.
+
+```sh
+cp -n .env.example .env
+chmod 600 .env
+# Adapter HUB_HOST, HUB_ORIGIN et les origines des services dans .env.
+# HUB_HOST = hostname de HUB_ORIGIN, avec HTTPS valide.
+```
+
+Compose impose les chemins internes `/var/hub` et `/app/frontend`, utilisateur
+UID/GID10001 (HUB_UID/HUB_GID configurables), rootfs readonly et volume `hub_data`.
+Ce volume conserve les clés privées et, en variante SQLite, la base.
+Le frontend est compilé par Node22 ; le runtime Python3.11 n'embarque pas Node.
+
+## Construire, migrer et démarrer
+
+PostgreSQL recommandé : générer un mot de passe URL-safe dans `.env` privé,
+sans l'afficher. Cette commande ne remplace qu'une ligne vide du modèle :
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+import secrets
+p = Path('.env')
+s = p.read_text()
+if '\nHUB_POSTGRES_PASSWORD=\n' not in '\n'+s:
+    raise SystemExit('La ligne de mot de passe doit être vide')
+p.write_text(s.replace('HUB_POSTGRES_PASSWORD=\n', 'HUB_POSTGRES_PASSWORD='+secrets.token_urlsafe(32)+'\n'))
+p.chmod(0o600)
+PY
+compose_hub() { docker compose -f compose.yaml -f compose.postgres.yaml "$@"; }
+compose_hub config --quiet
+compose_hub build hub
+compose_hub up -d --wait hub-db
+compose_hub run --rm hub rpg-hub db-upgrade
+compose_hub run --rm -it hub rpg-hub bootstrap-admin
+compose_hub run --rm hub rpg-hub identity-rotate
+compose_hub up -d --wait hub
+```
+
+L'admin saisit le mot de passe au terminal privé. `identity-rotate` crée la
+première clé puis sert aux rotations explicites. PostgreSQL est sur un réseau
+interne sans port publié ; sauvegarder `hub_postgres` **et** `hub_data`.
+Les écritures v1 restent sérialisées par verrou transactionnel partagé.
+
+Pour SQLite, définir `compose_hub() { docker compose -f compose.yaml "$@"; }`,
+omettre la génération du mot de passe et la commande `up ... hub-db`, puis
+exécuter les autres commandes. Une seule instance hub sur ce volume SQLite.
+
+Mises à jour : sauvegarder, arrêter hub, reconstruire, exécuter `db-upgrade`,
+puis `up -d --wait hub`. Le schéma Alembic baseline0001 est inclus dans le wheel.
+Une ancienne base non versionnée est refusée : **après sauvegarde**, exécuter
+`compose_hub run --rm hub rpg-hub db-upgrade --baseline-existing` uniquement
+si son schéma est identique. Cette option vérifie le schéma et conserve les
+lignes ; divergence refusée, migration dédiée nécessaire. Aucun downgrade
+ou effacement automatique.
+
+## Services requis et SSO
+
+Régler les origines HTTPS fixes HUB_RULES_ORIGIN, HUB_CODEX_ORIGIN,
+HUB_CHARACTERS_ORIGIN et HUB_TABLE_ORIGIN. Une panne/non-conformité requise
+rend503/422 ; healthz ne prouve pas la disponibilité de ces fonctions externes.
+
+| Service | Prérequis réel |
+|---|---|
+| rules | API éditions disponible pour l'édition choisie |
+| codex | Client SSO minimal livré ; API `/api/v1/universes/{slug}` métier encore dans codex08 |
+| characters | Client SSO et API fiches présents dans le dépôt frère ; vérifier leur déploiement/compatibilité avant association |
+| table | UI `/sessions/{uuid}` et contrôle membership à livrer dans les tâches table |
+| gm-agents | Orchestration externe, tokens dédiés et allocation MJ ; aucun agent lancé implicitement |
+| media | Facultatif pour hub ; configuration et déploiement propres au service |
+
+Sur characters/codex, définir `<SERVICE>_DEVELOPMENT=false`, `<SERVICE>_UI_ORIGIN`
+à l'origine publique locale, `<SERVICE>_HUB_ORIGIN` et `<SERVICE>_JWT_ISSUER` à
+HUB_ORIGIN, `<SERVICE>_JWKS_URL` à `HUB_ORIGIN/.well-known/jwks.json`, où SERVICE
+vaut CHARACTERS ou CODEX. Ne pas utiliser JWKS_FILE/issuer dev en production.
+Chaque service conserve son volume privé et cookie host-only HttpOnly/Secure.
+
+Enregistrer les callbacks exacts avec l'admin, en adaptant les deux URI avant
+exécution. Aucun mot de passe/cookie n'entre dans les arguments :
+
+```sh
+compose_hub exec -it hub python -c '
+from getpass import getpass
+from rpg_hub.api.app import create_app
+app = create_app()
+cookie = None
+try:
+    user, cookie = app.state.accounts.login(input("Admin: "), getpass("Password: "), "local-provisioning")
+    for name, uri in [("characters", "https://characters.jdr.yvenat.eu/auth/callback"), ("codex", "https://codex.jdr.yvenat.eu/auth/callback")]:
+        app.state.issuer.register_ui(user.id, cookie, name, uri)
+    print("SSO clients registered")
+finally:
+    if cookie:
+        app.state.accounts.logout(cookie)
+    app.state.accounts.close()
+'
+```
+
+Les échanges PKCE restent backend ; aucun JWT navigateur/URL. Les pages métier
+characters09/codex10 doivent être validées et déployées séparément. Enregistrer table après livraison de son client.
+Pour les machines, utiliser l'API admin `/api/v1/admin/service-clients` avec
+Origin/CSRF, grants par audience et allocations `campaign/<uuid>: gm` ; conserver
+le secret retourné une fois hors Git/logs. `/api/v1/auth/service-token` s'appelle
+backend uniquement. Tokens utilisateur15min/machine5min : l'exploitation doit
+renouveler les fichiers de token stdio/media avant expiration. Ne jamais
+transmettre un token rpg-hub à une autre audience ni afficher ces secrets.
+
+## Contrôles à effectuer par Julien
+
+```sh
+compose_hub ps
+compose_hub exec hub id
+curl --fail http://127.0.0.1:8004/healthz
+curl --fail https://hub.jdr.yvenat.eu/healthz
+curl --fail https://hub.jdr.yvenat.eu/.well-known/jwks.json
+curl --fail -I https://hub.jdr.yvenat.eu/login
+```
+
+Attendre healthy, vérifier UID non root, assets locaux, JWKS uniquement public,
+cookie Secure/HttpOnly sans Domain, refus CSRF et SSO réel sur les deux hôtes.
+Tester les fonctions métier seulement après disponibilité des fournisseurs.
+Transmettre les résultats si une revue nécessite l'exécution Docker réelle.
+
+## Sauvegarder et restaurer
+
+Exemple PostgreSQL : arrêter hub pour sauvegarder base et clés cohérentes.
+
+```sh
+umask 077
+mkdir -p backups
+compose_hub stop hub
+compose_hub exec -T hub-db pg_dump -U hub -d hub -Fc > backups/hub.dump
+compose_hub run --rm --no-deps --entrypoint tar hub czf - -C /var hub > backups/hub-data.tar.gz
+compose_hub up -d --wait hub
+```
+
+SQLite : omettre pg_dump et sauvegarder hub_data avec hub arrêté. Conserver les
+archives dans une sauvegarde privée distincte ; ne pas exécuter `down -v`.
+Restaurer sur une installation isolée, avec mêmes UID/GID et base PostgreSQL
+vide, avant de remplacer une installation existante :
+
+```sh
+compose_hub stop hub
+compose_hub run --rm --no-deps --entrypoint tar hub xzf - -C /var < backups/hub-data.tar.gz
+compose_hub exec -T hub-db pg_restore --no-owner -U hub -d hub < backups/hub.dump
+compose_hub run --rm hub rpg-hub db-upgrade
+compose_hub up -d --wait hub
+```
+
+En SQLite, omettre pg_restore. Refaire les contrôles de lancement.
+
+## Tests sans Docker
+
+```sh
+python -m pip install -e '.[dev,integration]'
+python -m pytest -q
+HUB_TEST_POSTGRES_URL='postgresql+psycopg://utilisateur@127.0.0.1:5432/base_de_test' python -m pytest tests/test_postgres.py -q
+npm ci --prefix frontend
+npm run --prefix frontend build
+npm run --prefix frontend test
+```
+
+Les tests PostgreSQL créent/suppriment des schémas dans une base de test dédiée,
+jamais la production ; sans URL ils sont skip. E2E SSO : [identité](docs/identity.md).
+Contrats : [spec](docs/spec-v1.md), [comptes](docs/accounts.md),
+[campagnes](docs/campaigns.md), [sessions](docs/sessions.md),
+[journal](docs/journal.md), [frontend](docs/frontend.md), [MCP](docs/mcp.md).

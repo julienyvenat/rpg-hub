@@ -14,7 +14,21 @@ def main():
     commands.add_parser("bootstrap-admin")
     commands.add_parser("identity-rotate",help="créer explicitement une clé ou tourner la clé de signature")
     commands.add_parser("mcp",help="servir les outils MCP protégés en stdio")
+    migrate=commands.add_parser("db-upgrade",help="appliquer les migrations versionnées sans démarrer le serveur")
+    migrate.add_argument("--baseline-existing",action="store_true",help="adopter explicitement l'ancien schéma identique, après sauvegarde")
     args=parser.parse_args()
+    if args.command=="db-upgrade":
+        from rpg_hub.core.accounts import database_engine
+        from rpg_hub.migrations import upgrade_database
+        settings=Settings.from_env()
+        settings.data_dir.mkdir(parents=True,exist_ok=True)
+        engine=database_engine(settings.database_url)
+        try:
+            upgrade_database(engine,baseline_existing=args.baseline_existing)
+            print('Hub database upgraded')
+        finally:
+            engine.dispose()
+        return
     if args.command=="mcp":
         from rpg_hub.api.app import create_app
         from rpg_hub.mcp.server import create_mcp

@@ -37,7 +37,6 @@ class Journal:
     def __init__(self, accounts, sessions):
         self.accounts = accounts
         self.sessions = sessions
-        SQLModel.metadata.create_all(accounts.engine)
 
     def append(self, actor, ident, *, event_id, type, text, data=None,
                visibility='public', owner_sub=None):

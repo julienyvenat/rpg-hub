@@ -7,11 +7,11 @@ name = "rpg-hub"
 version = "0.1.0"
 description = "Comptes, campagnes et identité de la plateforme RPG"
 requires-python = ">=3.10"
-dependencies = ["fastapi>=0.115,<1", "sqlmodel>=0.0.22,<1", "uvicorn>=0.30,<1", "argon2-cffi>=23.1,<26", "httpx>=0.27,<1", "PyJWT[crypto]>=2.10,<3", "mcp>=2.3,<3"]
+dependencies = ["fastapi>=0.115,<1", "sqlmodel>=0.0.22,<1", "uvicorn>=0.30,<1", "argon2-cffi>=23.1,<26", "httpx>=0.27,<1", "PyJWT[crypto]>=2.10,<3", "mcp>=2.3,<3", "psycopg[binary]>=3.2,<4", "alembic>=1.13,<2"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10"]
-integration = ["mcp>=2.3,<3", "httpx2>=2.10,<3", "Pillow>=10.4", "mutagen>=1.47,<2"]
+integration = ["mcp>=2.3,<3", "httpx2>=2.10,<3", "Pillow>=10.4", "mutagen>=1.47,<2", "jinja2>=3.1,<4"]
 
 [project.scripts]
 rpg-hub = "rpg_hub.cli:main"

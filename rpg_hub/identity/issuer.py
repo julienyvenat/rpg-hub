@@ -90,7 +90,6 @@ class Issuer:
         self.accounts,self.settings = accounts,settings
         self.key_dir = settings.data_dir / 'identity-private'
         self.membership = membership or (lambda session, user: {})
-        SQLModel.metadata.create_all(accounts.engine)
 
     def rotate(self):
         self.key_dir.mkdir(mode=0o700, parents=True, exist_ok=True)

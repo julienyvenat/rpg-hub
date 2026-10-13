@@ -1,0 +1,33 @@
+services:
+  hub:
+    environment:
+      HUB_DATABASE_URL: postgresql+psycopg://hub:${HUB_POSTGRES_PASSWORD:?set a URL-safe password outside Git}@hub-db:5432/hub
+    networks:
+      - proxy
+      - database
+    depends_on:
+      hub-db:
+        condition: service_healthy
+  hub-db:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hub
+      POSTGRES_DB: hub
+      POSTGRES_PASSWORD: ${HUB_POSTGRES_PASSWORD:?set a URL-safe password outside Git}
+    volumes:
+      - hub_postgres:/var/lib/postgresql/data
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hub -d hub"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  hub_postgres:
+networks:
+  database:
+    internal: true

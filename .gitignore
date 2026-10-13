@@ -16,3 +16,6 @@ CLAUDE.md
 frontend/test-results/
 frontend/playwright-report/
 *.tsbuildinfo
+
+backups/
+.local/

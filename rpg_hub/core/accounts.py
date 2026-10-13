@@ -9,7 +9,8 @@ from uuid import uuid4
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
-from sqlalchemy import event
+from sqlalchemy import event, text
+from sqlalchemy.engine import make_url
 from sqlmodel import Field, Session, SQLModel, create_engine, delete, select
 
 PASSWORD_WORKERS = BoundedSemaphore(2)
@@ -74,16 +75,29 @@ class Attempt(SQLModel,table=True):
     created_at: datetime = Field(default_factory=now,index=True)
 
 
-class Accounts:
-    def __init__(self, database_url, *, registration=False):
-        if not database_url.startswith("sqlite:///"):
-            raise ValueError("SQLite local implementation; PostgreSQL validation required before deployment")
-        self.engine=create_engine(database_url,connect_args={"check_same_thread":False,"timeout":30})
-        @event.listens_for(self.engine,"connect")
+def database_engine(database_url):
+    url=make_url(database_url)
+    if url.drivername not in ('sqlite','postgresql+psycopg') or url.drivername=='sqlite' and not url.database:
+        raise ValueError('Use file SQLite or PostgreSQL with psycopg')
+    engine=create_engine(database_url,connect_args={"check_same_thread":False,"timeout":30} if url.drivername=='sqlite' else {},
+                         pool_pre_ping=True)
+    if engine.dialect.name=='sqlite':
+        @event.listens_for(engine,"connect")
         def configure(dbapi,_):
             dbapi.execute("PRAGMA foreign_keys=ON")
             dbapi.execute("PRAGMA busy_timeout=30000")
-        SQLModel.metadata.create_all(self.engine)
+    return engine
+
+
+class Accounts:
+    def __init__(self, database_url, *, registration=False):
+        self.engine=database_engine(database_url)
+        from rpg_hub.migrations import upgrade_database
+        try:
+            upgrade_database(self.engine)
+        except Exception:
+            self.engine.dispose()
+            raise
         self.registration=registration
         self.hasher=PasswordHasher(time_cost=3,memory_cost=65536,parallelism=4)
         self.dummy_hash=self.hash_password(secrets.token_urlsafe(32))
@@ -100,7 +114,12 @@ class Accounts:
         self.engine.dispose()
 
     def transaction(self,session):
-        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        if self.engine.dialect.name=='sqlite':
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        else:
+            from rpg_hub.migrations import WRITE_LOCK
+            # Preserve the existing v1 serialized-write semantics across all replicas.
+            session.execute(text('SELECT pg_advisory_xact_lock(:key)'),{'key':WRITE_LOCK})
 
     def throttle(self, action, username, ip):
         cutoff=now()-timedelta(minutes=15)

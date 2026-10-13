@@ -1,0 +1,46 @@
+services:
+  hub:
+    build:
+      context: .
+      args:
+        RPG_UID: ${HUB_UID:-10001}
+        RPG_GID: ${HUB_GID:-10001}
+    image: rpg-hub:local
+    restart: unless-stopped
+    read_only: true
+    ports:
+      - "127.0.0.1:${HUB_PORT:-8004}:8000"
+    tmpfs:
+      - /tmp:mode=1777,size=128m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      - hub_data:/var/hub
+    environment:
+      HUB_DATA_DIR: /var/hub
+      HUB_DATABASE_URL: sqlite:////var/hub/hub.sqlite
+      HUB_FRONTEND_DIR: /app/frontend
+      HUB_ORIGIN: ${HUB_ORIGIN:-https://hub.jdr.yvenat.eu}
+      HUB_DEVELOPMENT: "false"
+      HUB_REGISTRATION_ENABLED: "false"
+      HUB_CHARACTERS_ORIGIN: ${HUB_CHARACTERS_ORIGIN:-https://characters.jdr.yvenat.eu}
+      HUB_CODEX_ORIGIN: ${HUB_CODEX_ORIGIN:-https://codex.jdr.yvenat.eu}
+      HUB_RULES_ORIGIN: ${HUB_RULES_ORIGIN:-https://rules.jdr.yvenat.eu}
+      HUB_TABLE_ORIGIN: ${HUB_TABLE_ORIGIN:-https://table.jdr.yvenat.eu}
+    networks:
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-net-multimedia}
+      traefik.http.routers.rpg-hub.rule: Host(`${HUB_HOST:-hub.jdr.yvenat.eu}`)
+      traefik.http.routers.rpg-hub.entrypoints: websecure
+      traefik.http.routers.rpg-hub.tls: "true"
+      traefik.http.services.rpg-hub.loadbalancer.server.port: "8000"
+volumes:
+  hub_data:
+networks:
+  proxy:
+    external: true
+    name: ${TRAEFIK_NETWORK:-net-multimedia}

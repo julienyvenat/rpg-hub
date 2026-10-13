@@ -41,7 +41,6 @@ class Campaigns:
     def __init__(self,accounts):
         self.accounts=accounts
         from .sessions import GameSession,SessionParticipant
-        SQLModel.metadata.create_all(accounts.engine)
 
     def claims(self,session,user):
         rows=session.exec(select(Membership).where(Membership.user_id==user.id,Membership.active==True)).all()
