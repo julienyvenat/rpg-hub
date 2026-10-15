@@ -1,3 +1,47 @@
+# Revue indépendante runtime Docker — 15 octobre 2026
+
+Verdict actuel : **PASS runtime local**, reviewer distinct du développeur.
+Commit Dev `3bd2848acd87f7718d02ef9a81aaa36ed3854fab` relu avant validation.
+Ce complément lève l'exemption Docker historique sur le périmètre local.
+
+Relance indépendante complète :
+
+```sh
+sg docker -c 'python3 scripts/docker-smoke.py --image rpg-hub:smoke09'
+```
+
+- Image `sha256:2e090d6ed6ef1ba35fa584cee8cf29cc41c511daf24fb350545511e83177ef6b`.
+- SQLite : **PASS**. PostgreSQL16 réel : **PASS**.
+- Health Docker et HTTP, frontend/assets, migrations CLI, bootstrap interactif,
+  UID10001 et rootfs readonly réellement vérifiés.
+- Deux rotations, JWKS public et permissions clés privées ; login et attributs
+  cookie, refus des routes privées sans session, données privées absentes logs.
+- Conflits de version, idempotence et séquences journal concurrentes vérifiés
+  dans les services core installés de l'image, avec fixture locale documentée.
+- Compte/journal/clés conservés après restart et suppression/recréation du hub,
+  et après restart/recréation du serveur PostgreSQL sur son volume conservé.
+- Nettoyage des seuls conteneurs, volumes et réseau dédiés : **PASS**.
+- `git show --format= --check 3bd2848` : **PASS**. Aucun défaut bloquant identifié.
+
+Aucun code applicatif modifié par ce commit ; les validations applicatives
+précédentes restent applicables sans répétition complète. Le smoke vérifie
+auth/cookie et routes privées ; CSRF reste prouvé par les tests applicatifs
+précédents, sans nouvelle revendication de test CSRF dans l'image.
+Le build réel et les configurations Compose sont documentés dans
+[docker-smoke.md](docker-smoke.md). Le reviewer a exécuté l'image identifiée,
+sans prétendre une seconde construction indépendante.
+
+Aucun Compose up, déploiement Traefik/HTTPS, fournisseur métier externe ni
+publication effectué. Cookies Secure rejoués manuellement sur HTTP loopback :
+ce contrôle ne prouve pas TLS/navigateur en production. Les tests utilisent
+uniquement secrets et volumes éphémères dédiés. Les images restent disponibles.
+
+Ticket09 done et Objectif auto-doc actualisé ; revue10 réévaluée séparément.
+
+---
+
+## Preuve historique du 13 octobre — revue statique sous exemption
+
 # Revue indépendante — tâche09
 
 Résultat : **PASS statique et documentaire**, le2026-10-13.
