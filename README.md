@@ -74,12 +74,14 @@ ou effacement automatique.
 Régler les origines HTTPS fixes HUB_RULES_ORIGIN, HUB_CODEX_ORIGIN,
 HUB_CHARACTERS_ORIGIN et HUB_TABLE_ORIGIN. Une panne/non-conformité requise
 rend503/422 ; healthz ne prouve pas la disponibilité de ces fonctions externes.
+État des dépôts locaux vérifié le 15 octobre 2026 ; leur présence locale ne
+prouve ni leur déploiement ni leur compatibilité effective en production.
 
 | Service | Prérequis réel |
 |---|---|
 | rules | API éditions disponible pour l'édition choisie |
-| codex | Client SSO minimal livré ; API `/api/v1/universes/{slug}` métier encore dans codex08 |
-| characters | Client SSO et API fiches présents dans le dépôt frère ; vérifier leur déploiement/compatibilité avant association |
+| codex | Client SSO, API `/api/v1/universes/{slug}` et Studio `/studio` livrés localement ; tickets codex08 et codex10 `done` après revue |
+| characters | Client SSO et API fiches présents localement ; pages métier partielles, ticket characters09 `blocked` sur les écrans avancés et intégrations restants |
 | table | UI `/sessions/{uuid}` et contrôle membership à livrer dans les tâches table |
 | gm-agents | Orchestration externe, tokens dédiés et allocation MJ ; aucun agent lancé implicitement |
 | media | Facultatif pour hub ; configuration et déploiement propres au service |
@@ -111,8 +113,11 @@ finally:
 '
 ```
 
-Les échanges PKCE restent backend ; aucun JWT navigateur/URL. Les pages métier
-characters09/codex10 doivent être validées et déployées séparément. Enregistrer table après livraison de son client.
+Les échanges PKCE restent backend ; aucun JWT navigateur/URL. Le Studio codex10
+est livré et revu localement ; characters09 reste partiel malgré des revues PASS
+limitées aux écrans livrés. Avant mise en production, valider déploiement, SSO
+réel et contrats avec hub sur les origines configurées, notamment l’univers
+codex et ses données. Enregistrer table après livraison de son client.
 Pour les machines, utiliser l'API admin `/api/v1/admin/service-clients` avec
 Origin/CSRF, grants par audience et allocations `campaign/<uuid>: gm` ; conserver
 le secret retourné une fois hors Git/logs. `/api/v1/auth/service-token` s'appelle
