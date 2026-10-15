@@ -3,10 +3,10 @@
 Comptes, identité/SSO, campagnes, sessions et journal : FastAPI/SQLModel,
 frontend React intégré, MCP HTTP `/mcp` et stdio.
 
-**Julien exécutera les commandes Docker. L'agent n'a construit ni démarré
-l'image et n'a effectué aucun déploiement.** YAML et wheel sont validés
-statiquement ; les tests PostgreSQL ont utilisé un serveur local14.24 sans
-Docker. L'image PostgreSQL16 et la configuration Traefik restent à vérifier.
+Image construite et exécutée localement avec SQLite et PostgreSQL16 : frontend,
+migrations, bootstrap, rotation, durcissement et persistance vérifiés par le
+[smoke Docker reproductible](docs/docker-smoke.md). Aucun déploiement effectué ;
+HTTPS/Traefik et raccordement aux services de production restent à valider par Julien.
 
 ## Préparer la production
 
@@ -163,6 +163,19 @@ compose_hub up -d --wait hub
 ```
 
 En SQLite, omettre pg_restore. Refaire les contrôles de lancement.
+
+## Validation locale Docker
+
+```sh
+docker build --tag rpg-hub:smoke09 .
+python3 scripts/docker-smoke.py --image rpg-hub:smoke09
+```
+
+Python3 standard et accès Docker requis. Le script télécharge `postgres:16-bookworm`
+si nécessaire, utilise des noms uniques, des ports loopback aléatoires, puis supprime
+ses conteneurs, volumes et réseau. Il conserve les images. Si le groupe Docker
+vient d'être attribué : `sg docker -c 'python3 scripts/docker-smoke.py --image rpg-hub:smoke09'`.
+Ne pas utiliser les volumes ou secrets de production pour ce contrôle.
 
 ## Tests sans Docker
 
