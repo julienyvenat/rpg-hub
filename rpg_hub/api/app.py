@@ -116,7 +116,7 @@ def create_app(settings=None,*,dependencies=None):
 
     @app.exception_handler(AccountError)
     async def account_error(request,exc):
-        headers={"Retry-After":"900"} if exc.status==429 else {"WWW-Authenticate":"Bearer"} if exc.status==401 else None
+        headers={"Retry-After":str(exc.retry_after or 900)} if exc.status==429 else {"WWW-Authenticate":"Bearer"} if exc.status==401 else None
         code=HTTP_CODES.get(exc.status,"bad_request")
         details=[{"code":exc.code}] if exc.code!=code else []
         return error(request,code,exc.status,headers,details)

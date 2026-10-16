@@ -200,19 +200,26 @@ class Issuer:
                 raise AccountError('not_found',404)
             record.active=False;session.add(record);session.commit()
 
-    def service_token(self, service, secret, audience, scopes):
+    def service_token(self, service, secret, audience, scopes, *, ip="internal"):
         with Session(self.accounts.engine) as session:
             self.accounts.transaction(session)
             client=session.get(ServiceClient,service)
             known=client.secret_hash if client else digest('dummy-service-secret')
             valid=secrets.compare_digest(known,digest(secret))
             if not valid or client is None or not client.active:
+                self.accounts.service_token_budget(session,service,ip,authenticated=False)
+                session.commit()
                 raise AccountError('unauthorized',401)
             permitted=client.grants.get(audience,[])
             if not scopes or len(scopes)!=len(set(scopes)) or any(s not in permitted for s in scopes):
+                self.accounts.service_token_budget(session,service,ip,authenticated=False)
+                session.commit()
                 raise AccountError('forbidden',403)
-            return self.sign(session,subject='service/'+service,use='service',audience=audience,
+            self.accounts.service_token_budget(session,service,ip,authenticated=True)
+            result=self.sign(session,subject='service/'+service,use='service',audience=audience,
                              scopes=scopes,roles=['service'],campaigns=client.campaigns)
+            session.commit()
+            return result
 
     def register_ui(self, admin, cookie, client_id, redirect_uri):
         from urllib.parse import urlsplit

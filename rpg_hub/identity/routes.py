@@ -71,9 +71,9 @@ def register_identity(app, accounts, settings, Input, mutation):
     def service_token(body:ServiceToken,request:Request,response:Response):
         if request.headers.get('Origin') is not None:
             raise AccountError('browser_service_credentials_forbidden',403)
-        accounts.throttle('service-token',body.service,request.client.host if request.client else 'unknown')
         response.headers['Cache-Control']='no-store'
-        return issuer.service_token(body.service,body.secret,body.audience,body.scopes)
+        return issuer.service_token(body.service,body.secret,body.audience,body.scopes,
+                                    ip=request.client.host if request.client else 'unknown')
 
     @app.post('/api/v1/admin/ui-clients',status_code=201)
     def register_ui(body:UIRegistration,request:Request,user=Depends(mutation)):

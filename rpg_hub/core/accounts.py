@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from math import ceil
 import hashlib
 import hmac
 import secrets
@@ -9,7 +10,7 @@ from uuid import uuid4
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
-from sqlalchemy import event, text
+from sqlalchemy import event, text, func
 from sqlalchemy.engine import make_url
 from sqlmodel import Field, Session, SQLModel, create_engine, delete, select
 
@@ -33,8 +34,8 @@ def csrf(cookie):
 
 
 class AccountError(ValueError):
-    def __init__(self,code,status=400):
-        self.code,self.status=code,status
+    def __init__(self,code,status=400,*,retry_after=None):
+        self.code,self.status,self.retry_after=code,status,retry_after
         super().__init__(code)
 
 
@@ -134,6 +135,39 @@ class Accounts:
             for key,_ in keys:
                 session.add(Attempt(key_hash=key))
             session.commit()
+
+    def service_token_budget(self, session, service, ip, *, authenticated):
+        """Caller holds the write transaction; false credentials never lock valid ones.
+
+        At most 128*7 service successes per window across the known platform
+        services; the distinct IP ceiling also bounds a shared egress address.
+        Only hashes, never credentials or JWTs, are stored in Attempt.
+        """
+        moment=now()
+        cutoff=moment-timedelta(seconds=900)
+        stale=session.exec(select(Attempt.id).where(Attempt.created_at<cutoff)
+                           .order_by(Attempt.created_at,Attempt.id).limit(256)).all()
+        if stale:
+            session.exec(delete(Attempt).where(Attempt.id.in_(stale)))
+        if authenticated:
+            keys=[(digest('service-token:success:service:'+service),128),
+                  (digest('service-token:success:ip:'+ip),512)]
+        else:
+            keys=[(digest('service-token:failure:pair:'+service+':'+ip),10),
+                  (digest('service-token:failure:ip:'+ip),30)]
+        retry=0
+        for key,limit in keys:
+            count,oldest=session.exec(select(func.count(Attempt.id),func.min(Attempt.created_at))
+                .where(Attempt.key_hash==key,Attempt.created_at>cutoff)).one()
+            if count>=limit:
+                retry=max(retry,max(1,ceil((utc(oldest)+timedelta(seconds=900)-moment).total_seconds())))
+        if retry:
+            # Persist bounded housekeeping, even for a denied request. No attempt
+            # is added on denial, so sustained traffic cannot extend the window.
+            session.commit()
+            raise AccountError('rate_limited',429,retry_after=retry)
+        for key,_ in keys:
+            session.add(Attempt(key_hash=key,created_at=moment))
 
     def bootstrap(self,username,password):
         hashed=self.hash_password(password)
