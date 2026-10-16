@@ -41,7 +41,9 @@ class Dependencies:
                         if len(raw)>256*1024:raise ValueError()
                     import json
                     data=json.loads(raw)
-                    return data.get('data',data)
+                    # Only rules uses a transport envelope. Characters.data is
+                    # domain content; its identity remains at the resource root.
+                    return data.get('data',data) if service=='rules' else data
         except AccountError:
             raise
         except Exception:

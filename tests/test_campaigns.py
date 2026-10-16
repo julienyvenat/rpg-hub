@@ -124,7 +124,8 @@ def test_real_gateway_closed_origins_and_payload_checks(setup,monkeypatch):
     captured=[]
     responses={
         '/api/v1/editions/dnd5e-srd-5.2.1':{'data':{'id':'dnd5e-srd-5.2.1'}},
-        '/api/v1/universes/demo':{'id':'universe/demo','edition_id':'dnd5e-srd-5.2.1'},
+        '/api/v1/universes/demo':{'id':'universe/demo','edition_id':'dnd5e-srd-5.2.1',
+            'data':{'id':'nested-domain-content'}},
     }
     def respond(request):
         captured.append(request)
@@ -143,7 +144,17 @@ def test_real_gateway_closed_origins_and_payload_checks(setup,monkeypatch):
     assert exc.value.status==422
     c=campaign(app,gm)
     responses['/api/v1/characters/demo']={'id':'character/demo','owner_sub':alice['sub'],
-        'campaign_ref':c.id,'edition_id':c.edition_id,'universe_ref':c.universe_ref}
+        'campaign_ref':c.id,'edition_id':c.edition_id,'universe_ref':c.universe_ref,
+        'data':{'sheet':{'name':'Alice'}}}
+    gateway.character('characters:character/demo',c,alice,str(uuid4()))
+    assert gateway.read('characters','/api/v1/characters/demo',alice,str(uuid4()))==responses['/api/v1/characters/demo']
+    for field in ('id','owner_sub','campaign_ref','edition_id','universe_ref'):
+        original=responses['/api/v1/characters/demo'][field]
+        responses['/api/v1/characters/demo'][field]='wrong'
+        with pytest.raises(AccountError) as error:
+            gateway.character('characters:character/demo',c,alice,str(uuid4()))
+        assert error.value.code=='invalid_character'
+        responses['/api/v1/characters/demo'][field]=original
     with pytest.raises(AccountError):gateway.character('characters:character/demo',c,gm,str(uuid4()))
     monkeypatch.setenv('HUB_CODEX_ORIGIN','https://codex.test/redirect?url=evil')
     with pytest.raises(ValueError):Dependencies(app.state.issuer,app.state.settings)
