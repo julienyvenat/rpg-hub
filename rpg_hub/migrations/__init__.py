@@ -46,7 +46,12 @@ def upgrade_database(engine, *, baseline_existing=False):
                 raise RuntimeError('Unversioned hub database: back up, then run db-upgrade --baseline-existing')
             context = MigrationContext.configure(connection, opts={'include_object':
                 lambda obj, name, kind, reflected, compare_to: kind != 'table' or name in TABLES})
-            if compare_metadata(context, hub_metadata()):
-                raise RuntimeError('Legacy hub schema differs from baseline; an explicit data migration is required')
-            command.stamp(config, '0001')
+            metadata=hub_metadata()
+            if not compare_metadata(context,metadata):
+                command.stamp(config,head)
+            else:
+                metadata.tables['ssocode']._columns.remove(metadata.tables['ssocode'].c.session_ref)
+                if compare_metadata(context,metadata):
+                    raise RuntimeError('Legacy hub schema differs from baseline; an explicit data migration is required')
+                command.stamp(config,'0001')
         command.upgrade(config, 'head')

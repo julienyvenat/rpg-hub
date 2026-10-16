@@ -11,7 +11,7 @@ import re
 import secrets
 import stat
 from time import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -61,6 +61,7 @@ class SSOCode(SQLModel, table=True):
     challenge: str
     expires: float
     used: bool = False
+    session_ref: str | None = None
 
 
 def private_bytes(path):
@@ -131,7 +132,7 @@ class Issuer:
         keys=session.exec(select(SigningKey).order_by(SigningKey.kid)).all()
         return {'keys':[k.public_jwk for k in keys if k.active or k.retired_at is not None and k.retired_at>time()-1200]}
 
-    def sign(self, session, *, subject, use, audience, scopes, roles, campaigns):
+    def sign(self, session, *, subject, use, audience, scopes, roles, campaigns, presence=None):
         keys=session.exec(select(SigningKey).where(SigningKey.active==True)).all()
         if len(keys)!=1:
             raise AccountError('issuer_unavailable',503)
@@ -149,6 +150,8 @@ class Issuer:
         claims={'iss':self.settings.origin,'aud':audience,'sub':subject,'token_use':use,'scope':scopes,
                 'roles':roles,'campaigns':campaigns,'iat':timestamp,'nbf':timestamp,
                 'exp':timestamp+(900 if use=='user' else 300),'jti':str(uuid4())}
+        if presence is not None:
+            claims.update(presence)
         validate_claims(claims)
         return {'access_token':jwt.encode(claims,key,algorithm='RS256',headers={'typ':'at+jwt','kid':record.kid}),
                 'token_type':'Bearer','expires_in':claims['exp']-timestamp}
@@ -213,7 +216,7 @@ class Issuer:
 
     def register_ui(self, admin, cookie, client_id, redirect_uri):
         from urllib.parse import urlsplit
-        if client_id not in ('characters','codex','table'):
+        if client_id not in ('characters','codex','table','table-presence'):
             raise AccountError('invalid_client',422)
         try:
             parsed=urlsplit(redirect_uri)
@@ -229,25 +232,62 @@ class Issuer:
         with Session(self.accounts.engine) as session:
             self.accounts.transaction(session)
             self.accounts.require_admin(session,admin,cookie)
-            record=UIClient(client_id=client_id,redirect_uri=redirect_uri,audience='rpg-'+client_id,
-                            scopes=[client_id+':'+s for s in sorted(SCOPES[client_id])])
+            if client_id == 'table-presence':
+                table = session.get(UIClient, 'table')
+                if table is None or not table.active or urlsplit(table.redirect_uri)[:2] != parsed[:2]:
+                    raise AccountError('invalid_redirect',422)
+            record=UIClient(client_id=client_id,redirect_uri=redirect_uri,
+                            audience='rpg-hub' if client_id=='table-presence' else 'rpg-'+client_id,
+                            scopes=['hub:state'] if client_id=='table-presence' else [client_id+':'+s for s in sorted(SCOPES[client_id])])
             session.merge(record);session.commit()
 
-    def authorize(self, cookie, client_id, redirect_uri, challenge):
+    def presence_binding(self, session, user, session_ref, browser_hash):
+        from rpg_hub.core.sessions import GameSession
+        from rpg_hub.core.campaigns import Membership
+        from urllib.parse import urlsplit
+        if user is None or not user.active:
+            raise AccountError('unauthorized',401)
+        client=session.get(UIClient,'table-presence')
+        table=session.get(UIClient,'table')
+        if (client is None or not client.active or table is None or not table.active
+                or client.audience!='rpg-hub' or client.scopes!=['hub:state']
+                or urlsplit(client.redirect_uri)[:2]!=urlsplit(table.redirect_uri)[:2]):
+            raise AccountError('invalid_client',403)
+        try:
+            if session_ref != 'session/'+str(UUID(session_ref.removeprefix('session/'))):
+                raise ValueError()
+        except (ValueError, AttributeError):
+            raise AccountError('invalid_session',422) from None
+        game=session.get(GameSession,session_ref)
+        member=session.get(Membership,(game.campaign_id,user.id)) if game else None
+        if game is None or member is None or not member.active:
+            raise AccountError('not_found',404)
+        if game.state not in ('open','running'):
+            raise AccountError('lobby_closed',409)
+        if member.role=='player' and member.character_ref is None:
+            raise AccountError('character_assignment_required',422)
+        return {'purpose':'table_presence','session_ref':session_ref,
+                'browser_ref':browser_hash,'character_ref':member.character_ref}
+
+    def authorize(self, cookie, client_id, redirect_uri, challenge, session_ref=None):
         if not re.fullmatch(r'[A-Za-z0-9_-]{43}',challenge):
             raise AccountError('invalid_pkce',422)
         code=secrets.token_urlsafe(32)
         with Session(self.accounts.engine) as session:
             self.accounts.transaction(session)
-            self.browser(session,cookie)
+            user,_=self.browser(session,cookie)
             client=session.get(UIClient,client_id)
             if client is None or not client.active or client.redirect_uri!=redirect_uri:
                 raise AccountError('invalid_client',403)
+            if client_id=='table-presence':
+                self.presence_binding(session,user,session_ref,digest(cookie))
+            elif session_ref is not None:
+                raise AccountError('invalid_session',422)
             session.add(SSOCode(code_hash=digest(code),browser_hash=digest(cookie),client_id=client_id,
-                                redirect_uri=redirect_uri,challenge=challenge,expires=time()+60));session.commit()
+                                redirect_uri=redirect_uri,challenge=challenge,expires=time()+60,session_ref=session_ref));session.commit()
         return code
 
-    def exchange(self, code, client_id, redirect_uri, verifier):
+    def exchange(self, code, client_id, redirect_uri, verifier, session_ref=None):
         if not re.fullmatch(r'[A-Za-z0-9._~-]{43,128}',verifier):
             raise AccountError('invalid_grant',403)
         challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
@@ -263,7 +303,10 @@ class Issuer:
             user=session.get(User,browser.user_id)
             if user is None or not user.active:
                 raise AccountError('invalid_grant',403)
+            if record.session_ref != session_ref:
+                raise AccountError('invalid_grant',403)
+            presence = self.presence_binding(session,user,session_ref,record.browser_hash) if client_id=='table-presence' else None
             result=self.sign(session,subject=user.id,use='user',audience=client.audience,scopes=client.scopes,
-                             roles=[user.global_role],campaigns=self.membership(session,user))
+                             roles=[user.global_role],campaigns=self.membership(session,user),presence=presence)
             record.used=True;session.add(record);session.commit()
             return result

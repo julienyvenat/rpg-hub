@@ -29,7 +29,11 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
         if request.headers.get('Authorization') is not None:
             if credentials is None:
                 raise AccountError('unauthorized',401)
-            return identity.bearer(credentials.credentials)
+            actor=identity.bearer(credentials.credentials,allow_presence=True)
+            if actor.get('purpose') is not None and (request.method!='PUT' or
+                    request.url.path!='/api/v1/sessions/'+actor['session_ref'].removeprefix('session/')+'/presence'):
+                raise AccountError('forbidden',403)
+            return actor
         else:
             user,_=accounts.authenticate(request.cookies.get(settings.cookie_name))
             actor={'sub':user.id,'token_use':'user','roles':[user.global_role],

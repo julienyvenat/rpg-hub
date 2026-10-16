@@ -209,7 +209,15 @@ def test_actual_media_characters_consumers_rotation_claims_and_production_dev_re
     from rpg_media.api.app import create_app as media_app
     media_settings = MediaSettings(tmp_path/'media', 'sqlite:///'+str(tmp_path/'media.sqlite'),
                                    issuer=ORIGIN, jwks_url=ORIGIN+'/.well-known/jwks.json')
-    media_service = media_app(media_settings, providers={}, run_worker=False)
+    # The current media facade revalidates every actor with the real hub, even
+    # before returning a missing asset. Configure its explicit machine grant.
+    media_secret=hub.state.issuer.register_service(actors[0]['sub'],admin_cookie,'media',
+        {'rpg-hub':['hub:membership']},{campaign.id:'gm'},True)
+    membership_token=hub.state.issuer.service_token('media',media_secret,'rpg-hub',['hub:membership'])['access_token']
+    membership_file=tmp_path/'media-membership.token'
+    membership_file.write_text(membership_token);membership_file.chmod(0o600)
+    media_membership=HubMembership(ORIGIN,membership_file,transport=httpx.ASGITransport(app=hub))
+    media_service = media_app(media_settings, providers={}, membership=media_membership, run_worker=False)
     media_service.state.identity = media
     with TestClient(media_service, base_url='https://media.test') as client:
         path = '/api/v1/assets/'+str(uuid4())

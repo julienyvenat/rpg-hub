@@ -32,15 +32,17 @@ def register_identity(app, accounts, settings, Input, mutation):
         scopes: list[str] = Field(min_length=1,max_length=16)
 
     class UIRegistration(Input):
-        client_id: Literal['characters','codex','table']
+        client_id: Literal['characters','codex','table','table-presence']
         redirect_uri: str = Field(max_length=512)
 
     class Authorization(UIRegistration):
+        session_ref: str | None = Field(default=None,max_length=44)
         code_challenge: str = Field(min_length=43,max_length=43,pattern=r'^[A-Za-z0-9_-]+$')
         code_challenge_method: Literal['S256']
         state: str = Field(min_length=32,max_length=128,pattern=r'^[A-Za-z0-9_-]+$')
 
     class Exchange(UIRegistration):
+        session_ref: str | None = Field(default=None,max_length=44)
         code: str = Field(min_length=32,max_length=128)
         code_verifier: str = Field(min_length=43,max_length=128)
 
@@ -80,10 +82,10 @@ def register_identity(app, accounts, settings, Input, mutation):
 
     @app.get('/oauth/authorize',response_class=HTMLResponse,include_in_schema=False)
     def consent(request:Request,client_id:str,redirect_uri:str,code_challenge:str,
-                state:str,code_challenge_method:Literal['S256']='S256'):
+                state:str,code_challenge_method:Literal['S256']='S256',session_ref:str|None=None):
         try:
             body=Authorization(client_id=client_id,redirect_uri=redirect_uri,code_challenge=code_challenge,
-                               state=state,code_challenge_method=code_challenge_method)
+                               state=state,code_challenge_method=code_challenge_method,session_ref=session_ref)
         except Exception:
             raise AccountError('invalid_request',422) from None
         with Session(accounts.engine) as session:
@@ -95,10 +97,10 @@ def register_identity(app, accounts, settings, Input, mutation):
         except AccountError as exc:
             if exc.status != 401:
                 raise
-            target='/oauth/authorize?'+urlencode(body.model_dump())
+            target='/oauth/authorize?'+urlencode(body.model_dump(exclude_none=True))
             return RedirectResponse('/login?'+urlencode({'next':target}),status_code=303,
                                     headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
-        fields=body.model_dump()|{'csrf_token':csrf(request.cookies[settings.cookie_name])}
+        fields=body.model_dump(exclude_none=True)|{'csrf_token':csrf(request.cookies[settings.cookie_name])}
         hidden=''.join('<input type="hidden" name="'+escape(k,quote=True)+'" value="'+escape(v,quote=True)+'">' for k,v in fields.items())
         return HTMLResponse('<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Connexion RPG</title><h1>Connexion '+escape(body.client_id)+'</h1><form method="post" action="/oauth/authorize/confirm">'+hidden+'<button>Continuer / Continue</button></form></html>',
                             headers={'Cache-Control':'no-store','Referrer-Policy':'same-origin',
@@ -116,7 +118,7 @@ def register_identity(app, accounts, settings, Input, mutation):
             if len(raw)>4096:
                 raise AccountError('invalid_request',422)
         try:
-            parsed=parse_qs(raw.decode(),strict_parsing=True,max_num_fields=8)
+            parsed=parse_qs(raw.decode(),strict_parsing=True,max_num_fields=9)
             if any(len(v)!=1 for v in parsed.values()):
                 raise ValueError()
             values={k:v[0] for k,v in parsed.items()}
@@ -125,13 +127,13 @@ def register_identity(app, accounts, settings, Input, mutation):
         except Exception:
             raise AccountError('invalid_request',422) from None
         accounts.mutation(request.cookies.get(settings.cookie_name),csrf_token)
-        code=issuer.authorize(request.cookies[settings.cookie_name],body.client_id,body.redirect_uri,body.code_challenge)
+        code=issuer.authorize(request.cookies[settings.cookie_name],body.client_id,body.redirect_uri,body.code_challenge,body.session_ref)
         return RedirectResponse(body.redirect_uri+'?'+urlencode({'code':code,'state':body.state}),status_code=303,
                                 headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
 
     @app.post('/oauth/authorize')
     def authorize(body:Authorization,request:Request,user=Depends(mutation)):
-        code=issuer.authorize(request.cookies[settings.cookie_name],body.client_id,body.redirect_uri,body.code_challenge)
+        code=issuer.authorize(request.cookies[settings.cookie_name],body.client_id,body.redirect_uri,body.code_challenge,body.session_ref)
         return RedirectResponse(body.redirect_uri+'?'+urlencode({'code':code,'state':body.state}),status_code=303,
                                 headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
 
@@ -141,4 +143,4 @@ def register_identity(app, accounts, settings, Input, mutation):
             raise AccountError('backend_exchange_required',403)
         accounts.throttle('sso-exchange',body.client_id,request.client.host if request.client else 'unknown')
         response.headers['Cache-Control']='no-store'
-        return issuer.exchange(body.code,body.client_id,body.redirect_uri,body.code_verifier)
+        return issuer.exchange(body.code,body.client_id,body.redirect_uri,body.code_verifier,body.session_ref)

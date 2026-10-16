@@ -5,7 +5,7 @@ from uuid import uuid4
 from sqlalchemy import Column, JSON, func
 from sqlmodel import Field, Session, SQLModel, select
 
-from .accounts import AccountError, User, now, utc
+from .accounts import AccountError, BrowserSession, User, now, utc
 from .campaigns import Membership
 from .references import character_reference
 
@@ -108,6 +108,13 @@ class Sessions:
             if game.state not in ('open', 'running'):
                 raise AccountError('lobby_closed', 409)
             member = db.get(Membership, (campaign.id, actor['sub']))
+            if actor.get('purpose') is not None:
+                browser=db.get(BrowserSession,actor['browser_ref'])
+                if (actor['session_ref']!=ident or browser is None or browser.user_id!=actor['sub']
+                        or browser.revoked or utc(browser.expires_at)<=now()):
+                    raise AccountError('forbidden',403)
+                if actor.get('character_ref')!=member.character_ref:
+                    raise AccountError('character_assignment_required',422)
             if member.character_ref != character_ref or role == 'player' and character_ref is None:
                 raise AccountError('character_assignment_required', 422)
             participant = db.get(SessionParticipant, (ident, actor['sub']))

@@ -57,6 +57,15 @@ def validate_claims(claims: dict[str, Any]) -> None:
     audience = claims["aud"]
     if audience not in {"rpg-" + s for s in SERVICE_NAMES}:
         raise InvalidIdentity("Invalid identity")
+    if any(field in claims for field in ('purpose','session_ref','browser_ref','character_ref')):
+        ref=claims.get('session_ref')
+        if (claims.get('purpose')!='table_presence' or use!='user' or audience!='rpg-hub'
+                or scopes!=['hub:state'] or not isinstance(ref,str)
+                or ref!='session/'+str(UUID(ref.removeprefix('session/')))
+                or not isinstance(claims.get('browser_ref'),str)
+                or not re.fullmatch(r'[0-9a-f]{64}',claims['browser_ref'])
+                or claims.get('character_ref') is not None and (not isinstance(claims['character_ref'],str) or not re.fullmatch(r'characters:character/[a-z0-9]+(?:[_-][a-z0-9]+)*',claims['character_ref']))):
+            raise InvalidIdentity('Invalid identity')
     if any(not scope.startswith(audience[4:] + ":") for scope in scopes):
         raise InvalidIdentity("Invalid identity")
 
