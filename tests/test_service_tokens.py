@@ -12,7 +12,7 @@ from sqlmodel import Session, select
 from rpg_hub.api.app import create_app
 from rpg_hub.core.accounts import Attempt, now
 from rpg_hub.identity.issuer import SCOPES
-from rpg_hub.identity.reference import verify_token
+from rpg_hub.identity.claims import verify_token
 from test_identity import setup, ORIGIN
 
 

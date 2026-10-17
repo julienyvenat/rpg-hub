@@ -12,7 +12,7 @@ from rpg_hub.api.app import create_app
 from rpg_hub.config import Settings
 from rpg_hub.core.accounts import AccountError
 from rpg_hub.identity.issuer import SSOCode,SigningKey,ServiceClient
-from rpg_hub.identity.reference import InvalidIdentity,verify_token
+from rpg_hub.identity.claims import InvalidIdentity,verify_token
 
 ORIGIN='https://hub.test'
 PASSWORD='A-private-long-password'
@@ -176,3 +176,58 @@ def test_anonymous_sso_redirects_to_local_login_without_issuing_code(setup):
         with Session(app.state.accounts.engine) as db: assert len(db.exec(select(SSOCode)).all()) == before
         assert client.get('/oauth/authorize', params=params | {'redirect_uri': 'https://evil.test/callback'}, follow_redirects=False).status_code == 403
         assert client.get('/oauth/authorize', params=params | {'code_challenge': '<'*43}, follow_redirects=False).status_code == 422
+
+
+def test_published_jwks_is_accepted_whole_by_rpg_kit_jwks(setup):
+    """The hub stays a valid JWKS source for rpg-kit consumers, including during a rotation."""
+    import httpx
+    from rpg_kit.jwks import JwksCache
+    app,user,cookie=setup
+    old=app.state.issuer.user_token(cookie,'rpg-characters')['access_token']
+    app.state.issuer.rotate()
+    new=app.state.issuer.user_token(cookie,'rpg-characters')['access_token']
+    with TestClient(app,base_url=ORIGIN) as client:
+        published=client.get('/.well-known/jwks.json')
+        assert published.status_code==200
+        def upstream(request):
+            assert str(request.url)==ORIGIN+'/.well-known/jwks.json'
+            response=client.get('/.well-known/jwks.json')
+            return httpx.Response(response.status_code,content=response.content,headers={'content-type':'application/json'})
+        cache=JwksCache(ORIGIN+'/.well-known/jwks.json',transport=httpx.MockTransport(upstream))
+        assert cache.verify(old,issuer=ORIGIN,audience='rpg-characters')['sub']==user.id
+        assert cache.verify(new,issuer=ORIGIN,audience='rpg-characters')['sub']==user.id
+    keys=published.json()['keys']
+    kids=[k['kid'] for k in keys]
+    assert len(keys)==2 and all(isinstance(kid,str) for kid in kids) and len(set(kids))==len(kids)
+    assert not any({'d','p','q','dp','dq','qi','oth','k'}&set(k) for k in keys)
+    assert all(k['kty']=='RSA' and k['alg']=='RS256' and k['use']=='sig' for k in keys)
+
+
+def test_signing_key_read_by_rpg_kit_refuses_unsafe_directory(setup):
+    app,user,cookie=setup
+    key_dir=app.state.issuer.key_dir
+    assert app.state.issuer.user_token(cookie,'rpg-characters')['access_token']
+    key_dir.chmod(0o770)
+    try:
+        with pytest.raises(AccountError) as refused:
+            app.state.issuer.user_token(cookie,'rpg-characters')
+        assert (refused.value.code,refused.value.status)==('issuer_unavailable',503)
+    finally:
+        key_dir.chmod(0o700)
+    assert app.state.issuer.user_token(cookie,'rpg-characters')['access_token']
+
+
+def test_presence_claims_are_checked_on_top_of_rpg_kit(setup):
+    from rpg_hub.identity.claims import validate_claims
+    app,user,cookie=setup
+    claims=verify(app,app.state.issuer.user_token(cookie,'rpg-hub')['access_token'],'rpg-hub')
+    validate_claims(claims)
+    presence={'purpose':'table_presence','session_ref':'session/'+'0'*8+'-0000-4000-8000-'+'0'*12,
+              'browser_ref':'a'*64,'scope':['hub:state']}
+    validate_claims(claims|presence)
+    for bad in ({'purpose':'other'},{'session_ref':'session/not-a-uuid'},{'session_ref':None},
+                {'browser_ref':'A'*64},{'character_ref':'codex:character/x'},{'scope':['hub:read']}):
+        with pytest.raises(InvalidIdentity):
+            validate_claims(claims|presence|bad)
+    with pytest.raises(InvalidIdentity):
+        validate_claims(claims|{'browser_ref':'a'*64})

@@ -8,6 +8,15 @@ Anciennes clés publiques conservées 20 minutes ; au plus8 clés simultanées,
 rotation trop fréquente refusée. Pas de retrait automatique des clés privées
 historiques ; la rétention et leur destruction relèvent de l'exploitation.
 JWKS public /.well-known/jwks.json : jamais de composant RSA privé.
+Clés privées relues par `rpg_kit.secrets.read_private_file` : fichier régulier
+600/400 appartenant à l'utilisateur du processus, dans un dossier lui appartenant
+non modifiable par d'autres (sinon `issuer_unavailable`, 503 inchangé).
+
+Vérification des jetons du hub (REST, MCP, présence) : `rpg_kit.identity.verify_token`
+contre le JWKS local (aucun JWKS distant), puis contrôle des claims de présence
+table propres au hub (`rpg_hub/identity/claims.py`). L'émission et la publication
+du JWKS restent dans le hub ; le JWKS publié est accepté tel quel par
+`rpg_kit.jwks` (document entier : `kid` chaînes distinctes, aucune partie privée).
 
 POST /api/v1/auth/token : session hub, Origin exact et X-CSRF-Token ; audience
 unique demandée, identité issue du compte courant. Durée15min, typ at+jwt,

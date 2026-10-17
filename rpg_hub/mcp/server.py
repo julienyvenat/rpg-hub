@@ -1,7 +1,6 @@
 """Official MCP SDK facade over the same identity, policies and views as REST."""
 import json
 import os
-import stat
 from time import perf_counter
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -9,6 +8,7 @@ from uuid import UUID, uuid4
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import CallToolResult, TextContent
 from pydantic import Field, StrictInt, ValidationError
+from rpg_kit.secrets import read_token_file
 
 from rpg_hub.api.journal import LogInput
 from rpg_hub.api.projections import campaign_view, context_view, log_view
@@ -72,19 +72,11 @@ async def normalize_tool_errors(ctx, call_next):
 
 
 def private_token(path):
+    """RPG_TOKEN_FILE re-read on every call by rpg-kit (strict owner, mode and directory checks)."""
     if not path:
         raise AccountError('unauthorized', 401)
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, 'rb') as stream:
-            info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
-                raise ValueError()
-            raw = stream.read(16385)
-        token = raw.decode().strip()
-        if not token or len(raw) > 16384 or any(c.isspace() for c in token):
-            raise ValueError()
-        return token
+        return read_token_file(path)
     except Exception:
         raise AccountError('unauthorized', 401) from None
 

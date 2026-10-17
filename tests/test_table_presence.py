@@ -15,7 +15,7 @@ from rpg_hub.core.accounts import AccountError, User, csrf, digest, now
 from rpg_hub.core.campaigns import Membership
 from rpg_hub.core.sessions import SessionParticipant
 from rpg_hub.identity.issuer import SSOCode
-from rpg_hub.identity.reference import InvalidIdentity, validate_claims, verify_token
+from rpg_hub.identity.claims import InvalidIdentity, validate_claims, verify_token
 
 ORIGIN='https://hub.test'
 CALLBACK='https://table.test/auth/presence/callback'

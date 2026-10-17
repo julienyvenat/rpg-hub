@@ -16,17 +16,19 @@ from uuid import UUID, uuid4
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 import jwt
+from rpg_kit.secrets import read_private_file
 from sqlalchemy import Column, JSON
 from sqlmodel import Field, Session, SQLModel, select
 
 from rpg_hub.core.accounts import AccountError, BrowserSession, User, digest, now, utc
-from .reference import SERVICE_NAMES, validate_claims, verify_token
+from .claims import validate_claims
 
 SCOPES = {
  'rules': {'read'}, 'media': {'read','generate'}, 'characters': {'read','write','state'},
  'codex': {'read','write','reveal'}, 'gm-agents': {'read','write','run'},
  'hub': {'read','write','state','append','membership','admin'}, 'table': {'read','write','state'},
 }
+SERVICE_NAMES = frozenset(SCOPES)
 
 
 class SigningKey(SQLModel, table=True):
@@ -65,15 +67,9 @@ class SSOCode(SQLModel, table=True):
 
 
 def private_bytes(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > 16384:
-            raise ValueError('Invalid private key file')
-        with os.fdopen(fd, 'rb', closefd=False) as stream:
-            return stream.read(16385)
-    finally:
-        os.close(fd)
+    """Signing key PEM, read strictly by rpg-kit (regular file 600/400 owned by the process user,
+    in a directory it owns that others cannot write). Raises rpg_kit.secrets.PrivateFileError."""
+    return read_private_file(path, 16384)
 
 
 def validate_grants(grants):

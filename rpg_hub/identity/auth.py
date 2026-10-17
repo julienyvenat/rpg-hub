@@ -3,7 +3,7 @@ from sqlmodel import Session
 
 from rpg_hub.core.accounts import AccountError, User, BrowserSession, now, utc
 from .issuer import ServiceClient
-from .reference import InvalidIdentity, verify_token
+from .claims import InvalidIdentity, verify_token
 
 
 class HubIdentity:

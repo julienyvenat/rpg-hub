@@ -161,6 +161,25 @@ def test_stdio_token_file_reloaded_per_call_permissions_symlink_fifo_and_data_bo
     assert result.is_error and result.structured_content['error']['code'] == 'validation_error'
 
 
+def test_stdio_token_file_read_by_rpg_kit_refuses_unsafe_directory_and_relative_dot(setup, tmp_path, monkeypatch):
+    app, (gm, alice, outsider), campaign = setup
+    app.state.issuer.rotate()
+    folder = tmp_path/'secrets'; folder.mkdir(mode=0o700)
+    path = folder/'access.token'
+    path.write_text(machine(app, gm, campaign)['Authorization'].removeprefix('Bearer ')); path.chmod(0o600)
+    monkeypatch.setenv('RPG_TOKEN_FILE', str(path))
+    server = create_mcp(app, transport='stdio')
+    arguments = {'ident': campaign.id.split('/')[1]}
+    assert not asyncio.run(server.call_tool('get_campaign', arguments)).is_error
+    folder.chmod(0o770)
+    refused = asyncio.run(server.call_tool('get_campaign', arguments))
+    assert refused.is_error and refused.structured_content['error']['code'] == 'unauthorized'
+    folder.chmod(0o700)
+    monkeypatch.setenv('RPG_TOKEN_FILE', str(folder)+'/./access.token')
+    refused = asyncio.run(server.call_tool('get_campaign', arguments))
+    assert refused.is_error and refused.structured_content['error']['code'] == 'unauthorized'
+
+
 def test_stdio_real_protocol_unique_safe_logs_and_authenticated_append(setup, tmp_path):
     app, (gm, alice, outsider), campaign = setup
     game = plan(app, gm, campaign)

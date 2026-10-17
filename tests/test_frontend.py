@@ -55,7 +55,7 @@ def test_canonical_character_assignment_and_presence_with_real_dependency_transp
     from datetime import timedelta
     import httpx
     from rpg_hub.core.accounts import now, AccountError
-    from rpg_hub.identity.reference import verify_token
+    from rpg_hub.identity.claims import verify_token
 
     origin = 'https://hub.test'
     settings = Settings(tmp_path/'data', 'sqlite:///'+str(tmp_path/'hub.sqlite'), origin=origin)

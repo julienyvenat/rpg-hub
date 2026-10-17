@@ -36,8 +36,11 @@ adhésion et allocation campagne relues à chaque appel. Une exclusion, un retra
 d'allocation ou une révocation bloque également un ancien JWT encore signé.
 Les tokens utilisateur restent distincts des machines, sans usurpation de sub.
 
-Stdio recharge le fichier `RPG_TOKEN_FILE` à chaque outil. Fichier régulier privé
-mode600 (ou400), jamais symlink/FIFO, maximum16KiB. Les erreurs n'exposent ni
+Stdio recharge le fichier `RPG_TOKEN_FILE` à chaque outil, lu par
+`rpg_kit.secrets.read_token_file`. Fichier régulier privé mode600 (ou400)
+appartenant à l'utilisateur du processus, dans un dossier lui appartenant non
+modifiable par groupe/autres, jamais symlink/FIFO, chemin sans composant `.`/`..`
+(`./hub.token` refusé), jeton ASCII sans espace interne, maximum16KiB. Les erreurs n'exposent ni
 contenu ni chemin. Aucune valeur de token dans arguments/stdout/logs. Exemple :
 
 ```sh

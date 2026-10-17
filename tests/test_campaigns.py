@@ -136,7 +136,7 @@ def test_real_gateway_closed_origins_and_payload_checks(setup,monkeypatch):
     assert captured[0].url.host=='rules.jdr.yvenat.eu' and 'Authorization' not in captured[0].headers
     assert captured[1].url.host=='codex.jdr.yvenat.eu'
     token=captured[1].headers['Authorization'].removeprefix('Bearer ')
-    from rpg_hub.identity.reference import verify_token
+    from rpg_hub.identity.claims import verify_token
     assert verify_token(token,app.state.issuer.jwks(),issuer=ORIGIN,audience='rpg-codex')['sub']==gm['sub']
     with pytest.raises(AccountError):gateway.universe('https://evil.test','edition',gm,str(uuid4()))
     responses['/api/v1/universes/demo']['edition_id']='wrong'

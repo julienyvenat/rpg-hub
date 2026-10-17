@@ -184,6 +184,23 @@ Ne pas utiliser les volumes ou secrets de production pour ce contrôle.
 
 ## Identité et rpg-kit
 
+Le hub **émet** les jetons (clés locales, `rpg_hub/identity/issuer.py`) et publie
+le JWKS ; cette partie reste dans le hub. La **vérification** de ses propres jetons
+vient de la bibliothèque partagée [rpg-kit](../rpg-kit/README.md) :
+`rpg_kit.identity.verify_token`/`validate_claims` contre le JWKS local (aucun JWKS
+distant), et les fichiers privés (jeton MCP stdio `RPG_TOKEN_FILE`, clés de
+signature) sont lus par `rpg_kit.secrets`. Le hub garde ses dépendances FastAPI,
+scopes, politiques métier, contrôle des claims de présence table
+(`rpg_hub/identity/claims.py`), SSO, codes d'erreur et logs.
+
+Changements de comportement (codes et messages clients inchangés) : vérification
+plus stricte héritée de rpg-kit (en-têtes `jwk`/`x5c` refusés, `iss`/`aud`
+comparés à l'identique, issuer `urn:rpg:dev:` refusé hors développement quelle
+que soit la casse) ; fichiers privés stricts (propriétaire = utilisateur du
+processus, dossier contenant sûr, chemin sans `.`/`..`, jeton ASCII). Un fichier
+de clé ou de jeton qui ne respecte pas ces règles donne `issuer_unavailable` (503)
+ou `unauthorized` (401), comme avant pour un fichier invalide.
+
 La roue est vendue dans `vendor/` et épinglée par sha256 ; `rpg-kit` n'est
 **jamais** déclaré dans les dépendances de `pyproject.toml` (nom libre sur PyPI :
 risque de confusion de dépendances). Après `pip install -e`, installer la roue par
