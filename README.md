@@ -182,10 +182,22 @@ ses conteneurs, volumes et réseau. Il conserve les images. Si le groupe Docker
 vient d'être attribué : `sg docker -c 'python3 scripts/docker-smoke.py --image rpg-hub:smoke09'`.
 Ne pas utiliser les volumes ou secrets de production pour ce contrôle.
 
+## Identité et rpg-kit
+
+La roue est vendue dans `vendor/` et épinglée par sha256 ; `rpg-kit` n'est
+**jamais** déclaré dans les dépendances de `pyproject.toml` (nom libre sur PyPI :
+risque de confusion de dépendances). Après `pip install -e`, installer la roue par
+son chemin exact (ci-dessous) ; `tests/test_rpg_kit_origin.py` vérifie que la
+distribution installée est exactement cette roue. Mise à jour :
+`../rpg-kit/scripts/vendor.sh .` (nouvelle version de rpg-kit), puis reporter le
+sha256 dans ce README, le Dockerfile et ce test.
+
 ## Tests sans Docker
 
 ```sh
 python -m pip install -e '.[dev,integration]'
+echo "f61960b7f0393721087d67074f41002c3f7770ec6dee3490384002ec7b16dfc9  vendor/rpg_kit-0.1.0-py3-none-any.whl" | sha256sum -c -
+python -m pip install --no-index --no-deps --force-reinstall vendor/rpg_kit-0.1.0-py3-none-any.whl
 python -m pytest -q
 HUB_TEST_POSTGRES_URL='postgresql+psycopg://utilisateur@127.0.0.1:5432/base_de_test' python -m pytest tests/test_postgres.py -q
 npm ci --prefix frontend
