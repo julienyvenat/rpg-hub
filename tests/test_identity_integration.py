@@ -171,6 +171,20 @@ def test_local_session_expires_and_callback_does_not_reuse_revoked_hub_session(c
     assert client.get(confirm.headers['Location']).status_code == 403
 
 
+def force_jwks_refresh(verifier):
+    """Let a consumer fetch the rotated JWKS now instead of waiting 30 s.
+
+    rpg-kit consumers (media, and characters once migrated) expose their
+    rpg_kit.jwks cache: invalidate() is its public API. A consumer still on its
+    local copy keeps the legacy refresh timestamp.
+    """
+    cache = getattr(verifier, 'cache', None)
+    if cache is not None:
+        cache.invalidate()
+    else:
+        verifier.last_fetch -= 31
+
+
 def test_actual_media_characters_consumers_rotation_claims_and_production_dev_refusal(connected, tmp_path):
     hub, browser, apps, actors, campaign, admin_cookie, calls = connected
     cookie = browser.cookies.get(hub.state.settings.cookie_name)
@@ -184,7 +198,7 @@ def test_actual_media_characters_consumers_rotation_claims_and_production_dev_re
         assert claims['token_use'] == 'user' and all(s.startswith(name+':') for s in claims['scope'])
     hub.state.issuer.rotate()
     for name, verifier in consumers.items():
-        verifier.last_fetch -= 31
+        force_jwks_refresh(verifier)
         new = hub.state.issuer.user_token(cookie, 'rpg-'+name)['access_token']
         assert jwt.get_unverified_header(new)['kid'] != jwt.get_unverified_header(tokens[name])['kid']
         assert verifier.verify(new)['sub'] == actors[1]['sub']
