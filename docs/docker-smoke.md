@@ -23,7 +23,7 @@ retirer manuellement les seules ressources portant le préfixe affiché par Dock
 
 Contrôles sur chaque moteur :
 
-- Migration CLI de base vide vers Alembic0001 avant démarrage ; PostgreSQL réel16.
+- Migration CLI de base vide vers la tête Alembic courante (lue depuis les migrations, comparée à celle de l’image) avant démarrage ; PostgreSQL réel16.
 - `/healthz` et HEALTHCHECK Docker healthy, `/login` et assets JS/CSS intégrés.
 - UID10001, rootfs readonly vérifié par tentative d’écriture refusée, volume privé.
 - Bootstrap administrateur, connexion API et attributs cookie Secure/HttpOnly/SameSite.

@@ -74,7 +74,13 @@ from rpg_hub.core.accounts import User,now,AccountError
 app=create_app()
 with Session(app.state.accounts.engine) as db:
     user=db.exec(select(User).where(User.username=='smoke-admin')).one()
-    assert db.execute(text('SELECT version_num FROM alembic_version')).scalar()=='0001'
+    from pathlib import Path
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    import rpg_hub.migrations as migrations
+    config=Config();config.set_main_option('script_location',str(Path(migrations.__file__).parent))
+    head=ScriptDirectory.from_config(config).get_current_head()
+    assert head and db.execute(text('SELECT version_num FROM alembic_version')).scalar()==head
     if app.state.accounts.engine.dialect.name=='postgresql':
         assert int(db.execute(text('SHOW server_version_num')).scalar())//10000==16
 actor={'sub':user.id,'token_use':'user','scope':['hub:read','hub:write','hub:state','hub:append'],'campaigns':{}}
@@ -94,9 +100,25 @@ def unique(_):
     return app.state.journal.append(actor,game.id,event_id=str(uuid4()),type='narration',text='smoke-private-sentinel',visibility='gm').sequence
 with ThreadPoolExecutor(max_workers=4) as pool:
     assert sorted(pool.map(unique,range(8)))==list(range(2,10))
-print(json.dumps({'session':game.id.split('/')[-1],'total':9}))
+print(json.dumps({'session':game.id.split('/')[-1],'total':9,'head':head}))
 app.state.accounts.close()
 '''
+
+
+def repository_head():
+    """Expected Alembic head read from the repository's migration files (stdlib only)."""
+    versions = Path(__file__).resolve().parent.parent/'rpg_hub'/'migrations'/'versions'
+    revisions, parents = set(), set()
+    for path in versions.glob('*.py'):
+        text = path.read_text()
+        revision = re.search(r'^revision(?:: str)?\s*=\s*[\'"]([^\'"]+)[\'"]', text, re.M)
+        if revision:
+            revisions.add(revision.group(1))
+            parents.update(re.findall(r'^down_revision(?:: [^=]+)?\s*=\s*[\'"]([^\'"]+)[\'"]', text, re.M))
+    heads = revisions-parents
+    if len(heads) != 1:
+        raise RuntimeError('Expected exactly one Alembic head in the repository, found: '+repr(sorted(heads)))
+    return heads.pop()
 
 
 def main():
@@ -196,6 +218,8 @@ def main():
                        "exec(\"try:\\n open('/app/readonly-check','w')\\nexcept OSError as e:\\n assert e.errno==errno.EROFS\\nelse:\\n raise AssertionError('writable rootfs')\")")
                 bootstrap(container, password)
                 fixture = json.loads(docker('exec', '-i', container, 'python', '-', stdin=FIXTURE))
+                # The image must carry the repository's current head (catches a stale image).
+                assert fixture['head'] == repository_head(), 'Image Alembic head differs from repository'
                 kids = []
                 for _ in range(2):
                     docker('exec', container, 'rpg-hub', 'identity-rotate')
