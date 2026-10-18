@@ -53,6 +53,12 @@ class IdentityCheck(View):
     role: Literal['gm','player']|None
 
 
+class CharacterEngagement(View):
+    campaign_ref: str
+    character_ref: str
+    engaged: bool
+
+
 class SessionView(View):
     id: str
     campaign_ref: str

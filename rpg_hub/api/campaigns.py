@@ -1,5 +1,5 @@
 from typing import Literal
-from .views import CampaignView,CampaignPage,MemberPage,IdentityCheck
+from .views import CampaignView,CampaignPage,MemberPage,IdentityCheck,CharacterEngagement
 from uuid import UUID
 
 from fastapi import Depends,Query,Request,Response
@@ -122,6 +122,10 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
         dependencies.character(body.character_ref,campaign,actor,request.state.request_id)
         campaigns.assign(actor,campaign.id,body.character_ref)
         return {'status':'ok'}
+
+    @app.get('/api/v1/campaigns/{ident}/character-engagement',response_model=CharacterEngagement)
+    def engagement(ident:UUID,character_ref:str=Query(pattern=CHARACTER_PATTERN,max_length=128),actor=Depends(scoped('hub:read'))):
+        return campaigns.engagement(actor,'campaign/'+str(ident),character_ref)
 
     @app.get('/api/v1/identity/check',response_model=IdentityCheck)
     def check(subject:str=Query(pattern=r'^(user|service)/[a-z0-9]+(?:[_-][a-z0-9]+)*$',max_length=128),

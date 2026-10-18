@@ -29,6 +29,16 @@ dans toutes les sessions ; le journal et les références historiques restent
 conservés. Changer de fiche pendant une participation à une session open/running
 est refusé409, même après expiration de présence ; la fermeture libère ce verrou.
 
+Engagement d'une fiche (tâche 11) : `GET /api/v1/campaigns/{uuid}/character-engagement?character_ref=characters:character/<id>`
+(outil MCP `get_character_engagement`) répond `{campaign_ref,character_ref,engaged}`.
+`engaged` vaut vrai si un participant actif, membre actif de la campagne, porte cette
+fiche dans une session `open`/`running` de cette campagne : exactement la règle du
+verrou d'assignation, sans filtre de présence à90 s (le contexte, lui, l'applique).
+Une fiche inconnue du hub, une session planned/closed ou un participant exclu donnent
+faux. Autorisation : scope `hub:read`, jeton machine uniquement, service alloué `gm`
+sur la campagne (jeton et base) ; campagne non allouée ou inconnue = 404, utilisateur
+humain = 403, référence invalide = 422. Aucune donnée d'une autre campagne.
+
 Une session running fournit un lien de lancement construit exclusivement depuis
 `HUB_TABLE_ORIGIN` (HTTPS fixe ; HTTP loopback en développement seulement) et son
 UUID : `/sessions/{uuid}`. Aucun lien externe client ni JWT n'entre dans l'URL.

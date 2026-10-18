@@ -12,12 +12,13 @@ from rpg_kit.secrets import read_token_file
 
 from rpg_hub.api.journal import LogInput
 from rpg_hub.api.projections import campaign_view, context_view, log_view
-from rpg_hub.api.views import CampaignView, SessionContext, LogView
+from rpg_hub.api.views import CampaignView, CharacterEngagement, SessionContext, LogView
+from rpg_hub.core.references import CHARACTER_PATTERN
 from rpg_hub.core.accounts import AccountError
 from rpg_hub.core.observability import LOGGER
 
 TOOLS = {'get_campaign': {'ident', 'lang'}, 'get_session_context': {'ident', 'lang', 'limit', 'offset'},
-         'append_log': {'ident', 'body'}}
+         'append_log': {'ident', 'body'}, 'get_character_engagement': {'ident', 'character_ref'}}
 CODES = {401: 'unauthorized', 403: 'forbidden', 404: 'not_found', 409: 'conflict',
          422: 'validation_error', 429: 'rate_limited', 503: 'service_unavailable'}
 
@@ -151,4 +152,11 @@ def create_mcp(app, *, transport='http'):
                     **(body.model_dump() | {'event_id': str(body.event_id)}))
             return LogView.model_validate(log_view(entry)).model_dump(mode='json')
         return await invoke(ctx, 'append_log', operation)
+
+    @server.tool(description='Savoir si une fiche characters:character/<id> est engagée dans une session open/running de la campagne (UUID local) : même règle que le verrou de changement de fiche, présence 90 s ignorée. hub:read ; service alloué MJ à la campagne uniquement ; réponse campaign_ref, character_ref, engaged.')
+    async def get_character_engagement(ident: UUID, character_ref: Annotated[str, Field(pattern=CHARACTER_PATTERN, max_length=128)], ctx: Context) -> CallToolResult:
+        def operation():
+            data = app.state.campaigns.engagement(principal(ctx, 'hub:read'), 'campaign/'+str(ident), character_ref)
+            return CharacterEngagement.model_validate(data).model_dump(mode='json')
+        return await invoke(ctx, 'get_character_engagement', operation)
     return server

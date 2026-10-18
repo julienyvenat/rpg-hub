@@ -1,5 +1,6 @@
 """Real PostgreSQL tests; schemas are temporary inside a dedicated test database."""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 import os
 from uuid import uuid4
 
@@ -7,10 +8,13 @@ from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+from sqlmodel import Session
 
 from rpg_hub.api.app import create_app
 from rpg_hub.config import Settings
 from rpg_hub.core.accounts import AccountError, now
+from rpg_hub.core.sessions import SessionParticipant
+from rpg_hub.identity.issuer import ServiceClient
 
 PASSWORD = 'A-private-long-password'
 ORIGIN = 'https://hub.test'
@@ -93,3 +97,26 @@ def test_postgres_account_and_campaign_invitations_are_consumed_once(postgres):
             except AccountError as error: return error.status
         results = list(pool.map(accept, range(2)))
     assert results.count(campaign.id) == 1 and results.count(403) == 1
+
+
+def test_postgres_character_engagement_follows_lock_rule(postgres):
+    app, (gm, alice), campaign = postgres
+    ref = 'characters:character/alice'
+    service = {'sub': 'service/gm-agents', 'token_use': 'service', 'scope': ['hub:read'], 'campaigns': {campaign.id: 'gm'}}
+    with Session(app.state.accounts.engine) as db:
+        db.add(ServiceClient(service='gm-agents', secret_hash='x', grants={'rpg-hub': ['hub:read']}, campaigns={campaign.id: 'gm'}))
+        db.commit()
+    app.state.campaigns.assign(alice, campaign.id, ref)
+    game = app.state.sessions.plan(gm, campaign.id, {'en': 'S'}, now()+timedelta(days=1))
+    engaged = lambda: app.state.campaigns.engagement(service, campaign.id, ref)['engaged']
+    assert engaged() is False
+    app.state.sessions.update(gm, game.id, 1, state='open')
+    app.state.sessions.presence(alice, game.id, ref)
+    assert engaged() is True
+    with Session(app.state.accounts.engine) as db:
+        row = db.get(SessionParticipant, (game.id, alice['sub']))
+        row.last_seen = now()-timedelta(hours=1); db.add(row); db.commit()
+    assert engaged() is True
+    app.state.sessions.update(gm, game.id, 2, state='running')
+    app.state.sessions.update(gm, game.id, 3, state='closed')
+    assert engaged() is False

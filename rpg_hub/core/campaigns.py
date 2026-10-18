@@ -184,6 +184,24 @@ class Campaigns:
                 raise AccountError('character_locked',409)
             record.character_ref=character_ref;session.add(record);session.commit()
 
+    def engagement(self,actor,campaign_id,character_ref):
+        """Is the sheet held by an active participant of an open/running session of this campaign?
+
+        Same rule as the `assign` lock: presence expiry (90 s) is deliberately ignored.
+        Machine callers only, allocated gm on the campaign (404 otherwise)."""
+        character_reference(character_ref)
+        if actor['token_use']!='service':
+            raise AccountError('forbidden',403)
+        with Session(self.accounts.engine) as session:
+            self.member(session,actor,campaign_id,gm=True)
+            from .sessions import GameSession,SessionParticipant
+            held=session.exec(select(SessionParticipant.user_id).join(GameSession,GameSession.id==SessionParticipant.session_id)
+                .join(Membership,(Membership.user_id==SessionParticipant.user_id)&(Membership.campaign_id==GameSession.campaign_id))
+                .where(GameSession.campaign_id==campaign_id,GameSession.state.in_(['open','running']),
+                       SessionParticipant.active==True,Membership.active==True,
+                       SessionParticipant.character_ref==character_ref).limit(1)).first()
+            return {'campaign_ref':campaign_id,'character_ref':character_ref,'engaged':held is not None}
+
     def check(self,caller,subject,campaign_ref):
         if caller['token_use']!='service' or 'hub:membership' not in caller['scope']:
             raise AccountError('forbidden',403)

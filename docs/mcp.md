@@ -21,9 +21,10 @@ l'origine hub configurée et loopback ; Origin navigateur accepte uniquement
 | get_campaign | ident UUID local, lang=en/fr | hub:read, membre actuel ou machine allouée ; projection identique GET campagne |
 | get_session_context | ident UUID local, lang=en/fr, limit=50, offset=0 | hub:read, droits actuels ; projection identique GET context, roster filtré avant pagination |
 | append_log | ident UUID local, body identique POST journal | hub:append, MJ humain ou machine gm-agents/table allouée MJ ; entrée identique REST |
+| get_character_engagement | ident UUID campagne, character_ref | hub:read, machine allouée MJ à la campagne uniquement ; projection identique GET character-engagement |
 
 Les outils acceptent des UUID sans préfixe ; leurs réponses gardent les clés
-stables campaign/session/log. Seuls ces trois outils sont publiés, aucun outil
+stables campaign/session/log. Seuls ces quatre outils sont publiés, aucun outil
 admin, compte, reset ou émission de token. Le schema SDK valide arguments,
 langues, bornes et body extra-forbid. Une clé d'argument inconnue est refusée.
 Mêmes event_id/auteur/contenu sont idempotents entre REST et MCP ; modifier
@@ -52,7 +53,7 @@ Les refus métier ont isError=true et la même enveloppe `{error,request_id}`
 que REST. Les validations SDK sont normalisées avant d'exposer leurs messages
 pour ne jamais renvoyer une valeur confidentielle. Les erreurs de protocole
 JSON-RPC/MCP restent gérées par le SDK. Discovery/list_tools expose uniquement
-les schemas des trois outils, sans données de campagne.
+les schemas des quatre outils, sans données de campagne.
 
 HTTP réutilise X-Request-ID UUID ; chaque invocation stdio reçoit son UUID.
 Logs JSON UTC sur stderr avec noms d'outils fermés, statut et durée, sans
