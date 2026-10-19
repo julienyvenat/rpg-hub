@@ -20,10 +20,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
     HUB_FRONTEND_DIR=/app/frontend HUB_DEVELOPMENT=false HUB_REGISTRATION_ENABLED=false
 COPY --from=builder /wheels /wheels
 # rpg-kit: vendored wheel pinned by sha256, installed by exact path (never resolved by name).
-COPY vendor/rpg_kit-0.1.0-py3-none-any.whl /vendor/
-RUN echo "f61960b7f0393721087d67074f41002c3f7770ec6dee3490384002ec7b16dfc9  /vendor/rpg_kit-0.1.0-py3-none-any.whl" | sha256sum -c - \
+COPY vendor/rpg_kit-0.1.1-py3-none-any.whl /vendor/
+RUN echo "1cba45d139ae7a4abb571dd66b20755260de1303f5260f0f0e3c799684e835b1  /vendor/rpg_kit-0.1.1-py3-none-any.whl" | sha256sum -c - \
     && python -m pip install --no-index --find-links=/wheels rpg-hub \
-    && python -m pip install --no-index --no-deps --force-reinstall /vendor/rpg_kit-0.1.0-py3-none-any.whl \
+    && python -m pip install --no-index --no-deps --force-reinstall /vendor/rpg_kit-0.1.1-py3-none-any.whl \
     && rm -rf /wheels /vendor \
     && groupadd --gid ${RPG_GID} rpg \
     && useradd --create-home --uid ${RPG_UID} --gid ${RPG_GID} rpg \
