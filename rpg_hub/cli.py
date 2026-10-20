@@ -1,8 +1,87 @@
 import argparse
 from getpass import getpass
+import json
+import os
+from pathlib import Path
+import secrets
+import stat
 import sys
 
 from rpg_hub.config import Settings
+
+
+def write_secret(path, secret, rotate):
+    """Create the secret file 600 without ever following or truncating an existing one.
+    Returns (final_path, pending_temp or None): with --rotate over an existing file the secret
+    goes to a sibling temp file that replaces the target only after the database commit."""
+    target=Path(path)
+    if not target.parent.is_dir():
+        raise SystemExit("Registration failed: secret file directory does not exist")
+    try:
+        info=target.lstat()
+    except FileNotFoundError:
+        info=None
+    if info is not None:
+        if not rotate:
+            raise SystemExit("Registration failed: secret file exists (use --rotate to renew the secret)")
+        if not stat.S_ISREG(info.st_mode):
+            raise SystemExit("Registration failed: secret file is not a regular file")
+    destination=target if info is None else target.with_name(target.name+".new-"+secrets.token_hex(4))
+    previous=os.umask(0o077)
+    try:
+        fd=os.open(destination,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    except OSError:
+        raise SystemExit("Registration failed: cannot create secret file") from None
+    finally:
+        os.umask(previous)
+    try:
+        os.fchmod(fd,0o600)
+        os.write(fd,secret.encode());os.fsync(fd)
+    except BaseException:
+        os.close(fd);destination.unlink(missing_ok=True)
+        raise
+    os.close(fd)
+    return target,(destination if destination!=target else None)
+
+
+def load_grants(value):
+    text=value if value.lstrip().startswith("{") else Path(value).read_text()
+    return json.loads(text)
+
+
+def register_client(args):
+    from rpg_hub.api.app import create_app
+    from rpg_hub.core.accounts import AccountError
+    app=None
+    created=None
+    try:
+        app=create_app()
+        issuer=app.state.issuer
+        if args.command=="register-ui-client":
+            issuer.provision_ui(args.client_id,args.redirect_uri)
+            print("UI client registered: "+args.client_id)
+            return
+        grants=load_grants(args.grants)
+        campaigns={ref:"gm" for ref in args.campaigns}
+        secret=secrets.token_urlsafe(32)
+        target,pending=write_secret(args.secret_file,secret,args.rotate)
+        created=pending or target
+        issuer.provision_service(args.service,grants,campaigns,args.global_membership,secret=secret)
+        if pending is not None:
+            os.replace(pending,target)
+        created=None
+        print("Service client registered: "+args.service+" (secret written to "+str(target)+", mode 600)")
+    except AccountError as exc:
+        raise SystemExit("Registration failed: "+exc.code) from None
+    except SystemExit:
+        raise
+    except Exception:
+        raise SystemExit("Registration failed: check input and configuration") from None
+    finally:
+        if created is not None:
+            Path(created).unlink(missing_ok=True)
+        if app is not None:
+            app.state.accounts.close()
 
 
 def main():
@@ -15,6 +94,16 @@ def main():
     commands.add_parser("create-user",help="créer un compte utilisateur (non admin) depuis un terminal privé")
     commands.add_parser("identity-rotate",help="créer explicitement une clé ou tourner la clé de signature")
     commands.add_parser("mcp",help="servir les outils MCP protégés en stdio")
+    ui=commands.add_parser("register-ui-client",help="enregistrer/mettre à jour un client SSO navigateur (characters|codex|table|table-presence)")
+    ui.add_argument("client_id")
+    ui.add_argument("redirect_uri")
+    svc=commands.add_parser("register-service-client",help="enregistrer un client machine ; le secret est écrit dans --secret-file, jamais affiché")
+    svc.add_argument("service")
+    svc.add_argument("--grants",required=True,help="JSON {audience:[scopes]} ou chemin d'un fichier JSON")
+    svc.add_argument("--campaigns",nargs="*",default=[],help="références campaign/<slug> allouées en tant que gm")
+    svc.add_argument("--global-membership",action="store_true")
+    svc.add_argument("--secret-file",required=True,help="fichier créé en mode 600 (refuse d'écraser sans --rotate)")
+    svc.add_argument("--rotate",action="store_true",help="remplacer le secret d'un fichier existant")
     migrate=commands.add_parser("db-upgrade",help="appliquer les migrations versionnées sans démarrer le serveur")
     migrate.add_argument("--baseline-existing",action="store_true",help="adopter explicitement l'ancien schéma identique, après sauvegarde")
     args=parser.parse_args()
@@ -56,6 +145,9 @@ def main():
             print("Active kid: "+app.state.issuer.rotate())
         finally:
             app.state.accounts.close()
+        return
+    if args.command in ("register-ui-client","register-service-client"):
+        register_client(args)
         return
     from rpg_hub.api.app import Credentials, create_app
     if not sys.stdin.isatty() or not sys.stderr.isatty():

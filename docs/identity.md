@@ -88,3 +88,73 @@ backend et JWKS via HTTP réel loopback explicitement en développement, cookies
 locaux distincts, déconnexion locale/reconnexion hub et absence de JWT dans le
 navigateur. Installer l'extra Python `.[integration]` et disposer des dépôts
 frères. Les tests intégration Python sont ignorés si ces dépôts manquent.
+
+## Enregistrer les clients après un déploiement
+
+Un hub neuf n'a aucun client : `GET /oauth/authorize` répond `403 invalid_client`
+et aucun service machine ne peut obtenir de jeton. Deux commandes d'opérateur
+(l'accès au conteneur vaut autorité, comme `bootstrap-admin`) évitent l'API admin
+(cookie + CSRF). Elles réutilisent exactement les validations des routes admin
+(`Issuer.provision_ui` / `provision_service`), sont idempotentes, et n'affichent
+ni ne journalisent jamais un secret. Prérequis : `identity-rotate` fait,
+`bootstrap-admin` n'est pas nécessaire. Notation : `HUB=<projet>-rpg-hub-1`.
+
+### Clients UI (navigateur)
+
+URI exactes, HTTPS, sans wildcard/query/fragment ; `table-presence` doit avoir
+la même origine que `table` donc se déclare après lui. Callbacks lus dans
+`rpg-characters/.../core/sso.py`, `rpg-codex/.../core/sso.py` (`<origine>/auth/callback`)
+et `rpg-table/rpg_table/browser.py` (`/auth/callback`, `/auth/presence/callback`).
+
+```
+docker exec $HUB rpg-hub register-ui-client characters https://characters.jdr.yvenat.eu/auth/callback
+docker exec $HUB rpg-hub register-ui-client codex https://codex.jdr.yvenat.eu/auth/callback
+docker exec $HUB rpg-hub register-ui-client table https://table.jdr.yvenat.eu/auth/callback
+docker exec $HUB rpg-hub register-ui-client table-presence https://table.jdr.yvenat.eu/auth/presence/callback
+```
+
+Rejouer la commande met à jour l'URI et réactive le client. Si un service utilise
+une origine autre (`CHARACTERS_UI_ORIGIN`, `CODEX_UI_ORIGIN`, `TABLE_UI_ORIGIN`),
+enregistrer cette origine.
+
+### Clients machine
+
+`register-service-client <service> --grants <JSON|fichier> [--campaigns campaign/<slug> ...]
+[--global-membership] --secret-file <chemin> [--rotate]`. Le secret (256 bits) est
+écrit dans le fichier (mode 600, création exclusive) ; fichier existant : refus sauf
+`--rotate`, qui renouvelle le secret (l'ancien cesse de fonctionner). Écrire dans
+le tmpfs du conteneur puis copier sur l'hôte :
+
+```
+docker exec $HUB rpg-hub register-service-client table --secret-file /tmp/table.secret \
+  --global-membership --campaigns campaign/<slug> \
+  --grants '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-media":["media:read"],"rpg-characters":["characters:read"],"rpg-codex":["codex:read"],"rpg-rules":["rules:read"],"rpg-gm-agents":["gm-agents:run"]}'
+docker cp $HUB:/tmp/table.secret /chemin/prive/table-hub.secret && docker exec $HUB rm /tmp/table.secret
+chmod 600 /chemin/prive/table-hub.secret && sudo chown $TABLE_UID /chemin/prive/table-hub.secret
+
+docker exec $HUB rpg-hub register-service-client gm-agents --secret-file /tmp/gm-agents.secret \
+  --global-membership --campaigns campaign/<slug> \
+  --grants '{"rpg-hub":["hub:read","hub:membership"],"rpg-rules":["rules:read"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write"],"rpg-media":["media:read","media:generate"],"rpg-table":["table:read","table:state","table:write"]}'
+# puis copier le secret vers GM_AGENTS_HUB_SECRET (.env) et supprimer /tmp/gm-agents.secret
+
+docker exec $HUB rpg-hub register-service-client media --secret-file /tmp/media.secret \
+  --global-membership --grants '{"rpg-hub":["hub:membership"]}'
+```
+
+Grants retenus (déduits des demandes réelles de chaque service) :
+
+- **table** (`rpg-table/rpg_table/hub.py`, `sources.py`, `agent_client.py`) : hub `read`,
+  `membership`, `append` (membres, journal) ; `media/characters/codex/rules:read`
+  (lectures de sources) ; `gm-agents:run` (relais d'actions).
+- **gm-agents** (`mcp_clients/registry.py`, `auth.py`, `table_bridge.py`, `table_dice.py`) :
+  hub `read`, `membership` ; `rules:read` ; `characters:read|state` ; `codex:read|write` ;
+  `media:read|generate` ; `table:read|state|write`. `characters:grant` n'est pas demandé
+  par le code : non accordé (principe du moindre privilège).
+- **media** (`core/membership.py`) : uniquement `hub:membership` (contrôle d'appartenance
+  courante, avec et sans campagne, d'où `--global-membership`). media lit un jeton déjà
+  émis dans `hub.token` et n'utilise pas le secret : ce secret sert à l'émission du jeton
+  par l'opérateur, aucune commande n'automatise encore ce renouvellement (TTL 5 min).
+
+Le contrôle d'appartenance par campagne exige que la campagne soit allouée au client
+(`--campaigns`, rôle gm uniquement) : toute campagne ajoutée plus tard impose de relancer
+la commande avec la liste complète et `--rotate`.

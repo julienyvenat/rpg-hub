@@ -183,15 +183,23 @@ class Issuer:
                              roles=[user.global_role],campaigns=campaigns)
 
     def register_service(self, admin, cookie, service, grants, campaigns, global_membership=False):
+        return self.provision_service(service,grants,campaigns,global_membership,
+                                      authorize=lambda session:self.accounts.require_admin(session,admin,cookie))
+
+    def provision_service(self, service, grants, campaigns, global_membership=False, *, authorize=None, secret=None):
+        """Single validation and persistence path for machine clients. The admin route passes an
+        `authorize(session)` check; the operator CLI (container access is the authority) passes none.
+        Returns the new random secret (generated here unless the caller pre-wrote it to a file)."""
         validate_grants(grants)
         if 'characters:grant' in grants.get('rpg-characters', []) and service != 'gm-agents':
             raise AccountError('invalid_grants',422)
         if service not in SERVICE_NAMES or not isinstance(campaigns,dict) or any(not re.fullmatch(r'campaign/[a-z0-9]+(?:[_-][a-z0-9]+)*',k) or v!='gm' for k,v in campaigns.items()):
             raise AccountError('invalid_service',422)
-        secret=secrets.token_urlsafe(32)
+        secret=secret or secrets.token_urlsafe(32)
         with Session(self.accounts.engine) as session:
             self.accounts.transaction(session)
-            self.accounts.require_admin(session,admin,cookie)
+            if authorize is not None:
+                authorize(session)
             record=session.get(ServiceClient,service) or ServiceClient(service=service,secret_hash='',grants={})
             record.secret_hash=digest(secret);record.grants=grants;record.campaigns=campaigns
             record.global_membership=global_membership;record.active=True
@@ -229,6 +237,12 @@ class Issuer:
             return result
 
     def register_ui(self, admin, cookie, client_id, redirect_uri):
+        self.provision_ui(client_id,redirect_uri,
+                          authorize=lambda session:self.accounts.require_admin(session,admin,cookie))
+
+    def provision_ui(self, client_id, redirect_uri, *, authorize=None):
+        """Single validation and upsert path for UI clients (idempotent: updates URI, re-activates).
+        The admin route passes an `authorize(session)` check; the operator CLI passes none."""
         from urllib.parse import urlsplit
         if client_id not in ('characters','codex','table','table-presence'):
             raise AccountError('invalid_client',422)
@@ -245,7 +259,8 @@ class Issuer:
             raise AccountError('invalid_redirect',422)
         with Session(self.accounts.engine) as session:
             self.accounts.transaction(session)
-            self.accounts.require_admin(session,admin,cookie)
+            if authorize is not None:
+                authorize(session)
             if client_id == 'table-presence':
                 table = session.get(UIClient, 'table')
                 if table is None or not table.active or urlsplit(table.redirect_uri)[:2] != parsed[:2]:
