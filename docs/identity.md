@@ -212,6 +212,12 @@ qu'utilisateur ni élever un rôle humain (ses jetons restent `token_use=service
 Son rôle est « gm de service », identique à l'allocation par campagne. Un client sans le flag se
 comporte exactement comme avant ; il n'existe pas de wildcard implicite. Conséquence à accepter
 consciemment : un client compromis avec `--all-campaigns` voit **toutes** les campagnes dans la
-limite de ses scopes (`hub:read` : lecture des campagnes/membres ; `hub:membership` : contrôles
-d'appartenance de n'importe quel utilisateur). N'accorder le flag qu'aux services de confiance
-listés ci-dessus et limiter leurs grants.
+limite de ses scopes : `hub:read` ouvre, sur toutes les campagnes, la lecture des campagnes et
+des membres, des séances, de la route d'engagement d'une fiche et du **journal, y compris les
+entrées réservées au MJ (`gm`) et au propriétaire (`owner`), et son export** ; `hub:membership`
+permet les contrôles d'appartenance de n'importe quel utilisateur ; `hub:append` permet d'écrire
+dans le journal de **n'importe quelle** campagne. Le rayon d'un secret compromis est donc global.
+N'accorder le flag qu'aux services de confiance listés ci-dessus, limiter leurs grants au strict
+nécessaire, et rappeler que revenir en arrière sur l'image du hub après la migration 0003
+exige une restauration de sauvegarde (la révision `0003` est inconnue des anciennes images :
+`db-upgrade` échouerait).
