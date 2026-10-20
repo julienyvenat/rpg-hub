@@ -12,6 +12,7 @@ def main():
     serve.add_argument("--host",default="127.0.0.1")
     serve.add_argument("--port",type=int,default=8000)
     commands.add_parser("bootstrap-admin")
+    commands.add_parser("create-user",help="créer un compte utilisateur (non admin) depuis un terminal privé")
     commands.add_parser("identity-rotate",help="créer explicitement une clé ou tourner la clé de signature")
     commands.add_parser("mcp",help="servir les outils MCP protégés en stdio")
     migrate=commands.add_parser("db-upgrade",help="appliquer les migrations versionnées sans démarrer le serveur")
@@ -45,7 +46,8 @@ def main():
         from rpg_hub.api.app import create_app
         from rpg_hub.core.observability import configure_logging, LOG_CONFIG
         configure_logging()
-        uvicorn.run(create_app(),host=args.host,port=args.port,log_config=LOG_CONFIG,access_log=False,proxy_headers=False)
+        proxy=Settings.from_env().uvicorn_proxy_options()
+        uvicorn.run(create_app(),host=args.host,port=args.port,log_config=LOG_CONFIG,access_log=False,**proxy)
         return
     if args.command=="identity-rotate":
         from rpg_hub.api.app import create_app
@@ -57,7 +59,7 @@ def main():
         return
     from rpg_hub.api.app import Credentials, create_app
     if not sys.stdin.isatty() or not sys.stderr.isatty():
-        raise SystemExit("Bootstrap requires a private interactive terminal")
+        raise SystemExit(("User creation" if args.command=="create-user" else "Bootstrap")+" requires a private interactive terminal")
     app=None
     try:
         app=create_app(Settings.from_env())
@@ -67,10 +69,12 @@ def main():
         if password!=confirmation:
             raise ValueError("Password confirmation differs")
         values=Credentials(username=username,password=password)
-        user=app.state.accounts.bootstrap(values.username,values.password)
+        create=app.state.accounts.create_user if args.command=="create-user" else app.state.accounts.bootstrap
+        user=create(values.username,values.password)
         print("Created: "+user.id)
     except Exception:
-        raise SystemExit("Admin creation failed: check account input and configuration") from None
+        label="User" if args.command=="create-user" else "Admin"
+        raise SystemExit(label+" creation failed: check account input and configuration") from None
     finally:
         if app is not None:
             app.state.accounts.close()

@@ -65,7 +65,7 @@ def create_app(settings=None,*,dependencies=None):
     settings.data_dir.mkdir(parents=True,exist_ok=True)
     if settings.data_dir.is_symlink():
         raise ValueError("Invalid hub data directory")
-    accounts=Accounts(settings.database_url,registration=settings.registration)
+    accounts=Accounts(settings.database_url,registration=settings.registration,invitations=settings.invitations_enabled)
     @asynccontextmanager
     async def lifespan(app):
         try:

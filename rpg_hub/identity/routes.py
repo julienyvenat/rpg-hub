@@ -141,6 +141,15 @@ def register_identity(app, accounts, settings, Input, mutation):
     def exchange(body:Exchange,request:Request,response:Response):
         if request.headers.get('Origin') is not None:
             raise AccountError('backend_exchange_required',403)
-        accounts.throttle('sso-exchange',body.client_id,request.client.host if request.client else 'unknown')
+        ip=request.client.host if request.client else 'unknown'
+        # Only refused exchanges count, keyed by (client_id, IP) plus IP: a public
+        # client_id alone must never let a stranger lock out legitimate sign-ins.
+        key=body.client_id+':'+ip
+        accounts.throttle('sso-exchange',key,ip,record=False)
         response.headers['Cache-Control']='no-store'
-        return issuer.exchange(body.code,body.client_id,body.redirect_uri,body.code_verifier,body.session_ref)
+        try:
+            return issuer.exchange(body.code,body.client_id,body.redirect_uri,body.code_verifier,body.session_ref)
+        except AccountError as exc:
+            if exc.code!='rate_limited':
+                accounts.throttle('sso-exchange',key,ip,check=False)
+            raise

@@ -11,6 +11,29 @@ username sur entrée standard, mot de passe et confirmation via getpass ;
 aucun secret en argument ou sortie. Un second bootstrap est refusé.
 Un terminal interactif privé est obligatoire ; la validation ne renvoie
 jamais l'exception brute ni le mot de passe saisi.
+Créer un compte utilisateur (rôle non admin) en ligne de commande :
+`rpg-hub create-user` (mêmes garde-fous que `bootstrap-admin` : terminal privé,
+mot de passe par getpass avec confirmation, erreur générique, refus d'un nom existant).
+`HUB_INVITATIONS_ENABLED` (`true` par défaut, valeurs strictes `true`/`false`) :
+à `false`, `/api/v1/auth/register` répond toujours 403 (`invitation_invalid`,
+même avec un jeton émis avant) et `/api/v1/admin/account-invitations` répond 403 ;
+les comptes ne naissent plus que de `bootstrap-admin` / `create-user`.
+
+## Proxys de confiance (`HUB_TRUSTED_PROXIES`)
+
+Derrière Traefik, sans configuration, toutes les requêtes semblent venir de l'IP
+du proxy et les compteurs par IP (login, reset, register, service-token,
+`/oauth/token`) deviennent globaux. `HUB_TRUSTED_PROXIES` : IP ou CIDR séparés
+par des virgules (vide par défaut = en-têtes `X-Forwarded-*` ignorés ; `*`
+refusé ; valeur invalide = échec au démarrage). Renseignée, uvicorn
+(`proxy_headers` + `forwarded_allow_ips`) ne lit `X-Forwarded-For` que si
+l'appel direct vient d'un proxy de confiance, et retient l'adresse la plus à
+droite non fiable : des valeurs forgées en tête sont sans effet. Recommandé :
+le sous-réseau docker du réseau Traefik (`docker network inspect proxy-rpg`,
+ex. `172.18.0.0/16`), jamais une plage plus large, et le hub ne doit pas être
+joignable sans passer par Traefik. `/oauth/token` ne compte que les échanges
+refusés, par (client_id, IP) et par IP.
+
 Inscription publique désactivée par défaut. L'administrateur connecté crée
 une invitation avec Origin exact et X-CSRF-Token, et remet manuellement le
 token à son destinataire. Pas d'envoi mail ni communication automatique.

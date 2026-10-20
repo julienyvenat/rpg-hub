@@ -91,7 +91,7 @@ def database_engine(database_url):
 
 
 class Accounts:
-    def __init__(self, database_url, *, registration=False):
+    def __init__(self, database_url, *, registration=False, invitations=True):
         self.engine=database_engine(database_url)
         from rpg_hub.migrations import upgrade_database
         try:
@@ -100,6 +100,7 @@ class Accounts:
             self.engine.dispose()
             raise
         self.registration=registration
+        self.invitations=invitations
         self.hasher=PasswordHasher(time_cost=3,memory_cost=65536,parallelism=4)
         self.dummy_hash=self.hash_password(secrets.token_urlsafe(32))
 
@@ -122,18 +123,21 @@ class Accounts:
             # Preserve the existing v1 serialized-write semantics across all replicas.
             session.execute(text('SELECT pg_advisory_xact_lock(:key)'),{'key':WRITE_LOCK})
 
-    def throttle(self, action, username, ip):
+    def throttle(self, action, username, ip, *, check=True, record=True):
+        """Per-user and per-IP budget; check=False/record=False split it for failure-only counting."""
         cutoff=now()-timedelta(minutes=15)
         with Session(self.engine) as session:
             self.transaction(session)
             session.exec(delete(Attempt).where(Attempt.created_at<cutoff))
             keys=[(digest(action+":user:"+username),10),(digest(action+":ip:"+ip),30)]
-            for key,limit in keys:
-                attempts=session.exec(select(Attempt).where(Attempt.key_hash==key,Attempt.created_at>=cutoff)).all()
-                if len(attempts)>=limit:
-                    raise AccountError("rate_limited",429)
-            for key,_ in keys:
-                session.add(Attempt(key_hash=key))
+            if check:
+                for key,limit in keys:
+                    attempts=session.exec(select(Attempt).where(Attempt.key_hash==key,Attempt.created_at>=cutoff)).all()
+                    if len(attempts)>=limit:
+                        raise AccountError("rate_limited",429)
+            if record:
+                for key,_ in keys:
+                    session.add(Attempt(key_hash=key))
             session.commit()
 
     def service_token_budget(self, session, service, ip, *, authenticated):
@@ -183,6 +187,19 @@ class Accounts:
             session.refresh(user)
             return user
 
+    def create_user(self,username,password):
+        """Operator-created non-admin account (CLI); never grants the admin role."""
+        hashed=self.hash_password(password)
+        with Session(self.engine) as session:
+            self.transaction(session)
+            if session.exec(select(User).where(User.username==username)).first():
+                raise AccountError("username_unavailable",409)
+            user=User(username=username,password_hash=hashed,global_role="user")
+            session.add(user)
+            session.commit()
+            session.refresh(user)
+            return user
+
     def require_admin(self,session,ident,cookie=None):
         if cookie is not None:
             browser=session.get(BrowserSession,digest(cookie))
@@ -194,6 +211,8 @@ class Accounts:
         return user
 
     def invite(self,admin,*,cookie=None):
+        if not self.invitations:
+            raise AccountError("invitations_disabled",403)
         token=secrets.token_urlsafe(32)
         with Session(self.engine) as session:
             self.transaction(session)
@@ -203,6 +222,8 @@ class Accounts:
         return token
 
     def register(self,username,password,invitation=None):
+        if not self.invitations:
+            raise AccountError("invitation_invalid",403)
         hashed=self.hash_password(password)
         with Session(self.engine) as session:
             self.transaction(session)
