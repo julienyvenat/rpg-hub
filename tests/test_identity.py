@@ -110,6 +110,10 @@ def test_characters_grant_scope_requires_current_gm_membership(setup):
     machine = verify(app, issuer.service_token('gm-agents', secret, 'rpg-characters',
                                               ['characters:grant'])['access_token'], 'rpg-characters')
     assert machine['sub'] == 'service/gm-agents' and machine['campaigns'][created.id] == 'gm'
+    with pytest.raises(AccountError) as rejected:
+        issuer.register_service(gm.id, gm_cookie, 'table',
+            {'rpg-characters': ['characters:grant']}, {created.id: 'gm'})
+    assert rejected.value.code == 'invalid_grants'
 
 
 def test_pkce_single_use_replay_concurrency(setup):

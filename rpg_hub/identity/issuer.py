@@ -184,6 +184,8 @@ class Issuer:
 
     def register_service(self, admin, cookie, service, grants, campaigns, global_membership=False):
         validate_grants(grants)
+        if 'characters:grant' in grants.get('rpg-characters', []) and service != 'gm-agents':
+            raise AccountError('invalid_grants',422)
         if service not in SERVICE_NAMES or not isinstance(campaigns,dict) or any(not re.fullmatch(r'campaign/[a-z0-9]+(?:[_-][a-z0-9]+)*',k) or v!='gm' for k,v in campaigns.items()):
             raise AccountError('invalid_service',422)
         secret=secrets.token_urlsafe(32)
