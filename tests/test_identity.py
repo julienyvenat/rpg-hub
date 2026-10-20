@@ -80,6 +80,38 @@ def sso(setup):
     return issuer,redirect,verifier,code
 
 
+def test_characters_grant_scope_requires_current_gm_membership(setup):
+    app, gm, gm_cookie = setup
+    accounts, campaigns, issuer = app.state.accounts, app.state.campaigns, app.state.issuer
+    player = accounts.register('player', PASSWORD, accounts.invite(gm.id))
+    _, player_cookie = accounts.login('player', PASSWORD, 'local')
+    actor = {'sub': gm.id, 'token_use': 'user', 'scope': ['hub:read', 'hub:write'], 'campaigns': {}}
+    created = campaigns.create(actor, {'en': 'Grant scope'}, 'codex:universe/demo',
+                               'dnd5e-srd-5.2.1', 'human')
+    campaigns.accept({**actor, 'sub': player.id}, campaigns.invite(actor, created.id))
+
+    gm_claims = verify(app, issuer.user_token(gm_cookie, 'rpg-characters')['access_token'], 'rpg-characters')
+    player_claims = verify(app, issuer.user_token(player_cookie, 'rpg-characters')['access_token'], 'rpg-characters')
+    assert 'characters:grant' in gm_claims['scope']
+    assert 'characters:grant' not in player_claims['scope']
+
+    redirect = 'https://characters.test/auth/callback'
+    issuer.register_ui(gm.id, gm_cookie, 'characters', redirect)
+    verifier = 'x' * 64
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+    for cookie, expected in ((gm_cookie, True), (player_cookie, False)):
+        code = issuer.authorize(cookie, 'characters', redirect, challenge)
+        claims = verify(app, issuer.exchange(code, 'characters', redirect, verifier)['access_token'],
+                        'rpg-characters')
+        assert ('characters:grant' in claims['scope']) is expected
+
+    secret = issuer.register_service(gm.id, gm_cookie, 'gm-agents',
+        {'rpg-characters': ['characters:grant']}, {created.id: 'gm'})
+    machine = verify(app, issuer.service_token('gm-agents', secret, 'rpg-characters',
+                                              ['characters:grant'])['access_token'], 'rpg-characters')
+    assert machine['sub'] == 'service/gm-agents' and machine['campaigns'][created.id] == 'gm'
+
+
 def test_pkce_single_use_replay_concurrency(setup):
     issuer,redirect,verifier,code=sso(setup)
     with pytest.raises(AccountError):

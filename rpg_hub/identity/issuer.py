@@ -24,11 +24,18 @@ from rpg_hub.core.accounts import AccountError, BrowserSession, User, digest, no
 from .claims import validate_claims
 
 SCOPES = {
- 'rules': {'read'}, 'media': {'read','generate'}, 'characters': {'read','write','state'},
+ 'rules': {'read'}, 'media': {'read','generate'}, 'characters': {'read','write','state','grant'},
  'codex': {'read','write','reveal'}, 'gm-agents': {'read','write','run'},
  'hub': {'read','write','state','append','membership','admin'}, 'table': {'read','write','state'},
 }
 SERVICE_NAMES = frozenset(SCOPES)
+
+
+def human_scopes(service, requested, campaigns):
+    """The grant scope is issued only to current human campaign GMs."""
+    if service == 'characters' and 'gm' not in campaigns.values():
+        return [scope for scope in requested if scope != 'characters:grant']
+    return list(requested)
 
 
 class SigningKey(SQLModel, table=True):
@@ -169,9 +176,11 @@ class Issuer:
             self.accounts.transaction(session)
             user,_=self.browser(session,cookie)
             # Admin authority is never delegated to a service token by this browser flow.
-            scopes=[service+':'+s for s in sorted(SCOPES[service]-{'admin','membership'})]
+            campaigns=self.membership(session,user)
+            scopes=human_scopes(service,
+                [service+':'+s for s in sorted(SCOPES[service]-{'admin','membership'})], campaigns)
             return self.sign(session,subject=user.id,use='user',audience=audience,scopes=scopes,
-                             roles=[user.global_role],campaigns=self.membership(session,user))
+                             roles=[user.global_role],campaigns=campaigns)
 
     def register_service(self, admin, cookie, service, grants, campaigns, global_membership=False):
         validate_grants(grants)
@@ -309,7 +318,9 @@ class Issuer:
             if record.session_ref != session_ref:
                 raise AccountError('invalid_grant',403)
             presence = self.presence_binding(session,user,session_ref,record.browser_hash) if client_id=='table-presence' else None
-            result=self.sign(session,subject=user.id,use='user',audience=client.audience,scopes=client.scopes,
-                             roles=[user.global_role],campaigns=self.membership(session,user),presence=presence)
+            campaigns=self.membership(session,user)
+            result=self.sign(session,subject=user.id,use='user',audience=client.audience,
+                             scopes=human_scopes(client_id,client.scopes,campaigns),
+                             roles=[user.global_role],campaigns=campaigns,presence=presence)
             record.used=True;session.add(record);session.commit()
             return result
