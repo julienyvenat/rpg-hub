@@ -17,7 +17,7 @@ def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(
         upgrade_database(engine)
         assert set(inspect(engine).get_table_names()) == TABLES | {'alembic_version'}
         with engine.connect() as db:
-            assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == '0002'
+            assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == '0003'
         app = create_app(Settings(tmp_path/'data', str(engine.url)))
         app.state.accounts.close()
     finally:

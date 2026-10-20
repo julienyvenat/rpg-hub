@@ -25,6 +25,7 @@ def register_identity(app, accounts, settings, Input, mutation):
         grants: dict[str,list[str]] = Field(max_length=7)
         campaigns: dict[str,str] = Field(default_factory=dict,max_length=200)
         global_membership: bool = False
+        all_campaigns: bool = False
 
     class ServiceToken(Audience):
         service: str = Field(max_length=32)
@@ -60,7 +61,7 @@ def register_identity(app, accounts, settings, Input, mutation):
     def register_service(body:ServiceRegistration,request:Request,response:Response,user=Depends(mutation)):
         response.headers['Cache-Control']='no-store'
         return {'service':body.service,'secret':issuer.register_service(user.id,request.cookies[settings.cookie_name],
-            body.service,body.grants,body.campaigns,body.global_membership)}
+            body.service,body.grants,body.campaigns,body.global_membership,body.all_campaigns)}
 
     @app.delete('/api/v1/admin/service-clients/{service}')
     def revoke_service(service:str,request:Request,user=Depends(mutation)):
