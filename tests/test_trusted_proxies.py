@@ -65,7 +65,7 @@ def test_env_parsing_and_validation(monkeypatch, tmp_path):
     assert loaded.trusted_proxies == ('172.18.0.0/16', '10.0.0.5', '::1')
     assert loaded.uvicorn_proxy_options() == {'proxy_headers': True,
                                               'forwarded_allow_ips': '172.18.0.0/16,10.0.0.5,::1'}
-    for bad in ('*', 'traefik', '172.18.0.0/99', '10.0.0.1,,10.0.0.2', '10.0.0.1,'):
+    for bad in ('*', 'traefik', '172.18.0.0/99', '172.18.0.5/16', '10.0.0.1,,10.0.0.2', '10.0.0.1,'):
         monkeypatch.setenv('HUB_TRUSTED_PROXIES', bad)
         with pytest.raises(ValueError, match='HUB_TRUSTED_PROXIES'):
             Settings.from_env()
@@ -106,6 +106,9 @@ def test_forwarded_for_honoured_only_from_trusted_proxy(tmp_path):
     # Forged leading values: the right-most untrusted hop wins, not the left-most.
     assert whoami(trusted, '1.1.1.1, 2.2.2.2, 203.0.113.9') == '203.0.113.9'
     assert whoami(trusted, '1.1.1.1, 203.0.113.9, 127.0.0.1') == '203.0.113.9'
+    cidr = settings(tmp_path, ('127.0.0.0/8',)).uvicorn_proxy_options()
+    assert whoami(cidr, '203.0.113.9') == '203.0.113.9'
+    assert whoami(cidr, '1.1.1.1, 2.2.2.2, 203.0.113.9') == '203.0.113.9'
     # Direct caller is not a trusted proxy: header ignored.
     elsewhere = settings(tmp_path, ('10.9.0.0/16',)).uvicorn_proxy_options()
     assert whoami(elsewhere, '203.0.113.9') == '127.0.0.1'

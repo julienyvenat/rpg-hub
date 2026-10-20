@@ -65,6 +65,8 @@ def create_app(settings=None,*,dependencies=None):
     settings.data_dir.mkdir(parents=True,exist_ok=True)
     if settings.data_dir.is_symlink():
         raise ValueError("Invalid hub data directory")
+    if not settings.development and not settings.trusted_proxies:
+        logging.getLogger("rpg.hub").warning("HUB_TRUSTED_PROXIES is empty: without trusted proxies, per-IP limits are global behind a reverse proxy")
     accounts=Accounts(settings.database_url,registration=settings.registration,invitations=settings.invitations_enabled)
     @asynccontextmanager
     async def lifespan(app):

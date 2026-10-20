@@ -18,9 +18,9 @@ class Settings:
     def __post_init__(self):
         for item in self.trusted_proxies:
             try:
-                ipaddress.ip_network(item,strict=False) if "/" in item else ipaddress.ip_address(item)
+                ipaddress.ip_network(item,strict=True) if "/" in item else ipaddress.ip_address(item)
             except ValueError:
-                raise ValueError("Invalid HUB_TRUSTED_PROXIES entry: "+repr(item)+" (expected IP or CIDR, comma-separated)") from None
+                raise ValueError("Invalid HUB_TRUSTED_PROXIES entry: "+repr(item)+" (expected IP or CIDR without host bits, comma-separated)") from None
         parsed=urlsplit(self.origin)
         if (parsed.path or parsed.query or parsed.fragment or parsed.username or not parsed.hostname
                 or parsed.scheme not in ("http","https")):

@@ -31,7 +31,14 @@ l'appel direct vient d'un proxy de confiance, et retient l'adresse la plus à
 droite non fiable : des valeurs forgées en tête sont sans effet. Recommandé :
 le sous-réseau docker du réseau Traefik (`docker network inspect proxy-rpg`,
 ex. `172.18.0.0/16`), jamais une plage plus large, et le hub ne doit pas être
-joignable sans passer par Traefik. `/oauth/token` ne compte que les échanges
+joignable sans passer par Traefik.
+
+Risque résiduel : tant que la plage de confiance est un sous-réseau, tout
+service de ce réseau peut forger `X-Forwarded-For` en appelant le hub
+directement. Utiliser la plage la plus étroite possible : le /32 de Traefik
+si son IP est fixée, jamais plus large que le réseau dédié au proxy. Les
+CIDR avec bits d'hôte (ex. `172.18.0.5/16`) sont refusés au démarrage.
+Si `HUB_TRUSTED_PROXIES` est vide hors dev, un avertissement est journalisé. `/oauth/token` ne compte que les échanges
 refusés, par (client_id, IP) et par IP.
 
 Inscription publique désactivée par défaut. L'administrateur connecté crée
