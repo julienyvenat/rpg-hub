@@ -123,14 +123,15 @@ enregistrer cette origine.
 [--global-membership] --secret-file <chemin> [--rotate]`. Le secret (256 bits) est
 écrit dans le fichier (mode 600, création exclusive) ; fichier existant : refus sauf
 `--rotate`, qui renouvelle le secret (l'ancien cesse de fonctionner). Écrire dans
-le tmpfs du conteneur puis copier sur l'hôte :
+le tmpfs du conteneur puis le lire vers l'hôte avec `docker exec … cat` redirigé
+(`docker cp` ne lit pas les montages tmpfs) :
 
 ```
 docker exec $HUB rpg-hub register-service-client table --secret-file /tmp/table.secret \
   --global-membership --campaigns campaign/<slug> \
   --grants '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-media":["media:read"],"rpg-characters":["characters:read"],"rpg-codex":["codex:read"],"rpg-rules":["rules:read"],"rpg-gm-agents":["gm-agents:run"]}'
-docker cp $HUB:/tmp/table.secret /chemin/prive/table-hub.secret && docker exec $HUB rm /tmp/table.secret
-chmod 600 /chemin/prive/table-hub.secret && sudo chown $TABLE_UID /chemin/prive/table-hub.secret
+(umask 077; docker exec $HUB cat /tmp/table.secret > /chemin/prive/table-hub.secret) && docker exec $HUB rm /tmp/table.secret
+sudo chown $TABLE_UID /chemin/prive/table-hub.secret   # le service lit son fichier (mode 600)
 
 docker exec $HUB rpg-hub register-service-client gm-agents --secret-file /tmp/gm-agents.secret \
   --global-membership --campaigns campaign/<slug> \
@@ -140,6 +141,12 @@ docker exec $HUB rpg-hub register-service-client gm-agents --secret-file /tmp/gm
 docker exec $HUB rpg-hub register-service-client media --secret-file /tmp/media.secret \
   --global-membership --grants '{"rpg-hub":["hub:membership"]}'
 ```
+
+Attention : relancer la commande pour un service déjà enregistré avec un **autre**
+chemin de fichier renouvelle son secret sans avertissement (le garde-fou porte sur le
+fichier, pas sur le client). Le service en production perd alors son accès tant que
+le nouveau secret n'est pas distribué. Ajouter une campagne à un client existant
+exige de même `--rotate` et une redistribution du secret.
 
 Grants retenus (déduits des demandes réelles de chaque service) :
 
