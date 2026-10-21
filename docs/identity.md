@@ -222,3 +222,7 @@ N'accorder le flag qu'aux services de confiance listés ci-dessus, limiter leurs
 nécessaire, et rappeler que revenir en arrière sur l'image du hub après la migration 0003
 exige une restauration de sauvegarde (la révision `0003` est inconnue des anciennes images :
 `db-upgrade` échouerait).
+
+### Instantané des campagnes dans les jetons machine
+
+Avec `--all-campaigns`, chaque émission embarque les campagnes existantes avec rôle gm, sans modifier la définition persistée du client. Une campagne créée après émission apparaît au prochain jeton (TTL300s, renouvellement automatique). Les contrôles courants du hub restent requis et peuvent refuser un ancien jeton après retrait de droits. Aucun scope ni audience supplémentaire. Un JWT dépassant la limite commune de16384caractères est refusé503 (`token_too_large`), sans troncature de campagnes.

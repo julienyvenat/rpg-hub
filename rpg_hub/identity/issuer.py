@@ -256,8 +256,16 @@ class Issuer:
                 session.commit()
                 raise AccountError('forbidden',403)
             self.accounts.service_token_budget(session,service,ip,authenticated=True)
+            campaigns=dict(client.campaigns)
+            if client.all_campaigns is True:
+                from rpg_hub.core.campaigns import Campaign
+                campaigns.update({ident:'gm' for ident in session.exec(select(Campaign.id))})
             result=self.sign(session,subject='service/'+service,use='service',audience=audience,
-                             scopes=scopes,roles=['service'],campaigns=client.campaigns)
+                             scopes=scopes,roles=['service'],campaigns=campaigns)
+            # Downstream verifiers reject tokens above this shared wire limit. Never return
+            # a truncated allocation or a token that every service will reject.
+            if len(result['access_token'])>16384:
+                raise AccountError('token_too_large',503)
             session.commit()
             return result
 

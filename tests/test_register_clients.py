@@ -249,7 +249,7 @@ def test_all_campaigns_covers_campaign_created_after_registration_and_nothing_mo
         assert error.value.status == 403
     claims = verify(app, tok, 'rpg-hub')
     assert claims['scope'] == ['hub:membership'] and claims['roles'] == ['service'] and claims['token_use'] == 'service'
-    assert claims['campaigns'] == {}
+    assert claims['campaigns'] == {c.id: 'gm'}
     with plain(app) as client:
         auth = {'Authorization': 'Bearer ' + tok}
         assert client.post('/api/v1/campaigns', json={}, headers=auth).status_code in (403, 422)
@@ -408,3 +408,32 @@ def test_registration_is_logged_without_secret(world, monkeypatch, tmp_path):
     fields = json.loads(line)
     assert fields['event'] == 'service_client_registered' and fields['all_campaigns'] is True
     assert secret not in line
+
+
+def test_all_campaigns_jwt_is_an_issuance_snapshot_not_a_persisted_expansion(world, monkeypatch, tmp_path):
+    app,user,_=world
+    secret=register(app,monkeypatch,tmp_path,'--all-campaigns')
+    first=make_campaign(app,user)
+    before=token(app,secret)
+    claims=verify(app,before,'rpg-hub')
+    assert claims['campaigns']=={first.id:'gm'}
+    assert claims['exp']-claims['iat']==300
+    second=make_campaign(app,user)
+    assert second.id not in verify(app,before,'rpg-hub')['campaigns']
+    assert verify(app,token(app,secret),'rpg-hub')['campaigns']=={first.id:'gm',second.id:'gm'}
+    assert service(app).campaigns=={}
+    with Session(app.state.accounts.engine) as db:
+        client=db.get(ServiceClient,'table')
+        client.all_campaigns=False
+        db.add(client);db.commit()
+    assert check(app,before,user.id,first.id).status_code==403
+    assert verify(app,token(app,secret),'rpg-hub')['campaigns']=={}
+
+
+def test_service_token_refuses_oversized_wire_token(world, monkeypatch, tmp_path):
+    app,_,_=world
+    secret=register(app,monkeypatch,tmp_path,'--all-campaigns')
+    monkeypatch.setattr(app.state.issuer,'sign',lambda *a,**kw:{'access_token':'x'*16385})
+    with pytest.raises(AccountError) as error:
+        token(app,secret)
+    assert error.value.status==503 and error.value.code=='token_too_large'
