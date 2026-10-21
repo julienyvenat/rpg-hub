@@ -157,9 +157,10 @@ docker exec $HUB rpg-hub register-service-client codex --secret-file /tmp/codex.
   --global-membership --all-campaigns --grants '{"rpg-hub":["hub:membership"]}'
 
 docker exec $HUB rpg-hub register-service-client characters --secret-file /tmp/characters.secret \
-  --global-membership --all-campaigns --grants '{"rpg-hub":["hub:read","hub:membership"]}'
-# characters : ajouter à --grants les audiences que ses fichiers jeton CODEX/MEDIA
-# demandent réellement si le même secret les émet.
+  --global-membership --all-campaigns \
+  --grants '{"rpg-hub":["hub:membership","hub:read"],"rpg-codex":["codex:read"],"rpg-media":["media:read","media:generate"]}'
+# characters : les audiences codex/media sont celles que ses fichiers jeton CODEX/MEDIA demandent réellement.
+# media:generate permet à characters de dépenser si le budget media est > 0.
 ```
 
 Changer ensuite un client sans toucher à son secret (ex. ajouter `--all-campaigns` à un
