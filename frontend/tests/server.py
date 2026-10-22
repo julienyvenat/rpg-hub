@@ -10,7 +10,7 @@ from rpg_hub.api.app import create_app
 from rpg_hub.config import Settings
 from rpg_hub.core.accounts import User
 from rpg_hub.core.campaigns import Campaign, Membership
-from rpg_hub.identity.reference import verify_token
+from rpg_hub.identity.claims import verify_token
 
 
 data = TemporaryDirectory(prefix='rpg-hub-e2e-')
@@ -25,8 +25,10 @@ app.state.issuer.rotate()
 
 
 def service(request):
-    if request.url.host == 'rules.jdr.yvenat.eu' and request.url.path == '/api/v1/editions/dnd5e-srd-5.2.1':
-        return httpx.Response(200, json={'id': 'dnd5e-srd-5.2.1'})
+    if request.url.host == 'rules.jdr.yvenat.eu':
+        if request.url.path == '/api/v1/editions/dnd5e-srd-5.2.1':
+            return httpx.Response(200, json={'id': 'dnd5e-srd-5.2.1'})
+        return httpx.Response(404)
     service_name = request.url.host.split('.')[0]
     claims = verify_token(request.headers['Authorization'].removeprefix('Bearer '), app.state.issuer.jwks(),
                           issuer=settings.origin, audience='rpg-'+service_name, development=True)

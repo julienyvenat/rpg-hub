@@ -96,3 +96,29 @@ test('account invitation is consumed through registration and removed from the U
   expect(errors).toEqual([]);
   await adminContext.close(); await visitorContext.close();
 });
+
+test('new adventure explains universe references and recovers from invalid references at 390px', async ({page}) => {
+  await login(page, 'admin');
+  const universe = page.getByLabel("Référence de l'univers", {exact: true});
+  await page.getByLabel('Nom de la campagne').fill('Aventure guidée');
+  await expect(page.getByLabel('Édition des règles')).toHaveValue('dnd5e-srd-5.2.1');
+  await expect(page.locator('#universe-help')).toContainText('codex:universe/test');
+  let creationRequests = 0;
+  page.on('request', request => {if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/campaigns') creationRequests++;});
+  await universe.fill('codex:Test');
+  await page.getByRole('button', {name: 'Créer une campagne'}).click();
+  await expect(page.getByRole('alert')).toContainText('utilisez codex:universe/test');
+  expect(creationRequests).toBe(0);
+  await universe.fill('codex:universe/missing');
+  await page.getByRole('button', {name: 'Créer une campagne'}).click();
+  await expect(page.getByRole('alert')).toContainText('Univers ou édition introuvable ou incompatible');
+  await universe.fill('codex:universe/demo');
+  await page.getByLabel('Édition des règles').fill('not-an-edition');
+  await page.getByRole('button', {name: 'Créer une campagne'}).click();
+  await expect(page.getByRole('alert')).toContainText('Univers ou édition introuvable ou incompatible');
+  await page.getByLabel('Édition des règles').fill('dnd5e-srd-5.2.1');
+  await page.getByLabel('Maître de jeu').selectOption('ai');
+  await page.getByRole('button', {name: 'Créer une campagne'}).click();
+  await expect(page.getByRole('heading', {name: 'Aventure guidée'})).toBeVisible();
+  await fit(page);
+});
