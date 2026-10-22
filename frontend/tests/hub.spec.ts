@@ -21,8 +21,7 @@ test('two accounts at 390px: campaign, character, lobby, journal, CSRF and isola
   await expect(gm.getByRole('link', {name: 'Personnages', exact: true})).toHaveAttribute('href', 'https://characters.jdr.yvenat.eu');
   await expect(gm.getByRole('link', {name: 'Règles', exact: true})).toHaveAttribute('href', 'https://rules.jdr.yvenat.eu');
   await gm.getByLabel('Nom de la campagne').fill('La porte des brumes');
-  await gm.getByLabel("Référence de l'univers").fill('codex:universe/demo');
-  await gm.getByLabel('Édition des règles').fill('dnd5e-srd-5.2.1');
+  await gm.getByLabel('Univers', {exact: true}).selectOption({label:'Monde de démonstration'});
   await gm.getByRole('button', {name: 'Créer une campagne'}).click();
   await expect(gm.getByRole('heading', {name: 'La porte des brumes'})).toBeVisible();
   const campaignURL = gm.url(); await fit(gm);
@@ -32,7 +31,7 @@ test('two accounts at 390px: campaign, character, lobby, journal, CSRF and isola
   await player.getByLabel("Code d'invitation", {exact: true}).fill(invitation);
   await player.getByRole('button', {name: "Accepter l'invitation"}).click();
   await expect(player.getByRole('heading', {name: 'La porte des brumes'})).toBeVisible();
-  await player.getByLabel('Référence du personnage', {exact: true}).fill('characters:character/alice');
+  await player.getByLabel('Votre personnage', {exact: true}).selectOption({label:'Alix'});
   await player.getByRole('button', {name: 'Associer le personnage'}).click();
   await expect(player.getByText('Action effectuée.', {exact: true})).toBeVisible();
   await gm.getByLabel('Nom de la session').fill('Le premier soir');
@@ -44,7 +43,7 @@ test('two accounts at 390px: campaign, character, lobby, journal, CSRF and isola
   await gm.getByRole('button', {name: 'Ouvrir le lobby'}).click();
   await expect(gm.getByRole('button', {name: 'Démarrer la session'})).toBeVisible();
   await player.goto(lobbyURL);
-  await player.getByLabel('Votre référence de personnage', {exact: true}).fill('characters:character/alice');
+  await player.getByLabel('Votre personnage', {exact: true}).selectOption({label:'Alix'});
   await player.getByRole('button', {name: 'Signaler ma présence'}).click();
   await expect(player.getByText('Votre présence est actualisée automatiquement.')).toBeVisible(); await fit(player);
   await gm.getByRole('button', {name: 'Démarrer la session'}).click();
@@ -97,28 +96,19 @@ test('account invitation is consumed through registration and removed from the U
   await adminContext.close(); await visitorContext.close();
 });
 
-test('new adventure explains universe references and recovers from invalid references at 390px', async ({page}) => {
+test('adventure creation selects a named universe and derives its edition', async ({page}) => {
   await login(page, 'admin');
-  const universe = page.getByLabel("Référence de l'univers", {exact: true});
   await page.getByLabel('Nom de la campagne').fill('Aventure guidée');
-  await expect(page.getByLabel('Édition des règles')).toHaveValue('dnd5e-srd-5.2.1');
-  await expect(page.locator('#universe-help')).toContainText('codex:universe/test');
-  let creationRequests = 0;
-  page.on('request', request => {if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/campaigns') creationRequests++;});
-  await universe.fill('codex:Test');
-  await page.getByRole('button', {name: 'Créer une campagne'}).click();
-  await expect(page.getByRole('alert')).toContainText('utilisez codex:universe/test');
-  expect(creationRequests).toBe(0);
-  await universe.fill('codex:universe/missing');
-  await page.getByRole('button', {name: 'Créer une campagne'}).click();
-  await expect(page.getByRole('alert')).toContainText('Univers ou édition introuvable ou incompatible');
-  await universe.fill('codex:universe/demo');
-  await page.getByLabel('Édition des règles').fill('not-an-edition');
-  await page.getByRole('button', {name: 'Créer une campagne'}).click();
-  await expect(page.getByRole('alert')).toContainText('Univers ou édition introuvable ou incompatible');
-  await page.getByLabel('Édition des règles').fill('dnd5e-srd-5.2.1');
+  await expect(page.locator('input[name="universe"], input[name="edition"]:not([type=hidden])')).toHaveCount(0);
+  await page.getByLabel('Univers', {exact:true}).selectOption({label:'Monde de démonstration'});
+  await expect(page.getByText('Règles : D&D 5e · SRD 5.2.1')).toBeVisible();
+  await page.getByRole('button', {name:'Actualiser les choix'}).click();
+  await expect(page.getByLabel('Univers', {exact:true})).toHaveValue('');
+  await page.getByLabel('Univers', {exact:true}).selectOption({label:'Monde de démonstration'});
   await page.getByLabel('Maître de jeu').selectOption('ai');
-  await page.getByRole('button', {name: 'Créer une campagne'}).click();
-  await expect(page.getByRole('heading', {name: 'Aventure guidée'})).toBeVisible();
+  const submitted = page.waitForRequest(request=>request.method()==='POST' && new URL(request.url()).pathname==='/api/v1/campaigns');
+  await page.getByRole('button',{name:'Créer une campagne'}).click();
+  expect((await submitted).postDataJSON()).toMatchObject({universe_ref:'codex:universe/demo',edition_id:'dnd5e-srd-5.2.1',gm_type:'ai'});
+  await expect(page.getByRole('heading',{name:'Aventure guidée'})).toBeVisible();
   await fit(page);
 });
