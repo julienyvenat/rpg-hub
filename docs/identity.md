@@ -60,8 +60,9 @@ reste interactif ; aucun compte/secret réel provisionné dans cette tâche.
 
 Le fournisseur d'appartenances est branché depuis hub04. Les tokens utilisateurs
 émis et échangés reflètent les adhésions actives au moment de l'émission.
-Les clients minimaux réels résident dans characters12 et codex13 : POST start
-avec Origin/CSRF, state/verifier PKCE aléatoires dans SQLite locale privée,
+Les clients réels résident dans characters12 et codex13 : entrée automatique
+GET auth/login et entrée manuelle POST start Origin/CSRF, state/verifier PKCE
+aléatoires dans SQLite locale privée,
 cookie opaque host-only HttpOnly, callback consommé atomiquement avant échange,
 JWT uniquement côté serveur, expiration locale et logout CSRF. Les pages métier
 complètes restent characters09 et codex10 ; aucun domaine codex/characters
@@ -69,10 +70,14 @@ n'est implémenté artificiellement par hub03.
 
 Sans session hub, GET authorize valide d'abord client/URI/PKCE puis redirige
 vers `/login?next=…`. React reprend uniquement `/oauth/authorize` de même origine.
-Le consentement utilise Referrer-Policy same-origin et form-action limité au
-hub et à l'origine du callback enregistrée : les navigateurs exigent ce réglage
-pour conserver Origin sur POST et autoriser la redirection SSO. Les callbacks
-et réponses de redirection restent no-referrer et aucun JWT n'entre dans une URL.
+Pour les quatre clients UI enregistrés actifs (`characters`, `codex`, `table`,
+`table-presence`), GET authorize émet désormais le code puis redirige sans page
+« Continuer ». Callback exact, cookie Hub, PKCE/state à usage unique et contrôles
+du compte restent obligatoires. Il ne crée jamais de participation à une partie :
+l’intention demeure le POST Table Origin/CSRF après clic Rejoindre. Les redirections
+et callbacks sont no-store/no-referrer ; aucun JWT n’entre dans une URL.
+L’ancienne route POST de confirmation conserve ses contrôles Origin/CSRF.
+
 
 Preuves : `tests/test_identity_integration.py` utilise le vrai issuer/JWKS hub,
 les véritables clients backend et validateurs media/characters en mode production,

@@ -172,7 +172,7 @@ def test_no_implicit_keys_or_untrusted_ui_registration(tmp_path):
     finally:app.state.accounts.close()
 
 
-def test_get_consent_no_write_and_browser_post_roundtrip(setup):
+def test_automatic_registered_client_authorization_and_legacy_post_roundtrip(setup):
     app,user,cookie=setup
     issuer,redirect,verifier,_=sso(setup)
     challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
@@ -181,10 +181,10 @@ def test_get_consent_no_write_and_browser_post_roundtrip(setup):
         params={'client_id':'characters','redirect_uri':redirect,'code_challenge':challenge,
                 'code_challenge_method':'S256','state':'s'*43}
         with Session(app.state.accounts.engine) as session:before=len(session.exec(select(SSOCode)).all())
-        response=client.get('/oauth/authorize',params=params)
-        assert response.status_code==200 and "form-action 'self' https://characters.test" in response.headers['Content-Security-Policy']
-        assert response.headers['Referrer-Policy']=='same-origin'
-        with Session(app.state.accounts.engine) as session:assert len(session.exec(select(SSOCode)).all())==before
+        response=client.get('/oauth/authorize',params=params,follow_redirects=False)
+        assert response.status_code==303 and response.headers['Location'].startswith(redirect+'?')
+        assert response.headers['Referrer-Policy']=='no-referrer'
+        with Session(app.state.accounts.engine) as session:assert len(session.exec(select(SSOCode)).all())==before+1
         response=client.post('/oauth/authorize/confirm',headers={'Origin':ORIGIN},data=params|{'csrf_token':login.json()['csrf_token']},follow_redirects=False)
         assert response.status_code==303 and response.headers['Referrer-Policy']=='no-referrer'
         query=parse_qs(urlsplit(response.headers['Location']).query)
