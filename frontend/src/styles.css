@@ -49,3 +49,19 @@ pre {max-width: 100%; overflow-x: auto; white-space: pre-wrap; overflow-wrap: an
 summary {cursor: pointer; color: #d8b16b;}
 footer {text-align: center; border-top: 1px solid #333b4a; padding: 1.5rem; color: #a1abba; font-size: .8rem;}
 @media (max-width: 650px) {.site-header {align-items: start; flex-direction: column; gap: .8rem; padding: 1rem;} nav {gap: .8rem;} nav button {padding: .4rem .7rem; font-size: .85rem;} main {padding: 1.6rem 1rem 3rem;} .panel, .card {padding: 1.2rem;} .auth {margin: 1rem auto;} .page-heading {margin-top: 1.2rem;} .member {flex-wrap: wrap;}}
+.steps {display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; margin: 1rem 0 0;}
+.steps li {border: 1px solid #4b5263; border-radius: 2rem; padding: .2rem .8rem; font-size: .85rem; color: #b4bdcc;}
+.steps li.done {border-color: #6c8a5a; color: #cfe3c1;}
+.steps li[aria-current] {border-color: #d8b16b; color: #f4efe4;}
+button.choice {text-align: left; background: #1c2331; color: #e9e5dc; border-color: #363f50; font-weight: 400;}
+button.choice[aria-pressed="true"], button.choice:hover:enabled {border-color: #d8b16b;}
+.qr {background: #fff; border-radius: .5rem; display: block;}
+.tv-code {font-size: 2.2rem; letter-spacing: .3em; font-weight: 750; color: #f4efe4; font-family: ui-monospace, monospace;}
+.checks {list-style: none; padding: 0;}
+.checks li::before {content: '… '; color: #b4bdcc;}
+.checks li.ok::before {content: '✓ '; color: #9fd28a;}
+.checks li.ko::before {content: '✗ '; color: #ff9fb1;}
+.status-ready {color: #9fd28a;}
+.status-absent {color: #ff9fb1;}
+fieldset {border: 1px solid #394253; border-radius: .6rem; margin: 0 0 1rem; padding: .5rem 1rem;}
+legend {color: #d8b16b; padding: 0 .4rem;}

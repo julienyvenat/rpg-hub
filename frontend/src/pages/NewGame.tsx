@@ -1,0 +1,21 @@
+import {useState} from 'react';
+import {Link, useNavigate} from 'react-router-dom';
+import {useAuth} from '../context/AuthContext';
+import {useResource} from '../hooks/useResource';
+import {ActionForm, Feedback, field} from '../components/Feedback';
+import {uuid, type GameLobby, type Option} from '../types';
+const steps = ['Univers', 'Scénario', 'Maître de jeu', 'Joueurs'];
+/** « Lancer une partie » (P-1) : 4 étapes, puis le hub crée campagne, session et table d'un seul geste (P-2). */
+export default function NewGame() {
+  const {mutate} = useAuth(); const navigate = useNavigate();
+  const [step, setStep] = useState(0); const [universe, setUniverse] = useState<Option | null>(null);
+  const [scenario, setScenario] = useState<Option | null>(null); const [gm, setGm] = useState<'ai' | 'human'>('ai');
+  const universes = useResource<{items: Option[]}>('/games/universes');
+  const scenarios = useResource<{items: Option[]}>(universe ? '/games/scenarios?universe_ref='+encodeURIComponent(universe.id) : '/games/universes');
+  const back = step > 0 && <button type="button" className="secondary" onClick={() => setStep(step - 1)}>← Étape précédente</button>;
+  return <><Link to="/dashboard">← Vos campagnes</Link><header className="page-heading"><p className="eyebrow">Étape {step + 1} sur 4 · {steps[step]}</p><h1>Lancer une partie</h1><ol className="steps">{steps.map((s, i) => <li key={s} aria-current={i === step ? 'step' : undefined} className={i < step ? 'done' : ''}>{s}</li>)}</ol></header>
+  {step === 0 && <section className="panel"><h2>Choisissez l'univers</h2><Feedback error={universes.error} loading={!universes.data && !universes.error}/>{universes.data && !universes.data.items.length && <p>Aucun univers disponible. Créez-en un depuis le lien Univers.</p>}<div className="grid">{universes.data?.items.map(u => <button type="button" className="card choice" key={u.id} onClick={() => {setUniverse(u); setScenario(null); setStep(1);}}><strong>{u.name || u.id}</strong><small>{u.edition_id}</small></button>)}</div></section>}
+  {step === 1 && universe && <section className="panel"><h2>Choisissez le scénario</h2><p>Univers : {universe.name || universe.id}</p><Feedback error={scenarios.error} loading={!scenarios.data && !scenarios.error}/><div className="grid">{scenarios.data?.items.map(s => <button type="button" className="card choice" key={s.id} onClick={() => {setScenario(s); setStep(2);}}><strong>{s.name || s.id}</strong>{s.summary && <small>{s.summary}</small>}</button>)}<button type="button" className="card choice" onClick={() => {setScenario(null); setStep(2);}}><strong>Partie libre</strong><small>Sans scénario : le MJ improvise dans l'univers.</small></button></div><div className="inline">{back}</div></section>}
+  {step === 2 && <section className="panel"><h2>Qui mène la partie ?</h2><div className="grid"><button type="button" className="card choice" aria-pressed={gm === 'ai'} onClick={() => {setGm('ai'); setStep(3);}}><strong>MJ IA</strong><small>Branché automatiquement à la table.</small></button><button type="button" className="card choice" aria-pressed={gm === 'human'} onClick={() => {setGm('human'); setStep(3);}}><strong>MJ humain</strong><small>Vous menez la partie depuis la tablette MJ.</small></button></div><div className="inline">{back}</div></section>}
+  {step === 3 && universe && <section className="panel"><h2>Les joueurs</h2><p>{universe.name || universe.id} · {scenario?.name || 'Partie libre'} · {gm === 'ai' ? 'MJ IA' : 'MJ humain'}</p><ActionForm label="Démarrer la partie" action={async f => {const game = await mutate<GameLobby>('/games', {universe_ref: universe.id, edition_id: universe.edition_id, scenario: scenario ? {id: scenario.id, name: scenario.name || scenario.id} : null, gm_type: gm, expected_players: Number(field(f, 'players')), name: field(f, 'name') || null}); navigate('/games/'+uuid(game.session_id));}}><label>Nombre de joueurs attendus<input name="players" type="number" min={1} max={12} defaultValue={4} required/></label><label>Nom de la partie · facultatif<input name="name" maxLength={200} placeholder={scenario?.name || 'Nouvelle partie'}/></label><p>La campagne, la session et la table sont créées pour vous. Vous inviterez les joueurs depuis le salon.</p></ActionForm><div className="inline">{back}</div></section>}</>;
+}
