@@ -33,6 +33,13 @@ def origin(name, settings):
     return value.rstrip('/')
 
 
+def text(value):
+    """Champ localisé du codex ({text, content_lang}) ou chaîne simple -> chaîne (ou None)."""
+    if isinstance(value, dict):
+        value = value.get('text')
+    return value if isinstance(value, str) else None
+
+
 class Platform:
     def __init__(self, issuer, settings, *, transport=None):
         self.issuer, self.settings, self.transport = issuer, settings, transport
@@ -98,7 +105,7 @@ class Platform:
     # ---- codex ----
     def universes(self, user_id, request_id):
         data = self.call('codex', 'GET', '/api/v1/universes', user_id, request_id, params={'lang': 'fr', 'limit': 200})
-        return [{'id': 'codex:' + u['id'], 'name': u.get('name'), 'edition_id': u.get('edition_id')}
+        return [{'id': 'codex:' + u['id'], 'name': text(u.get('name')) or u['id'], 'edition_id': u.get('edition_id')}
                 for u in data.get('items', []) if isinstance(u, dict) and str(u.get('id', '')).startswith('universe/')]
 
     def scenarios(self, user_id, universe_ref, request_id):
@@ -108,9 +115,8 @@ class Platform:
         values = []
         for item in data.get('items', []):
             if isinstance(item, dict) and item.get('type') == 'scenario':
-                summary = (item.get('data') or {}).get('summary')
-                values.append({'id': 'codex:' + item['id'], 'name': item.get('name'),
-                               'summary': summary if isinstance(summary, str) else None})
+                values.append({'id': 'codex:' + item['id'], 'name': text(item.get('name')) or item['id'],
+                               'summary': text((item.get('data') or {}).get('summary'))})
         return values
 
     def bind_universe(self, user_id, universe_ref, campaign_id, request_id):
