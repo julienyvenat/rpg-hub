@@ -1,0 +1,66 @@
+import {render, screen, fireEvent, waitFor} from '@testing-library/react';
+import {afterEach, expect, it, vi} from 'vitest';
+import App from '../App';
+afterEach(() => {vi.unstubAllGlobals(); history.replaceState(null, '', '/');});
+const me = '{"user":{"id":"user/alice","username":"alice","role":"user"},"csrf_token":"csrf"}';
+const lobby = (over: Record<string, unknown> = {}) => JSON.stringify({session_id: 'session/11111111-1111-1111-1111-111111111111', campaign_id: 'campaign/c', name: 'La crypte', state: 'open', gm_type: 'ai', universe_ref: 'codex:universe/demo', scenario: {id: 'codex:scenario/crypte', name: 'La crypte'}, expected_players: 2, players: [{user_id: 'user/bob', username: 'bob', status: 'ready', character_ref: 'characters:character/b', private_audio: true}, {user_id: 'user/eve', username: 'eve', status: 'joining', character_ref: null, private_audio: false}], table: {status: 'failed', table_ready: true, ai_gm: 'failed', error_code: 'gm_unavailable', tv_code: 'K7P2QX', tv_url: 'https://table.test/tv'}, can_start: true, join_url: 'https://hub.test/join/tok', qr_url: '/api/v1/games/x/qr.svg', table_url: null, ...over});
+function stub(routes: (path: string, options?: RequestInit) => string | undefined) {
+  const calls: {path: string; options?: RequestInit}[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    calls.push({path, options});
+    if (path.endsWith('/auth/me?optional=true')) return new Response(me);
+    if (path.endsWith('/ui/config')) return new Response('{"characters":"https://characters.test","codex":"https://codex.test","rules":"https://rules.test"}');
+    return new Response(routes(path, options) ?? '{}');
+  }));
+  return calls;
+}
+it('launches a game in 4 steps and lands in the host lobby', async () => {
+  history.replaceState(null, '', '/play/new');
+  const calls = stub((path, options) => {
+    if (path.endsWith('/games/universes')) return '{"items":[{"id":"codex:universe/demo","name":"Démo","edition_id":"dnd5e-srd-5.2.1"}]}';
+    if (path.includes('/games/scenarios')) return '{"items":[{"id":"codex:scenario/crypte","name":"La crypte","summary":"Une nuit"}]}';
+    if (path.endsWith('/games') && options?.method === 'POST') return lobby();
+    if (path.includes('/games/1111')) return lobby();
+  });
+  render(<App/>);
+  fireEvent.click(await screen.findByRole('button', {name: /Démo/}));
+  fireEvent.click(await screen.findByRole('button', {name: /La crypte/}));
+  fireEvent.click(await screen.findByRole('button', {name: /MJ IA/}));
+  fireEvent.change(screen.getByLabelText('Nombre de joueurs attendus'), {target: {value: '2'}});
+  fireEvent.click(screen.getByRole('button', {name: 'Démarrer la partie'}));
+  await screen.findByText("Salon de l'hôte");
+  const body = JSON.parse(String(calls.find(c => c.path.endsWith('/games') && c.options?.method === 'POST')?.options?.body));
+  expect(body).toMatchObject({universe_ref: 'codex:universe/demo', edition_id: 'dnd5e-srd-5.2.1', scenario: {id: 'codex:scenario/crypte'}, gm_type: 'ai', expected_players: 2});
+});
+it('shows invitation, TV code, player status and retries the preparation', async () => {
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111');
+  const calls = stub(path => path.includes('/games/1111') ? lobby() : undefined);
+  render(<App/>);
+  expect(await screen.findByLabelText('Code TV')).toHaveTextContent('K7P2QX');
+  expect(screen.getByAltText("QR code du lien d'invitation")).toHaveAttribute('src', '/api/v1/games/x/qr.svg');
+  expect(screen.getByDisplayValue('https://hub.test/join/tok')).toBeVisible();
+  expect(screen.getByText('Table prête')).toBeVisible();
+  expect(screen.getByText('MJ IA non branché')).toBeVisible();
+  expect(screen.getByText('Prêt')).toBeVisible(); expect(screen.getByText('En cours')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: 'Réessayer'}));
+  await waitFor(() => expect(calls.some(c => c.path.endsWith('/prepare') && c.options?.method === 'POST')).toBe(true));
+  fireEvent.click(screen.getByRole('button', {name: 'Démarrer la partie'}));
+  await waitFor(() => expect(calls.some(c => c.path.endsWith('/start') && c.options?.method === 'POST')).toBe(true));
+});
+it('joins through the link then picks a pregen and private audio on one screen', async () => {
+  history.replaceState(null, '', '/join/abcdefghijklmnopqrstuvwx');
+  const seat = {session_id: 'session/11111111-1111-1111-1111-111111111111', name: 'La crypte', state: 'open', gm_type: 'ai', universe_ref: 'codex:universe/demo', scenario: null, status: 'joining', character_ref: null, private_audio: false, characters: [], characters_unavailable: false, pregens: [{id: 'guerriere-naine', name: 'Brunhild', label: 'Guerrière naine', pitch: 'Solide'}], create_url: 'https://characters.test/', table_url: null};
+  const calls = stub((path, options) => {
+    if (path.endsWith('/join')) return '{"session_id":"session/11111111-1111-1111-1111-111111111111"}';
+    if (path.endsWith('/seat') && options?.method === 'PUT') return JSON.stringify({...seat, status: 'ready', character_ref: 'characters:character/x', private_audio: true});
+    if (path.endsWith('/seat')) return JSON.stringify(seat);
+  });
+  render(<App/>);
+  await screen.findByText('Rejoindre la partie');
+  expect(JSON.parse(String(calls.find(c => c.path.endsWith('/join'))?.options?.body))).toEqual({token: 'abcdefghijklmnopqrstuvwx'});
+  expect(screen.getByRole('link', {name: /Créer un nouveau personnage/})).toHaveAttribute('href', 'https://characters.test/');
+  fireEvent.click(screen.getByLabelText(/Recevoir l'audio privé/));
+  fireEvent.click(screen.getByRole('button', {name: 'Je suis prêt'}));
+  await waitFor(() => expect(calls.some(c => c.options?.method === 'PUT')).toBe(true));
+  expect(JSON.parse(String(calls.find(c => c.options?.method === 'PUT')?.options?.body))).toEqual({character_ref: null, pregen: 'guerriere-naine', private_audio: true});
+});

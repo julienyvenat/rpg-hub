@@ -4,3 +4,7 @@ it('resumes only same-origin OAuth consent and rejects open redirects', () => {
   expect(ssoReturn('/oauth/authorize?client_id=characters')).toBe('/oauth/authorize?client_id=characters');
   for (const value of [null, 'https://evil.test/oauth/authorize', '//evil.test/oauth/authorize', 'javascript:alert(1)', '/dashboard', '/oauth/authorize#secret']) expect(ssoReturn(value)).toBeNull();
 });
+it('resumes a game invitation link after login', () => {
+  expect(ssoReturn('/join/abcdefghijklmnop_-12')).toBe('/join/abcdefghijklmnop_-12');
+  for (const value of ['/join/short', '/join/abcdefghijklmnop?x=1', 'https://evil.test/join/abcdefghijklmnop', '/join/abcdefghijklmnop/../dashboard']) expect(ssoReturn(value)).toBeNull();
+});

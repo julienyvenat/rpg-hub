@@ -1,0 +1,269 @@
+"""« Lancer une partie » et « Rejoindre » (lot 3) : orchestration du hub avec des services voisins simulés.
+
+Le parcours complet face aux vrais services (codex, characters, table, gm-agents) est le test de bout en bout de
+rpg-platform ; ici on vérifie les règles du hub : étapes, salon, statuts, démarrage, retardataires, erreurs.
+"""
+from datetime import timedelta
+
+from fastapi.testclient import TestClient
+import pytest
+from sqlmodel import Session
+
+from rpg_hub.api.app import create_app
+from rpg_hub.config import Settings
+from rpg_hub.core.accounts import AccountError, now
+from rpg_hub.core.campaigns import Membership
+from rpg_hub.core.platform import Platform
+from rpg_hub.core.sessions import GameSession, SessionParticipant
+
+ORIGIN = 'https://hub.test'
+PASSWORD = 'A-private-long-password'
+UNIVERSE = 'codex:universe/phare'
+
+
+class Dependencies:
+    def universe(self, *args): pass
+    def character(self, *args): pass
+
+
+class FakePlatform:
+    """Codex, characters et table simulés ; enregistre les appels du hub."""
+
+    def __init__(self):
+        self.calls, self.fail_table, self.sheets = [], None, {}
+        self.origins = {'table': 'https://table.test', 'characters': 'https://characters.test'}
+        self.table = {}
+
+    def grant_services(self, campaign_id):
+        self.calls.append(('grant', campaign_id))
+
+    def bind_universe(self, user, universe_ref, campaign_id, rid):
+        self.calls.append(('bind', universe_ref, campaign_id))
+
+    def prepare(self, user, session_id, lang, rid):
+        self.calls.append(('prepare', user, session_id))
+        if self.fail_table:
+            raise AccountError(self.fail_table, 503)
+        self.table = {'status': 'ready' if self.running else 'pending', 'table_ready': True,
+                      'ai_gm': 'connected' if self.running else 'waiting_start', 'error_code': None,
+                      'tv_code': 'K7M9PQ', 'tv_url': 'https://table.test/tv', 'roster': []}
+        return self.table
+
+    def preparation(self, user, session_id, rid):
+        self.calls.append(('status', session_id))
+        return self.table
+
+    def universes(self, user, rid):
+        return [{'id': UNIVERSE, 'name': 'Le Phare', 'edition_id': 'dnd5e-srd-5.2.1'}]
+
+    def scenarios(self, user, universe_ref, rid):
+        return [{'id': 'codex:scenario/brumes', 'name': 'Les Brumes', 'summary': None}]
+
+    def characters(self, user, rid):
+        return list(self.sheets.values())
+
+    def character(self, user, ref, rid):
+        return self.sheets[ref.split('/')[-1]]
+
+    def attach(self, user, sheet, campaign_id, rid):
+        self.calls.append(('attach', sheet['id'], campaign_id))
+        sheet['campaign_ref'] = campaign_id
+
+    def create_pregen(self, user, campaign, archetype, rid):
+        self.calls.append(('pregen', user, archetype['name']))
+        return 'characters:character/00000000-0000-4000-8000-00000000000' + str(len(self.calls) % 10)
+
+    running = False
+
+
+@pytest.fixture
+def hub(tmp_path):
+    platform = FakePlatform()
+    app = create_app(Settings(tmp_path, 'sqlite:///' + str(tmp_path / 'hub.sqlite'), origin=ORIGIN),
+                     dependencies=Dependencies(), platform=platform)
+    accounts = app.state.accounts
+    host = accounts.bootstrap('hote', PASSWORD)
+    for name in ('alice', 'bob', 'intrus'):
+        accounts.register(name, PASSWORD, accounts.invite(host.id))
+    yield app, platform
+    accounts.close()
+
+
+def login(client, name):
+    response = client.post('/api/v1/auth/login', headers={'Origin': ORIGIN}, json={'username': name, 'password': PASSWORD})
+    assert response.status_code == 200
+    return {'Origin': ORIGIN, 'X-CSRF-Token': response.json()['csrf_token']}
+
+
+def launch(client, headers, **extra):
+    body = {'universe_ref': UNIVERSE, 'edition_id': 'dnd5e-srd-5.2.1', 'gm_type': 'ai', 'expected_players': 2,
+            'scenario': {'id': 'codex:scenario/brumes', 'name': 'Les Brumes'}} | extra
+    response = client.post('/api/v1/games', json=body, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_launch_creates_everything_and_prepares_the_table(hub):
+    app, platform = hub
+    with TestClient(app, base_url=ORIGIN) as client:
+        h = login(client, 'hote')
+        assert client.get('/api/v1/games/universes').json()['items'][0]['id'] == UNIVERSE
+        assert client.get('/api/v1/games/scenarios', params={'universe_ref': UNIVERSE}).json()['items'][0]['name'] == 'Les Brumes'
+        assert client.post('/api/v1/games', json={'universe_ref': UNIVERSE, 'edition_id': 'x'}).status_code == 403  # CSRF
+        game = launch(client, h)
+        assert game['state'] == 'open' and game['gm_type'] == 'ai' and game['name'] == 'Les Brumes'
+        assert game['scenario'] == {'id': 'codex:scenario/brumes', 'name': 'Les Brumes'}
+        assert game['join_url'].startswith(ORIGIN + '/join/') and 'join_token' not in game
+        assert game['table'] == platform.table and game['table']['tv_code'] == 'K7M9PQ'
+        assert game['players'] == [] and game['can_start'] is False and game['table_url'] is None
+        assert [c[0] for c in platform.calls] == ['grant', 'bind', 'prepare']
+        session_id = game['session_id']
+        with Session(app.state.accounts.engine) as db:
+            row = db.get(GameSession, session_id)
+            assert row.state == 'open'
+        qr = client.get(game['qr_url'])
+        assert qr.status_code == 200 and qr.headers['content-type'] == 'image/svg+xml' and b'<svg' in qr.content
+
+
+def test_player_joins_picks_a_pregen_and_host_starts(hub):
+    app, platform = hub
+    with TestClient(app, base_url=ORIGIN) as host:
+        player = TestClient(app, base_url=ORIGIN)
+        hh, ph = login(host, 'hote'), login(player, 'alice')
+        game = launch(host, hh)
+        ident = game['session_id'].removeprefix('session/')
+        token = game['join_url'].rsplit('/', 1)[1]
+        assert player.get('/api/v1/games/' + ident).status_code == 404  # pas encore membre
+        joined = player.post('/api/v1/join', json={'token': token}, headers=ph)
+        assert joined.status_code == 200 and joined.json()['session_id'] == game['session_id']
+        assert player.post('/api/v1/join', json={'token': token}, headers=ph).status_code == 200  # idempotent
+        assert player.get('/api/v1/games/' + ident).status_code == 404  # salon réservé à l'hôte
+        seat = player.get(f'/api/v1/games/{ident}/seat').json()
+        assert seat['status'] == 'joining' and {p['id'] for p in seat['pregens']} >= {'guerriere-naine'}
+        lobby = host.get('/api/v1/games/' + ident).json()
+        assert [(p['username'], p['status']) for p in lobby['players']] == [('alice', 'joining')]
+        assert host.post(f'/api/v1/games/{ident}/start', headers=hh).status_code == 409  # P-4 : personne de prêt
+        bad = player.put(f'/api/v1/games/{ident}/seat', json={'private_audio': True}, headers=ph)
+        assert bad.status_code == 422
+        seated = player.put(f'/api/v1/games/{ident}/seat', json={'pregen': 'guerriere-naine', 'private_audio': True},
+                            headers=ph)
+        assert seated.status_code == 200, seated.text
+        assert seated.json()['status'] == 'ready' and seated.json()['private_audio'] is True
+        assert platform.calls[-1][0] == 'pregen' and platform.calls[-1][2] == 'Brunhild'
+        lobby = host.get('/api/v1/games/' + ident).json()
+        assert lobby['players'][0]['status'] == 'ready' and lobby['players'][0]['private_audio'] is True
+        assert lobby['can_start'] is True
+        platform.running = True
+        started = host.post(f'/api/v1/games/{ident}/start', headers=hh)
+        assert started.status_code == 200
+        started = started.json()
+        assert started['state'] == 'running' and started['table']['ai_gm'] == 'connected'
+        assert started['table_url'] == 'https://table.test/sessions/' + ident
+        assert player.get(f'/api/v1/games/{ident}/seat').json()['table_url'] == started['table_url']
+        # Retardataire (P-4) : le lien marche encore en cours de partie.
+        late = TestClient(app, base_url=ORIGIN)
+        bh = login(late, 'bob')
+        assert late.post('/api/v1/join', json={'token': token}, headers=bh).status_code == 200
+        assert [p['username'] for p in host.get('/api/v1/games/' + ident).json()['players']] == ['alice', 'bob']
+        # Partie close : le lien ne vaut plus rien.
+        with Session(app.state.accounts.engine) as db:
+            row = db.get(GameSession, game['session_id']); row.state = 'closed'; db.add(row); db.commit()
+        intruder = TestClient(app, base_url=ORIGIN)
+        ih = login(intruder, 'intrus')
+        assert intruder.post('/api/v1/join', json={'token': token}, headers=ih).status_code == 403
+        assert intruder.post('/api/v1/join', json={'token': 'x' * 32}, headers=ih).status_code == 403
+
+
+def test_existing_character_is_attached_and_absent_after_presence_expiry(hub):
+    app, platform = hub
+    with TestClient(app, base_url=ORIGIN) as host:
+        player = TestClient(app, base_url=ORIGIN)
+        hh, ph = login(host, 'hote'), login(player, 'alice')
+        game = launch(host, hh)
+        ident = game['session_id'].removeprefix('session/')
+        player.post('/api/v1/join', json={'token': game['join_url'].rsplit('/', 1)[1]}, headers=ph)
+        alice = player.get('/api/v1/auth/me').json()['user']['id']
+        sheet_id = '11111111-1111-4111-8111-111111111111'
+        platform.sheets = {
+            sheet_id: {'id': 'character/' + sheet_id, 'name': 'Kael', 'owner_sub': alice, 'version': 3,
+                       'edition_id': 'dnd5e-srd-5.2.1', 'universe_ref': None, 'campaign_ref': None},
+            'other': {'id': 'character/other', 'name': 'Ailleurs', 'owner_sub': alice, 'version': 1,
+                      'edition_id': 'dnd5e-srd-5.2.1', 'universe_ref': 'codex:universe/autre', 'campaign_ref': 'campaign/x'}}
+        seat = player.get(f'/api/v1/games/{ident}/seat').json()
+        assert seat['characters'] == [{'ref': 'characters:character/' + sheet_id, 'name': 'Kael', 'in_campaign': False}]
+        result = player.put(f'/api/v1/games/{ident}/seat', headers=ph,
+                            json={'character_ref': 'characters:character/' + sheet_id})
+        assert result.status_code == 200 and result.json()['status'] == 'ready' and result.json()['private_audio'] is False
+        assert ('attach', 'character/' + sheet_id, game['campaign_id']) in platform.calls
+        with Session(app.state.accounts.engine) as db:
+            participant = db.get(SessionParticipant, (game['session_id'], alice))
+            participant.last_seen = now() - timedelta(seconds=91)
+            db.add(participant); db.commit()
+            assert db.get(Membership, (game['campaign_id'], alice)).character_ref == 'characters:character/' + sheet_id
+        lobby = host.get('/api/v1/games/' + ident).json()
+        assert lobby['players'][0]['status'] == 'absent' and lobby['can_start'] is False
+
+
+def test_table_failure_is_shown_and_retry_only_redoes_what_is_missing(hub):
+    app, platform = hub
+    platform.fail_table = 'dependency_unavailable'
+    with TestClient(app, base_url=ORIGIN) as client:
+        h = login(client, 'hote')
+        game = launch(client, h)
+        assert game['table']['status'] == 'failed' and game['table']['step'] == 'table'
+        assert game['table']['error_code'] == 'dependency_unavailable'
+        ident = game['session_id'].removeprefix('session/')
+        platform.fail_table = None
+        retried = client.post(f'/api/v1/games/{ident}/prepare', headers=h)
+        assert retried.status_code == 200 and retried.json()['table']['status'] == 'pending'
+        assert retried.json()['table']['tv_code'] == 'K7M9PQ'
+        assert [c[0] for c in platform.calls].count('bind') == 2  # rejoué : idempotent côté codex
+        intruder = TestClient(app, base_url=ORIGIN)
+        ih = login(intruder, 'intrus')
+        assert intruder.post(f'/api/v1/games/{ident}/prepare', headers=ih).status_code == 404
+        assert intruder.get(f'/api/v1/games/{ident}/qr.svg').status_code == 404
+
+
+def test_validation(hub):
+    app, _ = hub
+    with TestClient(app, base_url=ORIGIN) as client:
+        h = login(client, 'hote')
+        for body in ({'universe_ref': 'universe/x', 'edition_id': 'e'},
+                     {'universe_ref': UNIVERSE, 'edition_id': 'e', 'expected_players': 0},
+                     {'universe_ref': UNIVERSE, 'edition_id': 'e', 'gm_type': 'robot'},
+                     {'universe_ref': UNIVERSE, 'edition_id': 'e', 'scenario': {'id': 'scenario/x', 'name': 'x'}}):
+            assert client.post('/api/v1/games', json=body, headers=h).status_code == 422
+        assert client.get('/api/v1/games/scenarios', params={'universe_ref': 'x'}).status_code == 422
+
+
+def test_new_campaign_is_granted_to_platform_services_without_new_tokens(tmp_path):
+    """P-2 : les services voient la partie juste créée, même avec un jeton émis avant (claims en retard)."""
+    app = create_app(Settings(tmp_path, 'sqlite:///' + str(tmp_path / 'hub.sqlite'), origin=ORIGIN),
+                     dependencies=Dependencies())
+    accounts, issuer, campaigns = app.state.accounts, app.state.issuer, app.state.campaigns
+    host = accounts.bootstrap('hote', PASSWORD)
+    issuer.rotate()
+    cookie = accounts.login('hote', PASSWORD, 'test')[1]
+    secret = issuer.register_service(host.id, cookie, 'table', {'rpg-hub': ['hub:read', 'hub:membership']}, {})
+    issuer.register_service(host.id, cookie, 'media', {'rpg-hub': ['hub:membership']}, {})
+    before = issuer.service_token('table', secret, 'rpg-hub', ['hub:read', 'hub:membership'])
+    import jwt
+    caller = jwt.decode(before['access_token'], options={'verify_signature': False})
+    actor = {'sub': host.id, 'token_use': 'user', 'scope': ['hub:read', 'hub:write'], 'campaigns': {}}
+    campaign = campaigns.create(actor, {'fr': 'Partie'}, UNIVERSE, 'dnd5e-srd-5.2.1', 'ai')
+    with pytest.raises(AccountError):
+        campaigns.check(caller, host.id, campaign.id)
+    platform = Platform(issuer, app.state.settings)
+    platform.grant_services(campaign.id)
+    platform.grant_services(campaign.id)  # idempotent
+    assert campaign.id not in caller['campaigns']
+    assert campaigns.check(caller, host.id, campaign.id) == {'subject': host.id, 'campaign_ref': campaign.id,
+                                                             'active': True, 'role': 'gm'}
+    with Session(accounts.engine) as db:
+        from rpg_hub.identity.issuer import ServiceClient
+        assert db.get(ServiceClient, 'media').campaigns == {campaign.id: 'gm'}
+        assert db.get(ServiceClient, 'gm-agents') is None  # jamais créé implicitement
+    issuer.revoke_service(host.id, cookie, 'table')
+    with pytest.raises(AccountError):
+        campaigns.check(caller, host.id, campaign.id)
+    accounts.close()

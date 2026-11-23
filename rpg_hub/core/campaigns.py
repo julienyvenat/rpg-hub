@@ -52,7 +52,9 @@ class Campaigns:
             raise AccountError('not_found',404)
         if actor['token_use']=='service':
             client=session.get(ServiceClient,actor['sub'].removeprefix('service/'))
-            if client is None or not client.active or (client.campaigns.get(campaign_id)!='gm' or actor.get('campaigns',{}).get(campaign_id)!='gm'):
+            # L'enregistrement COURANT du client fait foi : une partie lancée après l'émission du jeton (P-2) y figure
+            # déjà, et un retrait y est immédiat. Les claims du jeton peuvent être en retard de 5 min.
+            if client is None or not client.active or client.campaigns.get(campaign_id)!='gm':
                 raise AccountError('not_found',404)
             return campaign,'gm'
         user=session.get(User,actor['sub'])
@@ -86,7 +88,7 @@ class Campaigns:
         else:
             with Session(self.accounts.engine) as session:
                 client=session.get(ServiceClient,actor['sub'].removeprefix('service/'))
-                allocated=[ref for ref,role in client.campaigns.items() if role=='gm' and actor.get('campaigns',{}).get(ref)=='gm'] if client and client.active else []
+                allocated=[ref for ref,role in client.campaigns.items() if role=='gm'] if client and client.active else []
             statement=select(Campaign).where(Campaign.id.in_(allocated))
         with Session(self.accounts.engine) as session:
             total=session.exec(select(func.count()).select_from(statement.subquery())).one()
@@ -209,7 +211,7 @@ class Campaigns:
             client=session.get(ServiceClient,caller['sub'].removeprefix('service/'))
             if client is None or not client.active or 'hub:membership' not in client.grants.get('rpg-hub',[]):
                 raise AccountError('forbidden',403)
-            if campaign_ref and (client.campaigns.get(campaign_ref)!='gm' or caller['campaigns'].get(campaign_ref)!='gm') or not campaign_ref and not client.global_membership:
+            if campaign_ref and client.campaigns.get(campaign_ref)!='gm' or not campaign_ref and not client.global_membership:
                 raise AccountError('forbidden',403)
             role=None;active=False
             if subject.startswith('user/'):

@@ -1,5 +1,6 @@
 """Same-origin React assets and approved service navigation origins."""
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -48,7 +49,7 @@ def register_frontend(app, settings):
             raise AccountError('frontend_not_built', 503)
         return FileResponse(directory/'index.html', headers=headers)
 
-    for path in ('/', '/login', '/register', '/dashboard'):
+    for path in ('/', '/login', '/register', '/dashboard', '/play/new'):
         app.add_api_route(path, index, methods=['GET'], include_in_schema=False)
 
     @app.get('/campaigns/{ident}', include_in_schema=False)
@@ -61,4 +62,18 @@ def register_frontend(app, settings):
 
     @app.get('/sessions/{ident}/journal', include_in_schema=False)
     def journal(ident: UUID):
+        return index()
+
+    @app.get('/games/{ident}', include_in_schema=False)
+    def game(ident: UUID):
+        return index()
+
+    @app.get('/games/{ident}/seat', include_in_schema=False)
+    def seat(ident: UUID):
+        return index()
+
+    @app.get('/join/{token}', include_in_schema=False)
+    def join(token: str):
+        if not re.fullmatch(r'[A-Za-z0-9_-]{16,128}', token):
+            raise AccountError('not_found', 404)
         return index()

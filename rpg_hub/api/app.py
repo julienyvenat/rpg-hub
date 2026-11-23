@@ -60,7 +60,7 @@ def user_view(user):
     return {"id":user.id,"username":user.username,"role":user.global_role}
 
 
-def create_app(settings=None,*,dependencies=None):
+def create_app(settings=None,*,dependencies=None,platform=None):
     settings=settings or Settings.from_env()
     settings.data_dir.mkdir(parents=True,exist_ok=True)
     if settings.data_dir.is_symlink():
@@ -211,6 +211,8 @@ def create_app(settings=None,*,dependencies=None):
     register_campaigns(app,accounts,settings,Input,dependencies)
     from .sessions import register_sessions
     register_sessions(app,accounts,settings,Input)
+    from .games import register_games
+    register_games(app,accounts,settings,Input,platform)
     from .journal import register_journal
     register_journal(app,accounts,Input)
     from .frontend import register_frontend

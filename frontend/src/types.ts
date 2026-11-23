@@ -8,3 +8,9 @@ export type Entry = {id: string; sequence: number; type: string; text: string; d
 export type Links = {characters: string; codex: string; rules: string};
 export const uuid = (ref: string) => ref.split('/')[1];
 export const stateName = {planned: 'Planifiée', open: 'Lobby ouvert', running: 'En cours', closed: 'Terminée'};
+export type Option = {id: string; name: string | null; edition_id?: string | null; summary?: string | null};
+export type PlayerStatus = 'ready' | 'joining' | 'absent';
+export type TableState = {status?: 'ready' | 'pending' | 'failed'; table_ready?: boolean; ai_gm?: string; error_code?: string | null; step?: string; tv_code?: string | null; tv_url?: string | null};
+export type GameLobby = {session_id: string; campaign_id: string; name: string; state: Game['state']; gm_type: 'human' | 'ai'; universe_ref: string; scenario: {id: string; name: string} | null; expected_players: number; players: {user_id: string; username: string; status: PlayerStatus; character_ref: string | null; private_audio: boolean}[]; table: TableState; can_start: boolean; join_url: string; qr_url: string; table_url: string | null};
+export type Seat = {session_id: string; name: string; state: Game['state']; gm_type: 'human' | 'ai'; universe_ref: string; scenario: {id: string; name: string} | null; status: PlayerStatus; character_ref: string | null; private_audio: boolean; characters: {ref: string; name: string | null; in_campaign: boolean}[]; characters_unavailable: boolean; pregens: {id: string; name: string; label: string; pitch: string}[]; create_url: string; table_url: string | null};
+export const playerStatus = {ready: 'Prêt', joining: 'En cours', absent: 'Absent'};
