@@ -38,6 +38,14 @@ et règles proviennent d'origines fixes validées côté serveur dans
 `HUB_RULES_ORIGIN`. HTTPS requis hors loopback en développement.
 Ces liens ne transmettent aucun JWT ; chaque service gère son propre SSO.
 
+« Nouvel univers » (lot 4) : le tableau de bord propose une seule entrée vers
+`{HUB_CODEX_ORIGIN}/studio?nouvel-univers`, où le Studio codex enchaîne les quatre
+points de départ (exemple, import, génération IA, de zéro), la vérification des
+fiches et la liste « prêt à jouer ». Son bouton « Lancer une partie » revient sur
+`/dashboard?universe=codex:universe/<slug>&edition=<édition>` : le formulaire
+« Nouvelle aventure » est prérempli. Les valeurs hors format (référence codex,
+identifiant d'édition, 128 caractères) sont ignorées ; rien n'est créé sans clic.
+
 Les références de fiches sont canoniques `characters:character/<identifiant>`
 pour association, stockage, présence et contexte. Un préfixe absent est refusé.
 
