@@ -4,7 +4,8 @@ from uuid import UUID
 
 from fastapi import Depends,Query,Request,Response
 from fastapi.security import HTTPAuthorizationCredentials,HTTPBearer
-from pydantic import Field, StrictInt
+from pydantic import BaseModel, Field, StrictBool, StrictInt, StrictStr, ValidationError
+from sqlmodel import Session
 
 from rpg_hub.core.accounts import AccountError
 from rpg_hub.core.campaigns import Campaigns
@@ -74,6 +75,34 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
     class Character(Input):
         character_ref: str = Field(pattern=CHARACTER_PATTERN,max_length=128)
 
+    class ModelUpdate(Input):
+        model_id: StrictStr|None = Field(max_length=200)
+        expected_version: StrictInt = Field(ge=0)
+
+    class ModelChoice(BaseModel):
+        id: StrictStr = Field(max_length=200)
+        label: StrictStr = Field(max_length=200)
+
+    class ModelSelection(BaseModel):
+        campaign_ref: StrictStr
+        model_id: StrictStr|None
+        effective_model_id: StrictStr
+        choices: list[ModelChoice] = Field(max_length=100)
+        version: StrictInt = Field(ge=0)
+        server_default: StrictBool
+
+    def model_selection(ident,actor,request,body=None):
+        if actor['token_use']!='user':raise AccountError('forbidden',403)
+        with Session(accounts.engine) as session:
+            campaigns.member(session,actor,'campaign/'+str(ident),gm=True)
+        data=dependencies.campaign_model(ident,actor,request.state.request_id,body=body)
+        try:
+            result=ModelSelection.model_validate(data)
+            if result.campaign_ref!='campaign/'+str(ident):raise ValueError()
+            return result
+        except (ValidationError,ValueError):
+            raise AccountError('dependency_unavailable',503) from None
+
     view=campaign_view
 
     @app.get('/api/v1/campaigns',response_model=CampaignPage)
@@ -96,6 +125,14 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
     def update(ident:UUID,body:Update,actor=Depends(scoped('hub:write',True))):
         if not any(body.names.model_dump().values()):raise AccountError('invalid_names',422)
         return view(campaigns.update(actor,'campaign/'+str(ident),body.names.model_dump(),body.gm_type,body.expected_version),'en')
+
+    @app.get('/api/v1/campaigns/{ident}/model',response_model=ModelSelection)
+    def get_model(ident:UUID,request:Request,actor=Depends(scoped('hub:read'))):
+        return model_selection(ident,actor,request)
+
+    @app.put('/api/v1/campaigns/{ident}/model',response_model=ModelSelection)
+    def update_model(ident:UUID,body:ModelUpdate,request:Request,actor=Depends(scoped('hub:write',True))):
+        return model_selection(ident,actor,request,body.model_dump())
 
     @app.post('/api/v1/campaigns/{ident}/invitations',status_code=201)
     def invite(ident:UUID,actor=Depends(scoped('hub:write',True))):
