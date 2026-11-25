@@ -52,6 +52,8 @@ def load_grants(value):
 def register_client(args):
     from rpg_hub.api.app import create_app
     from rpg_hub.core.accounts import AccountError
+    from rpg_hub.core.observability import configure_logging
+    configure_logging()
     app=None
     created=None
     try:
@@ -63,10 +65,25 @@ def register_client(args):
             return
         grants=load_grants(args.grants)
         campaigns={ref:"gm" for ref in args.campaigns}
+        state=issuer.service_state(args.service)
+        if state is not None and not args.rotate:
+            # Existing client without --rotate: update the definition only, never the secret.
+            if args.secret_file:
+                raise SystemExit("Registration failed: client already exists, its secret is kept; "
+                                 "omit --secret-file to update it, or add --rotate to renew the secret")
+            if not state["active"]:
+                raise SystemExit("Registration failed: client is revoked; re-register it with --rotate and --secret-file")
+            issuer.provision_service(args.service,grants,campaigns,args.global_membership,args.all_campaigns,
+                                     keep_secret=True,via="cli")
+            print("Service client updated: "+args.service+" (secret unchanged)")
+            return
+        if not args.secret_file:
+            raise SystemExit("Registration failed: --secret-file is required to create a client or with --rotate")
         secret=secrets.token_urlsafe(32)
         target,pending=write_secret(args.secret_file,secret,args.rotate)
         created=pending or target
-        issuer.provision_service(args.service,grants,campaigns,args.global_membership,secret=secret)
+        issuer.provision_service(args.service,grants,campaigns,args.global_membership,args.all_campaigns,
+                                 secret=secret,via="cli")
         if pending is not None:
             os.replace(pending,target)
         created=None
@@ -102,8 +119,9 @@ def main():
     svc.add_argument("--grants",required=True,help="JSON {audience:[scopes]} ou chemin d'un fichier JSON")
     svc.add_argument("--campaigns",nargs="*",default=[],help="références campaign/<slug> allouées en tant que gm")
     svc.add_argument("--global-membership",action="store_true")
-    svc.add_argument("--secret-file",required=True,help="fichier créé en mode 600 (refuse d'écraser sans --rotate)")
-    svc.add_argument("--rotate",action="store_true",help="remplacer le secret d'un fichier existant")
+    svc.add_argument("--all-campaigns",action="store_true",help="allouer le client gm de service sur TOUTE campagne, existante ou future (mêmes grants, aucun droit utilisateur)")
+    svc.add_argument("--secret-file",help="fichier créé en mode 600 (refuse d'écraser sans --rotate) ; requis pour créer un client ou avec --rotate, refusé pour mettre à jour un client existant")
+    svc.add_argument("--rotate",action="store_true",help="seule façon de renouveler le secret d'un client existant (remplace le fichier --secret-file)")
     migrate=commands.add_parser("db-upgrade",help="appliquer les migrations versionnées sans démarrer le serveur")
     migrate.add_argument("--baseline-existing",action="store_true",help="adopter explicitement l'ancien schéma identique, après sauvegarde")
     args=parser.parse_args()

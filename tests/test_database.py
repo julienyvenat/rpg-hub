@@ -15,10 +15,10 @@ def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(
     try:
         upgrade_database(engine)
         upgrade_database(engine)
-        # 0003 (lot 3) : salon de partie et sièges, hors du socle adopté par --baseline-existing.
+        # 0004 (lot 3) : salon de partie et sièges, hors du socle adopté par --baseline-existing.
         assert set(inspect(engine).get_table_names()) == TABLES | {'alembic_version', 'gamelobby', 'lobbyseat'}
         with engine.connect() as db:
-            assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == '0003'
+            assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == '0004'
         app = create_app(Settings(tmp_path/'data', str(engine.url)))
         app.state.accounts.close()
     finally:
@@ -66,4 +66,35 @@ def test_presence_migration_preserves_existing_code_and_clients(tmp_path):
     with engine.connect() as db:
         assert db.execute(text("SELECT session_ref FROM ssocode WHERE code_hash='old-code'")).one()==(None,)
         assert db.execute(text("SELECT audience FROM uiclient WHERE client_id='table'")).scalar()=='rpg-table'
+    engine.dispose()
+
+
+@pytest.mark.parametrize('lot3_first', [False, True])
+def test_both_published_0003_revisions_reach_the_same_head(tmp_path, lot3_first):
+    """La prod NAS est en 0003 = all_campaigns ; une base qui a reçu le lot 3 avant la réconciliation est en
+    0003 = salon. Les deux rejoignent 0004 avec le même schéma, sans perdre les clients machine ni les salons."""
+    from alembic import command
+    from alembic.config import Config
+    from rpg_hub import migrations
+    from rpg_hub.core.games import GameLobby, LobbySeat
+    engine=database_engine('sqlite:///'+str(tmp_path/'v3.sqlite'))
+    config=Config()
+    config.set_main_option('script_location',str(Path(migrations.__file__).parent))
+    with engine.begin() as db:
+        config.attributes['connection']=db
+        command.upgrade(config,'0002')
+        db.execute(text("INSERT INTO serviceclient (service,secret_hash,grants,campaigns,global_membership,active) VALUES ('table','hash','{}','{}',0,1)"))
+        if lot3_first:
+            GameLobby.__table__.create(db)
+            LobbySeat.__table__.create(db)
+            command.stamp(config,'0003')
+        else:
+            command.upgrade(config,'0003')
+    upgrade_database(engine)
+    columns={column['name'] for column in inspect(engine).get_columns('serviceclient')}
+    assert 'all_campaigns' in columns
+    assert {'gamelobby','lobbyseat'} <= set(inspect(engine).get_table_names())
+    with engine.connect() as db:
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == '0004'
+        assert db.execute(text("SELECT all_campaigns FROM serviceclient WHERE service='table'")).scalar() in (0, False)
     engine.dispose()

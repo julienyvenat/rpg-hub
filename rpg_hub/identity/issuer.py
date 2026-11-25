@@ -17,10 +17,12 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 import jwt
 from rpg_kit.secrets import read_private_file
+import sqlalchemy as sa
 from sqlalchemy import Column, JSON
 from sqlmodel import Field, Session, SQLModel, select
 
 from rpg_hub.core.accounts import AccountError, BrowserSession, User, digest, now, utc
+from rpg_hub.core.observability import LOGGER
 from .claims import validate_claims
 
 SCOPES = {
@@ -52,6 +54,9 @@ class ServiceClient(SQLModel, table=True):
     grants: dict = Field(sa_column=Column(JSON, nullable=False))
     campaigns: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
     global_membership: bool = False
+    # Operator opt-in: treated as allocated gm on every campaign, existing or future. Never widens
+    # grants/audiences, never grants any user right (see core.campaigns.service_allocated).
+    all_campaigns: bool = Field(default=False, sa_column_kwargs={'server_default': sa.false()})
 
 
 class UIClient(SQLModel, table=True):
@@ -182,28 +187,48 @@ class Issuer:
             return self.sign(session,subject=user.id,use='user',audience=audience,scopes=scopes,
                              roles=[user.global_role],campaigns=campaigns)
 
-    def register_service(self, admin, cookie, service, grants, campaigns, global_membership=False):
-        return self.provision_service(service,grants,campaigns,global_membership,
+    def register_service(self, admin, cookie, service, grants, campaigns, global_membership=False, all_campaigns=False):
+        return self.provision_service(service,grants,campaigns,global_membership,all_campaigns,via='admin',
                                       authorize=lambda session:self.accounts.require_admin(session,admin,cookie))
 
-    def provision_service(self, service, grants, campaigns, global_membership=False, *, authorize=None, secret=None):
+    def service_state(self, service):
+        """None when the client does not exist, else {'active': bool} (never exposes the secret)."""
+        with Session(self.accounts.engine) as session:
+            record=session.get(ServiceClient,service)
+            return None if record is None else {'active':record.active}
+
+    def provision_service(self, service, grants, campaigns, global_membership=False, all_campaigns=False, *,
+                          authorize=None, secret=None, keep_secret=False, via='admin'):
         """Single validation and persistence path for machine clients. The admin route passes an
         `authorize(session)` check; the operator CLI (container access is the authority) passes none.
-        Returns the new random secret (generated here unless the caller pre-wrote it to a file)."""
+        Returns the new random secret (generated here unless the caller pre-wrote it to a file).
+        With keep_secret the existing client's definition is updated and its secret is left untouched
+        (returns None); it refuses an unknown or revoked client, which can only be (re)created with a secret."""
         validate_grants(grants)
         if 'characters:grant' in grants.get('rpg-characters', []) and service != 'gm-agents':
             raise AccountError('invalid_grants',422)
         if service not in SERVICE_NAMES or not isinstance(campaigns,dict) or any(not re.fullmatch(r'campaign/[a-z0-9]+(?:[_-][a-z0-9]+)*',k) or v!='gm' for k,v in campaigns.items()):
             raise AccountError('invalid_service',422)
-        secret=secret or secrets.token_urlsafe(32)
+        if not isinstance(all_campaigns,bool) or not isinstance(global_membership,bool):
+            raise AccountError('invalid_service',422)
+        secret=None if keep_secret else secret or secrets.token_urlsafe(32)
         with Session(self.accounts.engine) as session:
             self.accounts.transaction(session)
             if authorize is not None:
                 authorize(session)
-            record=session.get(ServiceClient,service) or ServiceClient(service=service,secret_hash='',grants={})
-            record.secret_hash=digest(secret);record.grants=grants;record.campaigns=campaigns
-            record.global_membership=global_membership;record.active=True
+            existing=session.get(ServiceClient,service)
+            if keep_secret and (existing is None or not existing.active):
+                raise AccountError('secret_required',422)
+            record=existing or ServiceClient(service=service,secret_hash='',grants={})
+            if secret is not None:
+                record.secret_hash=digest(secret)
+            record.grants=grants;record.campaigns=campaigns
+            record.global_membership=global_membership;record.all_campaigns=all_campaigns;record.active=True
+            created=existing is None
             session.add(record);session.commit()
+        LOGGER.info('service client registered',extra={'event':'service_client_registered','client':service,
+            'via':via,'client_created':created,'secret_rotated':secret is not None,
+            'all_campaigns':all_campaigns,'global_membership':global_membership,'campaign_count':len(campaigns)})
         return secret
 
     def revoke_service(self, admin, cookie, service):
@@ -231,8 +256,16 @@ class Issuer:
                 session.commit()
                 raise AccountError('forbidden',403)
             self.accounts.service_token_budget(session,service,ip,authenticated=True)
+            campaigns=dict(client.campaigns)
+            if client.all_campaigns is True:
+                from rpg_hub.core.campaigns import Campaign
+                campaigns.update({ident:'gm' for ident in session.exec(select(Campaign.id))})
             result=self.sign(session,subject='service/'+service,use='service',audience=audience,
-                             scopes=scopes,roles=['service'],campaigns=client.campaigns)
+                             scopes=scopes,roles=['service'],campaigns=campaigns)
+            # Downstream verifiers reject tokens above this shared wire limit. Never return
+            # a truncated allocation or a token that every service will reject.
+            if len(result['access_token'])>16384:
+                raise AccountError('token_too_large',503)
             session.commit()
             return result
 

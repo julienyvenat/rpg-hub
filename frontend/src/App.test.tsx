@@ -31,19 +31,23 @@ it('offers the single « Nouvel univers » entry and prefills a campaign launche
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
     if (path.endsWith('/auth/me?optional=true')) return new Response('{"user":{"id":"user/test","username":"alice","role":"user"},"csrf_token":"csrf"}');
     if (path.endsWith('/ui/config')) return new Response(JSON.stringify({characters: 'https://characters.test', codex: 'https://codex.test', rules: 'https://rules.test'}));
+    if (path.includes('/ui/universes')) return new Response('{"items":[{"ref":"codex:universe/demo-world","label":"Monde de démo","edition_id":"dnd5e-srd-5.2.1"}],"total":1,"limit":200,"offset":0}');
     return new Response('{"items":[],"total":0,"limit":20,"offset":0}');
   }));
   history.replaceState(null, '', '/dashboard?universe=codex:universe/demo-world&edition=dnd5e-srd-5.2.1');
   const view = render(<App/>);
   await screen.findByRole('heading', {name: 'Nouvel univers'});
   await waitFor(() => expect(screen.getByRole('link', {name: 'Créer un univers'})).toHaveAttribute('href', 'https://codex.test/studio?nouvel-univers'));
-  expect(screen.getByLabelText("Référence de l'univers")).toHaveValue('codex:universe/demo-world');
-  expect(screen.getByLabelText('Édition des règles')).toHaveValue('dnd5e-srd-5.2.1');
+  await waitFor(() => expect(screen.getByLabelText('Univers')).toBeEnabled());
+  expect(screen.getByLabelText('Univers')).toHaveValue('codex:universe/demo-world');
+  expect(screen.getByText('Règles : D&D 5e · SRD 5.2.1')).toBeVisible();
   expect(screen.getByText(/Univers prêt à jouer : codex:universe\/demo-world/)).toBeVisible();
   view.unmount();
   history.replaceState(null, '', '/dashboard?universe=javascript:alert(1)&edition=%3Cb%3E');
   render(<App/>);
   await screen.findByRole('heading', {name: 'Nouvel univers'});
-  expect(screen.getByLabelText("Référence de l'univers")).toHaveValue('');
-  expect(screen.getByLabelText('Édition des règles')).toHaveValue('');
+  await waitFor(() => expect(screen.getByLabelText('Univers')).toBeEnabled());
+  expect(screen.getByLabelText('Univers')).toHaveValue('');
+  expect(screen.getByText('Règles : Choisissez un univers')).toBeVisible();
+  expect(screen.queryByText(/Univers prêt à jouer/)).toBeNull();
 });

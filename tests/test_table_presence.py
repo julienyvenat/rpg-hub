@@ -138,8 +138,8 @@ def test_browser_consent_exchange_binding_state_no_token_and_replay(world):
             'code_challenge_method':'S256','state':'s'*43,'session_ref':games[0].id}
     with TestClient(app,base_url=ORIGIN) as client:
         client.cookies.set(app.state.settings.cookie_name,cookies[0])
-        response=client.get('/oauth/authorize',params=fields)
-        assert response.status_code==200 and 'access_token' not in response.text
+        response=client.get('/oauth/authorize',params=fields,follow_redirects=False)
+        assert response.status_code==303 and 'access_token' not in response.headers['Location']
         response=client.post('/oauth/authorize/confirm',data=fields|{'csrf_token':csrf(cookies[0])},headers={'Origin':ORIGIN},follow_redirects=False)
         assert response.status_code==303
         query=parse_qs(urlsplit(response.headers['location']).query)
