@@ -26,3 +26,9 @@ describe('API cookie session boundary', () => {
     await expect(api('/campaigns')).rejects.toHaveProperty('name', 'AbortError');
   });
 });
+it('retains detail codes for contextual errors without rendering upstream messages', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({error: {
+    code: 'validation_error', message: 'PRIVATE UPSTREAM MESSAGE',
+    details: [{code: 'invalid_reference'}, null, {code: 42}, 'bad']}, request_id: 'r'}), {status: 422})));
+  await expect(api('/campaigns')).rejects.toMatchObject({status: 422, detailCodes: ['invalid_reference'], message: 'Vérifiez les champs renseignés.'});
+});

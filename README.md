@@ -74,10 +74,20 @@ ou effacement automatique.
 ## Services requis et SSO
 
 Régler les origines HTTPS fixes HUB_RULES_ORIGIN, HUB_CODEX_ORIGIN,
-HUB_CHARACTERS_ORIGIN et HUB_TABLE_ORIGIN. Une panne/non-conformité requise
+HUB_CHARACTERS_ORIGIN, HUB_TABLE_ORIGIN et HUB_GM_AGENTS_ORIGIN. Une panne/non-conformité requise
 rend503/422 ; healthz ne prouve pas la disponibilité de ces fonctions externes.
 État des dépôts locaux vérifié le 15 octobre 2026 ; leur présence locale ne
 prouve ni leur déploiement ni leur compatibilité effective en production.
+
+Le MJ d'une campagne IA peut choisir son modèle depuis la page campagne.
+Le catalogue gratuit et le choix sont conservés par gm-agents ; le hub utilise
+une origine fixe (`HUB_GM_AGENTS_ORIGIN`, HTTPS), un jeton utilisateur dédié à
+l'audience `rpg-gm-agents` et les scopes `gm-agents:read` / `gm-agents:write`.
+Les routes `GET/PUT /api/v1/campaigns/{uuid}/model` contrôlent le rôle MJ courant
+et la protection CSRF avant tout appel sortant. Le PUT transmet `model_id`
+(null pour le défaut serveur) et `expected_version` ; un conflit 409 recharge
+le réglage courant. Ce choix concerne les prochains tours, sans clé personnelle
+ni reconfiguration du serveur depuis le navigateur.
 
 | Service | Prérequis réel |
 |---|---|

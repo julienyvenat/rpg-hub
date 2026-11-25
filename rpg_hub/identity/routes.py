@@ -25,6 +25,7 @@ def register_identity(app, accounts, settings, Input, mutation):
         grants: dict[str,list[str]] = Field(max_length=7)
         campaigns: dict[str,str] = Field(default_factory=dict,max_length=200)
         global_membership: bool = False
+        all_campaigns: bool = False
 
     class ServiceToken(Audience):
         service: str = Field(max_length=32)
@@ -60,7 +61,7 @@ def register_identity(app, accounts, settings, Input, mutation):
     def register_service(body:ServiceRegistration,request:Request,response:Response,user=Depends(mutation)):
         response.headers['Cache-Control']='no-store'
         return {'service':body.service,'secret':issuer.register_service(user.id,request.cookies[settings.cookie_name],
-            body.service,body.grants,body.campaigns,body.global_membership)}
+            body.service,body.grants,body.campaigns,body.global_membership,body.all_campaigns)}
 
     @app.delete('/api/v1/admin/service-clients/{service}')
     def revoke_service(service:str,request:Request,user=Depends(mutation)):
@@ -100,11 +101,11 @@ def register_identity(app, accounts, settings, Input, mutation):
             target='/oauth/authorize?'+urlencode(body.model_dump(exclude_none=True))
             return RedirectResponse('/login?'+urlencode({'next':target}),status_code=303,
                                     headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
-        fields=body.model_dump(exclude_none=True)|{'csrf_token':csrf(request.cookies[settings.cookie_name])}
-        hidden=''.join('<input type="hidden" name="'+escape(k,quote=True)+'" value="'+escape(v,quote=True)+'">' for k,v in fields.items())
-        return HTMLResponse('<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Connexion RPG</title><h1>Connexion '+escape(body.client_id)+'</h1><form method="post" action="/oauth/authorize/confirm">'+hidden+'<button>Continuer / Continue</button></form></html>',
-                            headers={'Cache-Control':'no-store','Referrer-Policy':'same-origin',
-                                     'Content-Security-Policy':"default-src 'none'; form-action 'self' "+urlsplit(body.redirect_uri).scheme+'://'+urlsplit(body.redirect_uri).netloc+"; frame-ancestors 'none'"})
+        # Registered first-party clients have operator-approved scopes. Standard
+        # PKCE/state/cookie binding remains; issuing a code never joins a game.
+        code=issuer.authorize(request.cookies[settings.cookie_name],body.client_id,body.redirect_uri,body.code_challenge,body.session_ref)
+        return RedirectResponse(body.redirect_uri+'?'+urlencode({'code':code,'state':body.state}),status_code=303,
+                                headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
 
     @app.post('/oauth/authorize/confirm',include_in_schema=False)
     async def confirm(request:Request):

@@ -60,8 +60,9 @@ reste interactif ; aucun compte/secret réel provisionné dans cette tâche.
 
 Le fournisseur d'appartenances est branché depuis hub04. Les tokens utilisateurs
 émis et échangés reflètent les adhésions actives au moment de l'émission.
-Les clients minimaux réels résident dans characters12 et codex13 : POST start
-avec Origin/CSRF, state/verifier PKCE aléatoires dans SQLite locale privée,
+Les clients réels résident dans characters12 et codex13 : entrée automatique
+GET auth/login et entrée manuelle POST start Origin/CSRF, state/verifier PKCE
+aléatoires dans SQLite locale privée,
 cookie opaque host-only HttpOnly, callback consommé atomiquement avant échange,
 JWT uniquement côté serveur, expiration locale et logout CSRF. Les pages métier
 complètes restent characters09 et codex10 ; aucun domaine codex/characters
@@ -69,10 +70,14 @@ n'est implémenté artificiellement par hub03.
 
 Sans session hub, GET authorize valide d'abord client/URI/PKCE puis redirige
 vers `/login?next=…`. React reprend uniquement `/oauth/authorize` de même origine.
-Le consentement utilise Referrer-Policy same-origin et form-action limité au
-hub et à l'origine du callback enregistrée : les navigateurs exigent ce réglage
-pour conserver Origin sur POST et autoriser la redirection SSO. Les callbacks
-et réponses de redirection restent no-referrer et aucun JWT n'entre dans une URL.
+Pour les quatre clients UI enregistrés actifs (`characters`, `codex`, `table`,
+`table-presence`), GET authorize émet désormais le code puis redirige sans page
+« Continuer ». Callback exact, cookie Hub, PKCE/state à usage unique et contrôles
+du compte restent obligatoires. Il ne crée jamais de participation à une partie :
+l’intention demeure le POST Table Origin/CSRF après clic Rejoindre. Les redirections
+et callbacks sont no-store/no-referrer ; aucun JWT n’entre dans une URL.
+L’ancienne route POST de confirmation conserve ses contrôles Origin/CSRF.
+
 
 Preuves : `tests/test_identity_integration.py` utilise le vrai issuer/JWKS hub,
 les véritables clients backend et validateurs media/characters en mode production,
@@ -119,34 +124,63 @@ enregistrer cette origine.
 
 ### Clients machine
 
-`register-service-client <service> --grants <JSON|fichier> [--campaigns campaign/<slug> ...]
-[--global-membership] --secret-file <chemin> [--rotate]`. Le secret (256 bits) est
-écrit dans le fichier (mode 600, création exclusive) ; fichier existant : refus sauf
-`--rotate`, qui renouvelle le secret (l'ancien cesse de fonctionner). Écrire dans
-le tmpfs du conteneur puis le lire vers l'hôte avec `docker exec … cat` redirigé
-(`docker cp` ne lit pas les montages tmpfs) :
+`register-service-client <service> --grants <JSON|fichier> [--campaigns campaign/<uuid> ...]
+[--global-membership] [--all-campaigns] [--secret-file <chemin>] [--rotate]`.
+
+- **Création** (client inconnu) : `--secret-file` obligatoire. Le secret (256 bits) est écrit
+  dans le fichier (mode 600, création exclusive) ; fichier existant : refus sauf `--rotate`.
+- **Mise à jour** (client déjà enregistré, sans `--rotate`) : grants, `--campaigns`,
+  `--global-membership` et `--all-campaigns` sont remplacés par les valeurs de la commande
+  (rejouer la définition complète : un flag omis repasse à faux) ; le secret n'est **pas**
+  touché, donc rien à redistribuer, et aucun `--secret-file` n'est demandé (il est même
+  refusé, pour qu'un chemin différent ne puisse plus faire tourner le secret en silence).
+  Un client révoqué se réenregistre uniquement avec `--rotate --secret-file`.
+- **Rotation** : `--rotate` avec `--secret-file` est la seule façon de renouveler le
+  secret (l'ancien cesse de fonctionner ; redistribution nécessaire).
+
+Écrire dans le tmpfs du conteneur puis le lire vers l'hôte avec `docker exec … cat`
+redirigé (`docker cp` ne lit pas les montages tmpfs). Procédure recommandée pour
+gm-agents, table, media, codex et characters : `--global-membership --all-campaigns`
+avec leurs grants (voir plus bas pourquoi) :
 
 ```
 docker exec $HUB rpg-hub register-service-client table --secret-file /tmp/table.secret \
-  --global-membership --campaigns campaign/<slug> \
+  --global-membership --all-campaigns \
   --grants '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-media":["media:read"],"rpg-characters":["characters:read"],"rpg-codex":["codex:read"],"rpg-rules":["rules:read"],"rpg-gm-agents":["gm-agents:run"]}'
 (umask 077; docker exec $HUB cat /tmp/table.secret > /chemin/prive/table-hub.secret) && docker exec $HUB rm /tmp/table.secret
 sudo chown $TABLE_UID /chemin/prive/table-hub.secret   # le service lit son fichier (mode 600)
 
 docker exec $HUB rpg-hub register-service-client gm-agents --secret-file /tmp/gm-agents.secret \
-  --global-membership --campaigns campaign/<slug> \
+  --global-membership --all-campaigns \
   --grants '{"rpg-hub":["hub:read","hub:membership"],"rpg-rules":["rules:read"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write"],"rpg-media":["media:read","media:generate"],"rpg-table":["table:read","table:state","table:write"]}'
 # puis copier le secret vers GM_AGENTS_HUB_SECRET (.env) et supprimer /tmp/gm-agents.secret
 
 docker exec $HUB rpg-hub register-service-client media --secret-file /tmp/media.secret \
-  --global-membership --grants '{"rpg-hub":["hub:membership"]}'
+  --global-membership --all-campaigns --grants '{"rpg-hub":["hub:membership"]}'
+
+docker exec $HUB rpg-hub register-service-client codex --secret-file /tmp/codex.secret \
+  --global-membership --all-campaigns --grants '{"rpg-hub":["hub:membership"]}'
+
+docker exec $HUB rpg-hub register-service-client characters --secret-file /tmp/characters.secret \
+  --global-membership --all-campaigns \
+  --grants '{"rpg-hub":["hub:membership","hub:read"],"rpg-codex":["codex:read"],"rpg-media":["media:read","media:generate"]}'
+# characters : les audiences codex/media sont celles que ses fichiers jeton CODEX/MEDIA demandent réellement.
+# media:generate permet à characters de dépenser si le budget media est > 0.
 ```
 
-Attention : relancer la commande pour un service déjà enregistré avec un **autre**
-chemin de fichier renouvelle son secret sans avertissement (le garde-fou porte sur le
-fichier, pas sur le client). Le service en production perd alors son accès tant que
-le nouveau secret n'est pas distribué. Ajouter une campagne à un client existant
-exige de même `--rotate` et une redistribution du secret.
+Changer ensuite un client sans toucher à son secret (ex. ajouter `--all-campaigns` à un
+client déjà déployé) : rejouer la commande **sans** `--secret-file` ni `--rotate` :
+
+```
+docker exec $HUB rpg-hub register-service-client codex --global-membership --all-campaigns \
+  --grants '{"rpg-hub":["hub:membership"]}'      # « Service client updated: codex (secret unchanged) »
+```
+
+Chaque enregistrement est journalisé (événement `service_client_registered` : client, voie
+`cli`/`admin`, création, secret renouvelé, `all_campaigns`, `global_membership`, nombre de
+campagnes ; jamais le secret). L'API admin `POST /api/v1/admin/service-clients` accepte le même
+champ `all_campaigns` (booléen, défaut `false` ; admin + CSRF) mais renouvelle toujours le
+secret et le renvoie, contrairement à la mise à jour CLI sans `--rotate`.
 
 Grants retenus (déduits des demandes réelles de chaque service) :
 
@@ -162,6 +196,38 @@ Grants retenus (déduits des demandes réelles de chaque service) :
   émis dans `hub.token` et n'utilise pas le secret : ce secret sert à l'émission du jeton
   par l'opérateur, aucune commande n'automatise encore ce renouvellement (TTL 5 min).
 
-Le contrôle d'appartenance par campagne exige que la campagne soit allouée au client
-(`--campaigns`, rôle gm uniquement) : toute campagne ajoutée plus tard impose de relancer
-la commande avec la liste complète et `--rotate`.
+### Allocation par campagne et `--all-campaigns`
+
+Un contrôle `identity/check` ou une lecture de campagne portant un `campaign_ref` n'est
+accepté pour un client machine que s'il est « alloué gm » sur cette campagne :
+
+- soit par la liste `--campaigns` (rôle gm uniquement ; le jeton doit aussi porter la
+  campagne, donc un jeton émis avant l'allocation reste refusé) ;
+- soit par `--all-campaigns` (champ `all_campaigns`, défaut faux) : le client est alloué
+  gm sur toute campagne, existante ou **créée plus tard**, sans renouveler les secrets à
+  chaque campagne. L'état courant du client en base fait foi.
+
+`--global-membership` est un droit distinct : il autorise seulement les contrôles `identity/check`
+**sans** `campaign_ref` (« ce compte est-il actif ? »). Il ne couvre aucune campagne ;
+sans `--campaigns` ni `--all-campaigns`, tout contrôle avec `campaign_ref` répond 403
+`forbidden` (codex, media, characters, gm-agents, table passent alors en 503/hub_unavailable).
+
+`--all-campaigns` n'ajoute rien d'autre : mêmes grants, mêmes audiences, mêmes scopes que la
+définition du client (jamais plus) ; aucun droit utilisateur ; le client ne peut ni agir en tant
+qu'utilisateur ni élever un rôle humain (ses jetons restent `token_use=service`, `roles=[service]`).
+Son rôle est « gm de service », identique à l'allocation par campagne. Un client sans le flag se
+comporte exactement comme avant ; il n'existe pas de wildcard implicite. Conséquence à accepter
+consciemment : un client compromis avec `--all-campaigns` voit **toutes** les campagnes dans la
+limite de ses scopes : `hub:read` ouvre, sur toutes les campagnes, la lecture des campagnes et
+des membres, des séances, de la route d'engagement d'une fiche et du **journal, y compris les
+entrées réservées au MJ (`gm`) et au propriétaire (`owner`), et son export** ; `hub:membership`
+permet les contrôles d'appartenance de n'importe quel utilisateur ; `hub:append` permet d'écrire
+dans le journal de **n'importe quelle** campagne. Le rayon d'un secret compromis est donc global.
+N'accorder le flag qu'aux services de confiance listés ci-dessus, limiter leurs grants au strict
+nécessaire, et rappeler que revenir en arrière sur l'image du hub après la migration 0003
+exige une restauration de sauvegarde (la révision `0003` est inconnue des anciennes images :
+`db-upgrade` échouerait).
+
+### Instantané des campagnes dans les jetons machine
+
+Avec `--all-campaigns`, chaque émission embarque les campagnes existantes avec rôle gm, sans modifier la définition persistée du client. Une campagne créée après émission apparaît au prochain jeton (TTL300s, renouvellement automatique). Les contrôles courants du hub restent requis et peuvent refuser un ancien jeton après retrait de droits. Aucun scope ni audience supplémentaire. Un JWT dépassant la limite commune de16384caractères est refusé503 (`token_too_large`), sans troncature de campagnes.

@@ -93,14 +93,11 @@ def connected(tmp_path, monkeypatch):
 
 
 def login_service(hub, client):
-    home = client.get('/')
+    home = client.get('/auth/manual')
     csrf = Inputs(home.text).values['csrf_token']
     started = client.post('/auth/start', data={'csrf_token': csrf}, headers={'Origin': str(client.base_url).rstrip('/')}, follow_redirects=False)
     assert started.status_code == 303
-    authorize = hub.get(started.headers['Location'])
-    assert authorize.status_code == 200
-    values = Inputs(authorize.text).values
-    confirm = hub.post('/oauth/authorize/confirm', data=values, headers={'Origin': ORIGIN}, follow_redirects=False)
+    confirm = hub.get(started.headers['Location'], follow_redirects=False)
     assert confirm.status_code == 303
     callback = client.get(confirm.headers['Location'], follow_redirects=False)
     assert callback.status_code == 303
@@ -111,7 +108,7 @@ def login_service(hub, client):
 def test_real_sso_client_cookie_state_pkce_replay_and_logout(connected, service):
     hub, browser, apps, actors, campaign, admin_cookie, calls = connected
     client = apps[service]
-    home = client.get('/')
+    home = client.get('/auth/manual')
     csrf = Inputs(home.text).values['csrf_token']
     assert client.post('/auth/start', data={'csrf_token': csrf}).status_code == 403
     assert client.post('/auth/start', data={'csrf_token': 'wrong'}, headers={'Origin': str(client.base_url).rstrip('/')}).status_code == 403
@@ -123,7 +120,7 @@ def test_real_sso_client_cookie_state_pkce_replay_and_logout(connected, service)
     assert client.get(confirm.headers['Location']).status_code == 403
     me = client.get('/auth/me').json()
     assert me['subject'] == actors[1]['sub'] and me['campaigns'] == {campaign.id: 'player'}
-    assert 'access_token' not in me and 'eyJ' not in client.get('/').text
+    assert 'access_token' not in me and 'eyJ' not in client.get('/auth/manual').text
     exchanges = [r for r in calls if r.url.path == '/oauth/token']
     assert len(exchanges) == 1 and 'Origin' not in exchanges[0].headers
     assert client.post('/auth/logout', headers={'Origin': str(client.base_url).rstrip('/')}, data={'csrf_token': 'wrong'}).status_code == 403
@@ -137,10 +134,9 @@ def test_callback_wrong_state_browser_expiry_and_uri(connected, service):
     hub, browser, apps, actors, campaign, admin_cookie, calls = connected
     client = apps[service]
     ui_origin = str(client.base_url).rstrip('/')
-    home = client.get('/')
+    home = client.get('/auth/manual')
     started = client.post('/auth/start', data=Inputs(home.text).values, headers={'Origin': ui_origin}, follow_redirects=False)
-    consent = browser.get(started.headers['Location'])
-    confirm = browser.post('/oauth/authorize/confirm', data=Inputs(consent.text).values, headers={'Origin': ORIGIN}, follow_redirects=False)
+    confirm = browser.get(started.headers['Location'], follow_redirects=False)
     parsed = urlsplit(confirm.headers['Location']); query = parse_qs(parsed.query)
     assert client.get('/auth/callback', params={'state': 'x'*43, 'code': query['code'][0]}).status_code == 403
     foreign = TestClient(client.app, base_url=ui_origin)
@@ -164,9 +160,8 @@ def test_local_session_expires_and_callback_does_not_reuse_revoked_hub_session(c
         db.execute('UPDATE sessions SET expires = ?', (time()-1,))
     assert client.get('/auth/me').status_code == 401
     ui_origin = str(client.base_url).rstrip('/')
-    started = client.post('/auth/start', data=Inputs(client.get('/').text).values, headers={'Origin': ui_origin}, follow_redirects=False)
-    consent = browser.get(started.headers['Location'])
-    confirm = browser.post('/oauth/authorize/confirm', data=Inputs(consent.text).values, headers={'Origin': ORIGIN}, follow_redirects=False)
+    started = client.post('/auth/start', data=Inputs(client.get('/auth/manual').text).values, headers={'Origin': ui_origin}, follow_redirects=False)
+    confirm = browser.get(started.headers['Location'], follow_redirects=False)
     hub.state.accounts.logout(browser.cookies.get(hub.state.settings.cookie_name))
     assert client.get(confirm.headers['Location']).status_code == 403
 
@@ -273,11 +268,9 @@ def test_client_pkce_tampering_is_rejected_by_real_hub_and_callback_consumed(con
     hub, browser, apps, _, _, _, _ = connected
     client = apps[service]
     ui_origin = str(client.base_url).rstrip('/')
-    started = client.post('/auth/start', data=Inputs(client.get('/').text).values,
+    started = client.post('/auth/start', data=Inputs(client.get('/auth/manual').text).values,
                           headers={'Origin': ui_origin}, follow_redirects=False)
-    consent = browser.get(started.headers['Location'])
-    confirm = browser.post('/oauth/authorize/confirm', data=Inputs(consent.text).values,
-                           headers={'Origin': ORIGIN}, follow_redirects=False)
+    confirm = browser.get(started.headers['Location'], follow_redirects=False)
     with client.app.state.sso.db() as db:
         db.execute('UPDATE pending SET verifier = ?', ('x'*43,))
     assert client.get(confirm.headers['Location']).status_code == 403

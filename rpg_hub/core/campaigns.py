@@ -37,6 +37,16 @@ class CampaignInvitation(SQLModel,table=True):
     used: bool = False
 
 
+def service_allocated(client,campaign_id):
+    """Whether a service client acts as gm on this campaign: per-campaign allocation, or the operator's
+    explicit all_campaigns opt-in. The CURRENT client row is authoritative (token claims may lag by
+    5 min): a game launched after the token was issued (P-2) is already there, and a removal is
+    immediate. Same role and same grants either way; no user right."""
+    if client is None or not client.active:
+        return False
+    return client.all_campaigns is True or client.campaigns.get(campaign_id)=='gm'
+
+
 class Campaigns:
     def __init__(self,accounts):
         self.accounts=accounts
@@ -52,9 +62,7 @@ class Campaigns:
             raise AccountError('not_found',404)
         if actor['token_use']=='service':
             client=session.get(ServiceClient,actor['sub'].removeprefix('service/'))
-            # L'enregistrement COURANT du client fait foi : une partie lancée après l'émission du jeton (P-2) y figure
-            # déjà, et un retrait y est immédiat. Les claims du jeton peuvent être en retard de 5 min.
-            if client is None or not client.active or client.campaigns.get(campaign_id)!='gm':
+            if not service_allocated(client,campaign_id):
                 raise AccountError('not_found',404)
             return campaign,'gm'
         user=session.get(User,actor['sub'])
@@ -88,8 +96,9 @@ class Campaigns:
         else:
             with Session(self.accounts.engine) as session:
                 client=session.get(ServiceClient,actor['sub'].removeprefix('service/'))
+                everything=bool(client and client.active and client.all_campaigns is True)
                 allocated=[ref for ref,role in client.campaigns.items() if role=='gm'] if client and client.active else []
-            statement=select(Campaign).where(Campaign.id.in_(allocated))
+            statement=select(Campaign) if everything else select(Campaign).where(Campaign.id.in_(allocated))
         with Session(self.accounts.engine) as session:
             total=session.exec(select(func.count()).select_from(statement.subquery())).one()
             rows=session.exec(statement.order_by(Campaign.id).offset(offset).limit(limit)).all()
@@ -211,7 +220,7 @@ class Campaigns:
             client=session.get(ServiceClient,caller['sub'].removeprefix('service/'))
             if client is None or not client.active or 'hub:membership' not in client.grants.get('rpg-hub',[]):
                 raise AccountError('forbidden',403)
-            if campaign_ref and client.campaigns.get(campaign_ref)!='gm' or not campaign_ref and not client.global_membership:
+            if campaign_ref and not service_allocated(client,campaign_ref) or not campaign_ref and not client.global_membership:
                 raise AccountError('forbidden',403)
             role=None;active=False
             if subject.startswith('user/'):
@@ -225,7 +234,7 @@ class Campaigns:
             elif subject.startswith('service/'):
                 target=session.get(ServiceClient,subject.removeprefix('service/'))
                 if target is not None and target.active:
-                    if campaign_ref and target.campaigns.get(campaign_ref)=='gm':
+                    if campaign_ref and (target.campaigns.get(campaign_ref)=='gm' or target.all_campaigns is True and session.get(Campaign,campaign_ref) is not None):
                         role='gm';active=True
                     elif not campaign_ref:active=True
             return {'subject':subject,'campaign_ref':campaign_ref,'active':active,'role':role}

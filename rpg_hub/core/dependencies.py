@@ -13,7 +13,7 @@ class Dependencies:
     def __init__(self,issuer,settings,*,transport=None):
         self.issuer,self.settings=issuer,settings
         self.transport=transport
-        self.origins={name:os.environ.get('HUB_'+name.upper()+'_ORIGIN','https://'+name+'.jdr.yvenat.eu') for name in ('rules','codex','characters')}
+        self.origins={name:os.environ.get('HUB_'+name.upper().replace('-','_')+'_ORIGIN','https://'+name+'.jdr.yvenat.eu') for name in ('rules','codex','characters','gm-agents')}
         for origin in self.origins.values():
             p=urlsplit(origin)
             if not p.hostname or p.path or p.query or p.fragment or p.username or p.password or (p.scheme!='https' and not(settings.development and p.scheme=='http' and p.hostname in ('localhost','127.0.0.1','::1'))):
@@ -44,6 +44,36 @@ class Dependencies:
                     # Only rules uses a transport envelope. Characters.data is
                     # domain content; its identity remains at the resource root.
                     return data.get('data',data) if service=='rules' else data
+        except AccountError:
+            raise
+        except Exception:
+            raise AccountError('dependency_unavailable',503) from None
+
+    def campaign_model(self,ident,actor,request_id,*,body=None):
+        """Exchange a current human identity for the GM audience; no browser secrets."""
+        with Session(self.issuer.accounts.engine) as session:
+            self.issuer.accounts.transaction(session)
+            user=session.get(User,actor['sub'])
+            if actor['token_use']!='user' or user is None or not user.active:
+                raise AccountError('forbidden',403)
+            token=self.issuer.sign(session,subject=user.id,use='user',audience='rpg-gm-agents',
+                scopes=['gm-agents:write' if body is not None else 'gm-agents:read'],
+                roles=[user.global_role],campaigns=self.issuer.membership(session,user))['access_token']
+        headers={'Authorization':'Bearer '+token,'X-Request-ID':request_id,'Accept':'application/json'}
+        try:
+            with httpx.Client(timeout=5,follow_redirects=False,trust_env=False,transport=self.transport) as client:
+                with client.stream('PUT' if body is not None else 'GET',
+                        self.origins['gm-agents']+'/api/v1/campaigns/'+str(ident)+'/model',
+                        headers=headers,**({'json':body} if body is not None else {})) as response:
+                    if response.status_code in (403,404,409,422,429):
+                        raise AccountError('model_selection_refused',response.status_code)
+                    response.raise_for_status()
+                    raw=bytearray()
+                    for chunk in response.iter_bytes():
+                        raw.extend(chunk)
+                        if len(raw)>256*1024:raise ValueError()
+                    import json
+                    return json.loads(raw)
         except AccountError:
             raise
         except Exception:
