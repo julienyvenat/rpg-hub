@@ -161,8 +161,7 @@ docker exec $HUB rpg-hub register-service-client media --secret-file /tmp/media.
   --global-membership --all-campaigns --grants '{"rpg-hub":["hub:membership"]}'
 
 docker exec $HUB rpg-hub register-service-client codex --secret-file /tmp/codex.secret \
-  --global-membership --all-campaigns --grants '{"rpg-hub":["hub:membership"],"rpg-rules":["rules:write"]}'
-# codex : rules:write sert seulement à remplir la file « requested » de rpg-rules à la préparation d'un univers.
+  --global-membership --all-campaigns --grants '{"rpg-hub":["hub:membership"]}'
 
 docker exec $HUB rpg-hub register-service-client characters --secret-file /tmp/characters.secret \
   --global-membership --all-campaigns \
