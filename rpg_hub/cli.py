@@ -111,7 +111,7 @@ def main():
     commands.add_parser("create-user",help="créer un compte utilisateur (non admin) depuis un terminal privé")
     commands.add_parser("identity-rotate",help="créer explicitement une clé ou tourner la clé de signature")
     commands.add_parser("mcp",help="servir les outils MCP protégés en stdio")
-    ui=commands.add_parser("register-ui-client",help="enregistrer/mettre à jour un client SSO navigateur (characters|codex|table|table-presence)")
+    ui=commands.add_parser("register-ui-client",help="enregistrer/mettre à jour un client SSO navigateur (characters|codex|rules|table|table-presence)")
     ui.add_argument("client_id")
     ui.add_argument("redirect_uri")
     svc=commands.add_parser("register-service-client",help="enregistrer un client machine ; le secret est écrit dans --secret-file, jamais affiché")

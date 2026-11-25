@@ -33,7 +33,7 @@ def register_identity(app, accounts, settings, Input, mutation):
         scopes: list[str] = Field(min_length=1,max_length=16)
 
     class UIRegistration(Input):
-        client_id: Literal['characters','codex','table','table-presence']
+        client_id: Literal['characters','codex','rules','table','table-presence']
         redirect_uri: str = Field(max_length=512)
 
     class Authorization(UIRegistration):

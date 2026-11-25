@@ -26,7 +26,7 @@ from rpg_hub.core.observability import LOGGER
 from .claims import validate_claims
 
 SCOPES = {
- 'rules': {'read'}, 'media': {'read','generate'}, 'characters': {'read','write','state','grant'},
+ 'rules': {'read','write'}, 'media': {'read','generate'}, 'characters': {'read','write','state','grant'},
  'codex': {'read','write','reveal'}, 'gm-agents': {'read','write','run'},
  'hub': {'read','write','state','append','membership','admin'}, 'table': {'read','write','state'},
 }
@@ -277,7 +277,7 @@ class Issuer:
         """Single validation and upsert path for UI clients (idempotent: updates URI, re-activates).
         The admin route passes an `authorize(session)` check; the operator CLI passes none."""
         from urllib.parse import urlsplit
-        if client_id not in ('characters','codex','table','table-presence'):
+        if client_id not in ('characters','codex','rules','table','table-presence'):
             raise AccountError('invalid_client',422)
         try:
             parsed=urlsplit(redirect_uri)
