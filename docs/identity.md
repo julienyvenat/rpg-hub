@@ -109,11 +109,13 @@ ni ne journalisent jamais un secret. Prérequis : `identity-rotate` fait,
 URI exactes, HTTPS, sans wildcard/query/fragment ; `table-presence` doit avoir
 la même origine que `table` donc se déclare après lui. Callbacks lus dans
 `rpg-characters/.../core/sso.py`, `rpg-codex/.../core/sso.py` (`<origine>/auth/callback`)
+`rpg-rules/rpg_rules/web/sso.py` (`<origine>/auth/callback`, page du gardien des règles)
 et `rpg-table/rpg_table/browser.py` (`/auth/callback`, `/auth/presence/callback`).
 
 ```
 docker exec $HUB rpg-hub register-ui-client characters https://characters.jdr.yvenat.eu/auth/callback
 docker exec $HUB rpg-hub register-ui-client codex https://codex.jdr.yvenat.eu/auth/callback
+docker exec $HUB rpg-hub register-ui-client rules https://rules.jdr.yvenat.eu/auth/callback
 docker exec $HUB rpg-hub register-ui-client table https://table.jdr.yvenat.eu/auth/callback
 docker exec $HUB rpg-hub register-ui-client table-presence https://table.jdr.yvenat.eu/auth/presence/callback
 ```
@@ -152,7 +154,7 @@ sudo chown $TABLE_UID /chemin/prive/table-hub.secret   # le service lit son fich
 
 docker exec $HUB rpg-hub register-service-client gm-agents --secret-file /tmp/gm-agents.secret \
   --global-membership --all-campaigns \
-  --grants '{"rpg-hub":["hub:read","hub:membership"],"rpg-rules":["rules:read"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write"],"rpg-media":["media:read","media:generate"],"rpg-table":["table:read","table:state","table:write"]}'
+  --grants '{"rpg-hub":["hub:read","hub:membership"],"rpg-rules":["rules:read","rules:write"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write"],"rpg-media":["media:read","media:generate"],"rpg-table":["table:read","table:state","table:write"]}'
 # puis copier le secret vers GM_AGENTS_HUB_SECRET (.env) et supprimer /tmp/gm-agents.secret
 
 docker exec $HUB rpg-hub register-service-client media --secret-file /tmp/media.secret \
@@ -188,7 +190,7 @@ Grants retenus (déduits des demandes réelles de chaque service) :
   `membership`, `append` (membres, journal) ; `media/characters/codex/rules:read`
   (lectures de sources) ; `gm-agents:run` (relais d'actions).
 - **gm-agents** (`mcp_clients/registry.py`, `auth.py`, `table_bridge.py`, `table_dice.py`) :
-  hub `read`, `membership` ; `rules:read` ; `characters:read|state` ; `codex:read|write` ;
+  hub `read`, `membership` ; `rules:read|write` (proposer des traductions, lot 7) ; `characters:read|state` ; `codex:read|write` ;
   `media:read|generate` ; `table:read|state|write`. `characters:grant` n'est pas demandé
   par le code : non accordé (principe du moindre privilège).
 - **media** (`core/membership.py`) : uniquement `hub:membership` (contrôle d'appartenance

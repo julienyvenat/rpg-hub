@@ -437,3 +437,20 @@ def test_service_token_refuses_oversized_wire_token(world, monkeypatch, tmp_path
     with pytest.raises(AccountError) as error:
         token(app,secret)
     assert error.value.status==503 and error.value.code=='token_too_large'
+
+
+def test_rules_ui_client_and_write_grant(world, monkeypatch, tmp_path):
+    """Lot 7 du moteur de règles : page du gardien (client UI `rules`) et propositions de traduction (`rules:write`)."""
+    app, *_ = world
+    run(app, monkeypatch, 'register-ui-client', 'rules', 'https://rules.jdr.yvenat.eu/auth/callback')
+    record = ui(app, 'rules')
+    assert record.audience == 'rpg-rules' and record.scopes == ['rules:read', 'rules:write']
+    grants = {'rpg-rules': ['rules:read', 'rules:write']}
+    path = tmp_path / 'gm.secret'
+    run(app, monkeypatch, 'register-service-client', 'gm-agents', '--grants', json.dumps(grants), '--secret-file', str(path))
+    token = app.state.issuer.service_token('gm-agents', path.read_text(), 'rpg-rules', ['rules:write'])['access_token']
+    claims = verify(app, token, 'rpg-rules')
+    assert claims['sub'] == 'service/gm-agents' and claims['scope'] == ['rules:write']
+    with pytest.raises(SystemExit):
+        run(app, monkeypatch, 'register-service-client', 'table', '--grants', json.dumps({'rpg-rules': ['rules:admin']}),
+            '--secret-file', str(tmp_path / 't.secret'))
