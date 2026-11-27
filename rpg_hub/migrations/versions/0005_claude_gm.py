@@ -57,6 +57,7 @@ def upgrade():
     sa.Column('challenge', sa.String(), nullable=False),
     sa.Column('expires', sa.DateTime(timezone=True), nullable=False),
     sa.Column('used', sa.Boolean(), nullable=False),
+    sa.Column('grant_id', sa.String(), nullable=True),
     sa.PrimaryKeyConstraint('code_hash')
     )
     op.create_table('claudeplayerhelp',

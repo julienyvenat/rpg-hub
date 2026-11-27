@@ -33,6 +33,9 @@ GRANT_DAYS = 30
 PERSONAL_DAYS = (1, 30)
 MAX_ACTIVE_GRANTS = 20
 MAX_CLIENTS = 500
+UNUSED_CLIENT_HOURS = 24
+# Seule adresse de retour HTTPS admise sur les hôtes Claude : le rappel OAuth des connecteurs MCP.
+CALLBACK_PATHS = ('/api/mcp/auth_callback',)
 USED_TOUCH_SECONDS = 60
 PREFIXES = {'access': 'rpgca_', 'refresh': 'rpgcr_', 'personal': 'rpgcp_'}
 TOKEN = re.compile(r'rpgc[arp]_[A-Za-z0-9_-]{43}\Z')
@@ -84,6 +87,7 @@ class ClaudeCode(SQLModel, table=True):
     challenge: str
     expires: datetime
     used: bool = False
+    grant_id: str | None = None  # connexion créée par ce code : coupée si le code est rejoué
 
 
 class ClaudePlayerHelp(SQLModel, table=True):
@@ -220,17 +224,20 @@ class ClaudeAccess:
         host = parsed.hostname.lower()
         if parsed.scheme == 'http':
             return loopback(host)
-        return parsed.scheme == 'https' and host in self.settings.claude_redirect_hosts and bool(parsed.path)
+        return (parsed.scheme == 'https' and host in self.settings.claude_redirect_hosts and parsed.port is None
+                and parsed.path in CALLBACK_PATHS and not parsed.query)
 
     def register_client(self, metadata):
         uris = metadata.get('redirect_uris')
         name = metadata.get('client_name') or 'Claude'
+        # RFC 7591 §3.2.1 : une méthode d'authentification confidentielle demandée est remplacée par `none` (client public,
+        # PKCE obligatoire) ; la réponse annonce la méthode réellement enregistrée.
         method = metadata.get('token_endpoint_auth_method', 'none')
         grants = metadata.get('grant_types', ['authorization_code', 'refresh_token'])
         responses = metadata.get('response_types', ['code'])
         if (not isinstance(uris, list) or not 1 <= len(uris) <= 5 or not all(self.redirect_allowed(u) for u in uris)):
             raise AccountError('invalid_redirect_uri', 400)
-        if (not isinstance(name, str) or not 1 <= len(name) <= 100 or method != 'none'
+        if (not isinstance(name, str) or not 1 <= len(name) <= 100 or method not in ('none', 'client_secret_post', 'client_secret_basic')
                 or not isinstance(grants, list) or not set(grants) <= {'authorization_code', 'refresh_token'}
                 or not isinstance(responses, list) or responses != ['code']):
             raise AccountError('invalid_client_metadata', 400)
@@ -238,6 +245,13 @@ class ClaudeAccess:
                               redirect_uris=list(dict.fromkeys(uris)))
         with Session(self.accounts.engine) as session:
             self.accounts.transaction(session)
+            # Clients jamais utilisés pour une connexion : supprimés après 24 h (l'enregistrement est anonyme).
+            used = select(ClaudeGrant.client_id).where(ClaudeGrant.client_id != None)  # noqa: E711
+            stale = session.exec(select(ClaudeClient).where(
+                ClaudeClient.created_at < now()-timedelta(hours=UNUSED_CLIENT_HOURS),
+                ClaudeClient.client_id.not_in(used)).limit(200)).all()
+            for old in stale:
+                session.delete(old)
             if session.exec(select(func.count(ClaudeClient.client_id))).one() >= MAX_CLIENTS:
                 raise AccountError('registration_closed', 503)
             session.add(client)
@@ -246,6 +260,12 @@ class ClaudeAccess:
         return {'client_id': client.client_id, 'client_name': client.client_name, 'redirect_uris': client.redirect_uris,
                 'token_endpoint_auth_method': 'none', 'grant_types': ['authorization_code', 'refresh_token'],
                 'response_types': ['code'], 'client_id_issued_at': int(utc(client.created_at).timestamp())}
+
+    def known_client(self, client_id):
+        if not isinstance(client_id, str) or not CLIENT_ID.match(client_id):
+            return False
+        with Session(self.accounts.engine) as session:
+            return session.get(ClaudeClient, client_id) is not None
 
     def client(self, client_id, redirect_uri):
         if not isinstance(client_id, str) or not CLIENT_ID.match(client_id):
@@ -276,11 +296,20 @@ class ClaudeAccess:
                 raise AccountError('unauthorized', 401)
             if not self._enabled(session, user.id):
                 raise AccountError('claude_gm_disabled', 403)
+            self._purge(session)
             session.add(ClaudeCode(code_hash=digest(code), client_id=client_id, user_id=user.id,
                                    browser_hash=browser.token_hash, redirect_uri=redirect_uri, challenge=challenge,
                                    expires=now()+timedelta(seconds=CODE_SECONDS)))
             session.commit()
         return code
+
+    def _purge(self, session):
+        """Ménage borné, dans la transaction d'écriture en cours : codes expirés, jetons expirés ou déjà échangés."""
+        moment = now()
+        for code in session.exec(select(ClaudeCode).where(ClaudeCode.expires < moment-timedelta(hours=1)).limit(200)).all():
+            session.delete(code)
+        for token in session.exec(select(ClaudeToken).where(ClaudeToken.expires_at < moment).limit(200)).all():
+            session.delete(token)
 
     def _issue(self, session, grant, *, refresh=True):
         moment = now()
@@ -304,7 +333,16 @@ class ClaudeAccess:
             self.accounts.transaction(session)
             record = session.get(ClaudeCode, digest(code or ''))
             client = session.get(ClaudeClient, client_id) if isinstance(client_id, str) else None
-            if (record is None or record.used or utc(record.expires) <= now() or client is None
+            if record is not None and record.used:
+                # Code rejoué (RFC 6749 §4.1.2) : la connexion qu'il a ouverte est coupée.
+                grant = session.get(ClaudeGrant, record.grant_id) if record.grant_id else None
+                if grant is not None and grant.revoked_at is None:
+                    grant.revoked_at = now()
+                    session.add(grant)
+                    session.commit()
+                    LOGGER.warning('claude code replay', extra={'event': 'claude_code_replay'})
+                raise AccountError('invalid_grant', 400)
+            if (record is None or utc(record.expires) <= now() or client is None
                     or record.client_id != client_id or record.redirect_uri != redirect_uri
                     or redirect_uri not in client.redirect_uris or not secrets.compare_digest(record.challenge, challenge)):
                 raise AccountError('invalid_grant', 400)
@@ -318,6 +356,8 @@ class ClaudeAccess:
                 raise AccountError('invalid_grant', 400)
             grant = self._new_grant(session, user.id, 'oauth', client.client_name,
                                     now()+timedelta(days=GRANT_DAYS), client_id=client_id)
+            record.grant_id = grant.id
+            session.add(record)
             result = self._issue(session, grant)
             session.commit()
         LOGGER.info('claude oauth grant', extra={'event': 'claude_oauth_grant'})
@@ -387,9 +427,10 @@ class ClaudeAccess:
                 if profile is None or profile == 'player' and not self._player_help(session, row.campaign_id, user.id):
                     continue
                 if profile == 'gm':  # les fiches de la campagne : celles des membres actifs
-                    characters = sorted(ref for ref in session.exec(select(Membership.character_ref).where(
+                    characters = sorted(ref for ref in session.exec(select(Membership.character_ref)
+                        .join(User, User.id == Membership.user_id).where(
                         Membership.campaign_id == row.campaign_id, Membership.active == True,  # noqa: E712
-                        Membership.character_ref != None)) if ref)  # noqa: E711
+                        User.active == True, Membership.character_ref != None)) if ref)  # noqa: E711,E712
                 else:  # la vue joueur : sa seule fiche
                     characters = [row.character_ref] if row.character_ref else []
                 campaigns[row.campaign_id] = {'profile': profile, 'names': campaign.names,
@@ -417,6 +458,8 @@ class ClaudeAccess:
 
     def help_settings(self, actor, campaign_id, campaigns):
         from rpg_hub.core.campaigns import Membership
+        if actor['token_use'] != 'user':  # réglage de membres : jamais lu par un service
+            raise AccountError('forbidden', 403)
         with Session(self.accounts.engine) as session:
             _, role = campaigns.member(session, actor, campaign_id)
             everyone = session.get(ClaudePlayerHelp, (campaign_id, '*'))
@@ -424,13 +467,14 @@ class ClaudeAccess:
             view = {'campaign_ref': campaign_id, 'role': role, 'campaign_enabled': not (everyone and everyone.by_gm),
                     'self_enabled': not (mine and mine.by_player), 'gm_enabled_for_me': not (mine and mine.by_gm)}
             if role == 'gm':
-                players = session.exec(select(Membership).where(Membership.campaign_id == campaign_id,
-                                       Membership.active == True, Membership.role == 'player')  # noqa: E712
-                                       .order_by(Membership.user_id)).all()
+                players = session.exec(select(Membership, User).join(User, User.id == Membership.user_id).where(
+                                       Membership.campaign_id == campaign_id, Membership.active == True,  # noqa: E712
+                                       User.active == True, Membership.role == 'player')  # noqa: E712
+                                       .order_by(User.username)).all()
                 view['players'] = []
-                for player in players:
+                for player, member in players:
                     row = session.get(ClaudePlayerHelp, (campaign_id, player.user_id))
-                    view['players'].append({'user_id': player.user_id, 'gm_enabled': not (row and row.by_gm),
+                    view['players'].append({'user_id': player.user_id, 'username': member.username, 'gm_enabled': not (row and row.by_gm),
                                             'self_enabled': not (row and row.by_player),
                                             'effective': self._player_help(session, campaign_id, player.user_id)})
             return view

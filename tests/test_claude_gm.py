@@ -146,7 +146,7 @@ def test_metadata_and_dynamic_registration_restrict_redirects(setup):
         refused = register_client(app, (uri,))
         assert refused.status_code == 400 and refused.json()['error'] == 'invalid_redirect_uri', uri
     confidential = TestClient(app, base_url=ORIGIN).post('/oauth/register', json={
-        'redirect_uris': [CALLBACK], 'token_endpoint_auth_method': 'client_secret_basic'})
+        'redirect_uris': [CALLBACK], 'token_endpoint_auth_method': 'private_key_jwt'})
     assert confidential.json()['error'] == 'invalid_client_metadata'
 
 
@@ -351,3 +351,62 @@ def test_inactive_account_is_refused(setup):
         session.add(user)
         session.commit()
     assert introspect(token)[1] == {'active': False}
+
+
+def test_review_token_endpoint_cannot_be_locked_by_strangers(setup):
+    """Revue : les échecs ne sont pas comptés par IP (proxy, serveurs de Claude partagés) mais par client enregistré."""
+    app, users, _ = setup
+    for n in range(40):
+        bogus = token_request(app, grant_type='refresh_token', refresh_token='rpgcr_'+'A'*43, client_id='x%d' % n)
+        assert bogus.status_code == 401 and bogus.json() == {'error': 'invalid_client'}
+    attacker = register_client(app).json()['client_id']
+    for _ in range(12):
+        token_request(app, grant_type='refresh_token', refresh_token='rpgcr_'+'A'*43, client_id=attacker)
+    assert token_request(app, grant_type='refresh_token', refresh_token='rpgcr_'+'A'*43,
+                         client_id=attacker).json() == {'error': 'temporarily_unavailable'}
+    gina = browser(app, 'gina')
+    enable(gina)
+    connect(app, gina)  # un autre client, même IP : jamais bloqué
+
+
+def test_review_registration_metadata_paths_and_purge(setup):
+    app, _, _ = setup
+    confidential = TestClient(app, base_url=ORIGIN).post('/oauth/register', json={
+        'redirect_uris': [CALLBACK], 'token_endpoint_auth_method': 'client_secret_post'})
+    assert confidential.status_code == 201 and confidential.json()['token_endpoint_auth_method'] == 'none'
+    for uri in ('https://claude.ai/other', 'https://claude.ai/api/mcp/auth_callback?x=1',
+                'https://claude.ai:8443/api/mcp/auth_callback'):
+        assert register_client(app, (uri,)).json()['error'] == 'invalid_redirect_uri', uri
+    from rpg_hub.identity.claude import ClaudeClient
+    with Session(app.state.accounts.engine) as session:
+        for client in session.exec(select(ClaudeClient)):
+            client.created_at = now()-timedelta(hours=25)
+            session.add(client)
+        session.commit()
+    register_client(app)
+    with Session(app.state.accounts.engine) as session:
+        assert len(session.exec(select(ClaudeClient)).all()) == 1  # les clients jamais utilisés ont été purgés
+
+
+def test_review_consent_accepts_browser_null_origin_and_code_replay_revokes(setup):
+    app, users, secrets = setup
+    gina = browser(app, 'gina')
+    enable(gina)
+    client_id = register_client(app).json()['client_id']
+    params = {'response_type': 'code', 'client_id': client_id, 'redirect_uri': CALLBACK, 'code_challenge': CHALLENGE,
+              'code_challenge_method': 'S256', 'state': 's'}
+    page = gina.get('/oauth/claude/authorize', params=params)
+    assert page.headers['referrer-policy'] == 'same-origin'
+    null = TestClient(app, base_url=ORIGIN, headers={'Origin': 'null'}, cookies=gina.cookies)
+    redirect = null.post('/oauth/claude/authorize/confirm', follow_redirects=False,
+                         data=dict(params, csrf_token=gina.headers['X-CSRF-Token'], decision='allow'))
+    assert redirect.status_code == 303 and 'code=' in redirect.headers['location']
+    assert null.post('/oauth/claude/authorize/confirm', data=dict(params, decision='allow')).status_code == 403  # sans CSRF
+    code = parse_qs(urlsplit(redirect.headers['location']).query)['code'][0]
+    form = dict(grant_type='authorization_code', code=code, redirect_uri=CALLBACK, client_id=client_id, code_verifier=VERIFIER)
+    first = token_request(app, **form).json()
+    assert gateway(app, secrets)(first['access_token'])[1]['active'] is True
+    assert token_request(app, **form).json() == {'error': 'invalid_grant'}
+    assert gateway(app, secrets)(first['access_token'])[1] == {'active': False}
+    denied = consent(gina, client_id, decision='deny')
+    assert 'iss=https%3A%2F%2Fhub.test' in denied.headers['location']

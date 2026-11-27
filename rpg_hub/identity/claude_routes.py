@@ -57,8 +57,9 @@ color:#fff}}a.button{{display:inline-block;text-decoration:none;color:#4b3f8f}}s
 
 def page(title, body, *, form_target=None):
     sources = "'self'" + (' ' + form_target if form_target else '')
+    # `same-origin` et non `no-referrer` : sinon le navigateur envoie `Origin: null` avec le formulaire de consentement.
     return HTMLResponse(PAGE.format(title=escape(title), body=body), headers={
-        'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; "
                                    "frame-ancestors 'none'; form-action " + sources})
 
@@ -70,9 +71,6 @@ def register_claude(app, accounts, settings, Input, mutation):
 
     def current(request: Request):
         return accounts.authenticate(request.cookies.get(settings.cookie_name))[0]
-
-    def ip(request):
-        return request.client.host if request.client else 'unknown'
 
     # -- Métadonnées et enregistrement ---------------------------------------------------------------------------------
 
@@ -108,13 +106,12 @@ def register_claude(app, accounts, settings, Input, mutation):
                 raise ValueError()
         except ValueError:
             return oauth_error('invalid_client_metadata')
-        address = ip(request)
+        # Pas de budget par IP ici : derrière le proxy (ou depuis les serveurs de Claude), toutes les requêtes partagent
+        # la même adresse. La limite par IP source est celle de Traefik ; le hub borne le nombre de clients et purge
+        # ceux qui n'ont jamais servi.
         try:
-            accounts.throttle('claude-register', address, address)
             return JSONResponse(claude.register_client(body), status_code=201, headers={'Cache-Control': 'no-store'})
         except AccountError as exc:
-            if exc.status == 429:
-                return oauth_error('temporarily_unavailable', 429)
             if exc.status == 503:
                 return oauth_error('temporarily_unavailable', 503)
             return oauth_error(OAUTH_ERRORS.get(exc.code, 'invalid_client_metadata'))
@@ -133,6 +130,7 @@ def register_claude(app, accounts, settings, Input, mutation):
         query = {'error': code}
         if params.get('state'):
             query['state'] = params['state']
+        query['iss'] = settings.origin  # RFC 9207
         return RedirectResponse(params['redirect_uri']+('&' if '?' in params['redirect_uri'] else '?')+urlencode(query),
                                 status_code=303, headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
 
@@ -191,7 +189,8 @@ def register_claude(app, accounts, settings, Input, mutation):
 
     @app.post('/oauth/claude/authorize/confirm', include_in_schema=False)
     async def confirm(request: Request):
-        if request.headers.get('Origin') != settings.origin:
+        # `null` : navigateur qui masque l'origine ; le jeton CSRF lié au cookie reste exigé ci-dessous.
+        if request.headers.get('Origin') not in (settings.origin, 'null'):
             raise AccountError('origin_invalid', 403)
         values = await read_form(request, ('response_type', 'client_id', 'redirect_uri', 'code_challenge',
                                            'code_challenge_method', 'state', 'resource', 'scope', 'csrf_token', 'decision'))
@@ -223,15 +222,18 @@ def register_claude(app, accounts, settings, Input, mutation):
     async def token(request: Request):
         if request.headers.get('Origin') is not None:
             return oauth_error('invalid_request', 400, 'backend exchange required')
-        address = ip(request)
         try:
             values = await read_form(request, ('grant_type', 'code', 'redirect_uri', 'client_id', 'code_verifier',
                                                'refresh_token', 'resource', 'scope'))
         except AccountError:
             return oauth_error('invalid_request')
-        key = str(values.get('client_id'))[:64]+':'+address
+        # Échecs comptés par client ENREGISTRÉ, jamais par IP : derrière le proxy et depuis les serveurs de Claude, tous les
+        # membres partagent la même adresse ; un client inconnu est refusé sans rien compter.
+        client_id = values.get('client_id')
+        if not claude.known_client(client_id):
+            return oauth_error('invalid_client', 401)
         try:
-            accounts.throttle('claude-token', key, address, record=False)
+            accounts.throttle('claude-token', client_id, 'client:'+client_id, record=False)
             claude.check_resource(values.get('resource'))
             if values.get('grant_type') == 'authorization_code':
                 result = claude.exchange(values.get('code'), values.get('client_id'), values.get('redirect_uri'),
@@ -243,7 +245,7 @@ def register_claude(app, accounts, settings, Input, mutation):
         except AccountError as exc:
             if exc.status == 429:
                 return oauth_error('temporarily_unavailable', 429)
-            accounts.throttle('claude-token', key, address, check=False)
+            accounts.throttle('claude-token', client_id, 'client:'+client_id, check=False)
             if exc.code == 'invalid_target':
                 return oauth_error('invalid_target')
             return oauth_error('invalid_grant')
