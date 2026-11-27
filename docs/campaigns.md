@@ -38,3 +38,11 @@ quand hub indisponible. Claims JWT émis se fondent maintenant sur Membership.
 
 L'intégration codex/characters réelle reste nécessaire avant revue finale ;
 les doubles de dépendances sont injectés exclusivement par les tests.
+
+Version d'univers (mémoire de campagne, lot 4, MC-13) : `universe_version` vaut
+`base` (défaut) ou l'identifiant d'une campagne précédente du même univers et
+de la même édition dont l'hôte est encore MJ actif ; sinon 422
+`invalid_universe_version`. `GET /api/v1/games/universe-versions` liste ces
+points de départ (lecture locale). À la préparation de la partie, le hub
+rattache la campagne au codex avec `version_from` ; une campagne créée avant la
+migration 0005 (`NULL`) reçoit une version copiée de la base.

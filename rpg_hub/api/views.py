@@ -23,6 +23,7 @@ class CampaignView(View):
     edition_id: str
     gm_type: Literal['human','ai']
     version: int
+    universe_version: str|None = None
 
 
 class CampaignPage(View):

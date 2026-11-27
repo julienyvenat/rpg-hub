@@ -52,6 +52,7 @@ def upgrade_database(engine, *, baseline_existing=False):
             else:
                 metadata.tables['ssocode']._columns.remove(metadata.tables['ssocode'].c.session_ref)
                 metadata.tables['serviceclient']._columns.remove(metadata.tables['serviceclient'].c.all_campaigns)
+                metadata.tables['campaign']._columns.remove(metadata.tables['campaign'].c.universe_version)
                 if compare_metadata(context,metadata):
                     raise RuntimeError('Legacy hub schema differs from baseline; an explicit data migration is required')
                 command.stamp(config,'0001')

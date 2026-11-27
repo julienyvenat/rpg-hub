@@ -119,11 +119,12 @@ class Platform:
                                'summary': text((item.get('data') or {}).get('summary'))})
         return values
 
-    def bind_universe(self, user_id, universe_ref, campaign_id, request_id):
-        """Rattache la campagne à l'univers et autorise table, MJ IA et fiches à le lire (idempotent côté codex)."""
+    def bind_universe(self, user_id, universe_ref, campaign_id, request_id, version_from='base'):
+        """Rattache la campagne à l'univers, avec SA version de l'univers (MC-12, MC-13 : copiée de la base ou de la
+        version d'une campagne précédente), et autorise table, MJ IA et fiches à la lire (idempotent côté codex)."""
         slug = universe_ref.split('/')[-1]
         self.call('codex', 'POST', f'/api/v1/universes/{slug}/campaigns', user_id, request_id,
-                  body={'campaign_ref': campaign_id})
+                  body={'campaign_ref': campaign_id, 'version_from': version_from})
         for service_sub in CODEX_READERS:
             self.call('codex', 'POST', f'/api/v1/universes/{slug}/service-grants', user_id, request_id,
                       body={'service_sub': service_sub, 'campaign_ref': campaign_id, 'operations': ['read']})
