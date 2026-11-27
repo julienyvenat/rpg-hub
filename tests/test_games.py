@@ -12,7 +12,7 @@ from sqlmodel import Session
 from rpg_hub.api.app import create_app
 from rpg_hub.config import Settings
 from rpg_hub.core.accounts import AccountError, now
-from rpg_hub.core.campaigns import Membership
+from rpg_hub.core.campaigns import Campaign, Membership
 from rpg_hub.core.platform import Platform
 from rpg_hub.core.sessions import GameSession, SessionParticipant
 
@@ -30,15 +30,16 @@ class FakePlatform:
     """Codex, characters et table simulés ; enregistre les appels du hub."""
 
     def __init__(self):
-        self.calls, self.fail_table, self.sheets = [], None, {}
+        self.calls, self.fail_table, self.sheets, self.versions = [], None, {}, {}
         self.origins = {'table': 'https://table.test', 'characters': 'https://characters.test'}
         self.table = {}
 
     def grant_services(self, campaign_id):
         self.calls.append(('grant', campaign_id))
 
-    def bind_universe(self, user, universe_ref, campaign_id, rid):
+    def bind_universe(self, user, universe_ref, campaign_id, rid, version_from):
         self.calls.append(('bind', universe_ref, campaign_id))
+        self.versions[campaign_id] = version_from
 
     def prepare(self, user, session_id, lang, rid):
         self.calls.append(('prepare', user, session_id))
@@ -267,3 +268,47 @@ def test_new_campaign_is_granted_to_platform_services_without_new_tokens(tmp_pat
     with pytest.raises(AccountError):
         campaigns.check(caller, host.id, campaign.id)
     accounts.close()
+
+
+def test_new_game_starts_from_the_base_or_from_a_previous_campaign_version(hub):
+    """Mémoire de campagne, MC-13 : la nouvelle partie repart de l'univers de base ou de la version d'une campagne
+    précédente du même univers menée par l'hôte ; le codex en reçoit le choix au rattachement."""
+    app, platform = hub
+    with TestClient(app, base_url=ORIGIN) as host:
+        other = TestClient(app, base_url=ORIGIN)
+        hh, oh = login(host, 'hote'), login(other, 'bob')
+        first = launch(host, hh)
+        first_campaign = first['campaign_id']
+        assert platform.versions[first_campaign] == 'base'
+        sources = host.get('/api/v1/games/universe-versions', params={'universe_ref': UNIVERSE,
+                                                                       'edition_id': 'dnd5e-srd-5.2.1'}).json()['items']
+        assert [s['id'] for s in sources] == ['base', first_campaign] and sources[1]['name'] == 'Les Brumes'
+        assert host.get('/api/v1/games/universe-versions', params={'universe_ref': 'codex:universe/autre'}).json()['items'] == [
+            {'id': 'base', 'name': None, 'kind': 'base'}]
+        assert host.get('/api/v1/games/universe-versions', params={'universe_ref': 'x'}).status_code == 422
+        assert other.get('/api/v1/games/universe-versions', params={'universe_ref': UNIVERSE}).json()['items'][1:] == []
+
+        second = launch(host, hh, universe_version=first_campaign, name='Suite')
+        assert platform.versions[second['campaign_id']] == first_campaign
+        campaign = host.get('/api/v1/campaigns/' + second['campaign_id'].removeprefix('campaign/')).json()
+        assert campaign['universe_version'] == first_campaign
+
+        # Seulement une campagne du même univers et de la même édition, que l'on mène encore.
+        response = other.post('/api/v1/games', headers=oh, json={'universe_ref': UNIVERSE, 'edition_id': 'dnd5e-srd-5.2.1',
+                                                                  'universe_version': first_campaign})
+        assert response.status_code == 422 and response.json()['error']['details'] == [{'code': 'invalid_universe_version'}], response.text
+        response = host.post('/api/v1/games', headers=hh, json={'universe_ref': 'codex:universe/autre',
+                                                                'edition_id': 'dnd5e-srd-5.2.1', 'universe_version': first_campaign})
+        assert response.status_code == 422
+        for bad in ('campaign/x', 'universe/phare', ''):
+            assert host.post('/api/v1/games', headers=hh, json={'universe_ref': UNIVERSE, 'edition_id': 'e',
+                                                                'universe_version': bad}).status_code == 422
+
+        # Campagne d'avant les versions : elle reçoit la sienne, copiée de la base, à sa prochaine préparation.
+        with Session(app.state.accounts.engine) as db:
+            row = db.get(Campaign, first_campaign)
+            row.universe_version = None
+            db.add(row); db.commit()
+        platform.versions.clear()
+        assert host.post('/api/v1/games/' + first['session_id'].removeprefix('session/') + '/prepare', headers=hh).status_code == 200
+        assert platform.versions == {first_campaign: 'base'}

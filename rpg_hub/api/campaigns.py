@@ -14,6 +14,9 @@ from rpg_hub.core.references import CHARACTER_PATTERN
 from rpg_hub.identity.auth import HubIdentity
 from .projections import campaign_view
 
+# Point de départ de la version d'univers d'une campagne (MC-13) : la base, ou une campagne précédente.
+UNIVERSE_VERSION=r'^(base|campaign/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'
+
 
 def register_campaigns(app,accounts,settings,Input,dependencies=None):
     campaigns=Campaigns(accounts)
@@ -63,6 +66,7 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
         universe_ref: str = Field(max_length=128)
         edition_id: str = Field(max_length=128)
         gm_type: Literal['human','ai']='human'
+        universe_version: str = Field(default='base',pattern=UNIVERSE_VERSION,max_length=128)
 
     class Update(Input):
         names: Names
@@ -115,7 +119,8 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
         if actor['token_use']!='user':raise AccountError('forbidden',403)
         if not any(body.names.model_dump().values()):raise AccountError('invalid_names',422)
         dependencies.universe(body.universe_ref,body.edition_id,actor,request.state.request_id)
-        return view(campaigns.create(actor,body.names.model_dump(),body.universe_ref,body.edition_id,body.gm_type),'en')
+        return view(campaigns.create(actor,body.names.model_dump(),body.universe_ref,body.edition_id,body.gm_type,
+                                     body.universe_version),'en')
 
     @app.get('/api/v1/campaigns/{ident}',response_model=CampaignView)
     def get(ident:UUID,lang:Literal['en','fr']='en',actor=Depends(scoped('hub:read'))):

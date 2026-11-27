@@ -55,11 +55,12 @@ class Games:
         self.platform, self.dependencies = platform, dependencies
 
     # ---- hôte ----
-    def create(self, actor, *, universe_ref, edition_id, scenario, gm_type, names, expected_players, lang, request_id):
+    def create(self, actor, *, universe_ref, edition_id, scenario, gm_type, names, expected_players, lang, request_id,
+               universe_version='base'):
         if actor['token_use'] != 'user':
             raise AccountError('forbidden', 403)
         self.dependencies.universe(universe_ref, edition_id, actor, request_id)
-        campaign = self.campaigns.create(actor, names, universe_ref, edition_id, gm_type)
+        campaign = self.campaigns.create(actor, names, universe_ref, edition_id, gm_type, universe_version)
         game = self.sessions.plan(actor, campaign.id, names, now())
         game = self.sessions.update(actor, game.id, game.version, state='open')
         with Session(self.accounts.engine) as db:
@@ -89,7 +90,9 @@ class Games:
         try:
             self.platform.grant_services(campaign.id)
             step = 'universe'
-            self.platform.bind_universe(actor['sub'], campaign.universe_ref, campaign.id, request_id)
+            # Une campagne d'avant les versions reçoit la sienne, copiée de la base, à sa prochaine préparation.
+            self.platform.bind_universe(actor['sub'], campaign.universe_ref, campaign.id, request_id,
+                                        campaign.universe_version or 'base')
             step = 'table'
             table = self.platform.prepare(actor['sub'], session_id, lobby.lang, request_id)
             result = {key: table.get(key) for key in ('status', 'table_ready', 'ai_gm', 'error_code', 'tv_code',
