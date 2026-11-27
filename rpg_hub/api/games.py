@@ -12,6 +12,7 @@ from rpg_hub.core.accounts import AccountError
 from rpg_hub.core.games import Games
 from rpg_hub.core.platform import Platform
 from rpg_hub.core.references import CHARACTER_PATTERN
+from .campaigns import UNIVERSE_VERSION
 
 UNIVERSE = r'^codex:universe/[a-z0-9]+(?:[_-][a-z0-9]+)*$'
 SCENARIO = r'^codex:scenario/[a-z0-9]+(?:[_-][a-z0-9]+)*$'
@@ -37,6 +38,8 @@ def register_games(app, accounts, settings, Input, platform=None):
         name: str | None = Field(default=None, max_length=200)
         expected_players: StrictInt = Field(default=4, ge=1, le=12)
         lang: Literal['en', 'fr'] = 'fr'
+        # Point de départ de l'univers de la campagne (MC-13) : la base, ou la version d'une campagne précédente.
+        universe_version: str = Field(default='base', pattern=UNIVERSE_VERSION, max_length=128)
 
     class Join(Input):
         token: str = Field(min_length=16, max_length=128)
@@ -67,13 +70,24 @@ def register_games(app, accounts, settings, Input, platform=None):
             raise AccountError('invalid_reference', 422)
         return {'items': platform.scenarios(actor['sub'], universe_ref, request.state.request_id)}
 
+    @app.get('/api/v1/games/universe-versions')
+    def universe_versions(universe_ref: str, edition_id: str | None = None, actor=Depends(scoped('hub:read'))):
+        """Points de départ possibles de l'univers d'une nouvelle partie : la base, ou la version d'une campagne
+        précédente du même univers que l'on mène (pour continuer avec les mêmes joueurs)."""
+        if not re.fullmatch(UNIVERSE[1:-1], universe_ref) or edition_id is not None and not re.fullmatch(EDITION[1:-1], edition_id):
+            raise AccountError('invalid_reference', 422)
+        rows = app.state.campaigns.version_sources(actor, universe_ref, edition_id)
+        return {'items': [{'id': 'base', 'name': None, 'kind': 'base'}] + [
+            {'id': row.id, 'name': row.names.get('fr') or row.names.get('en'), 'kind': 'campaign'} for row in rows]}
+
     @app.post('/api/v1/games', status_code=201)
     def launch(body: Launch, request: Request, actor=Depends(scoped('hub:write', True))):
         scenario = body.scenario.model_dump() if body.scenario else None
         name = (body.name or '').strip() or (scenario['name'] if scenario else 'Nouvelle partie')
         session_id = games.create(actor, universe_ref=body.universe_ref, edition_id=body.edition_id,
             scenario=scenario, gm_type=body.gm_type, names={body.lang: name},
-            expected_players=body.expected_players, lang=body.lang, request_id=request.state.request_id)
+            expected_players=body.expected_players, lang=body.lang, request_id=request.state.request_id,
+            universe_version=body.universe_version)
         return links(games.lobby(actor, session_id))
 
     @app.get('/api/v1/games/{ident}')

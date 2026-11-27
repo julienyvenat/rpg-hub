@@ -19,6 +19,9 @@ class Campaign(SQLModel,table=True):
     edition_id: str
     gm_type: str = 'human'
     version: int = 1
+    # Point de départ de la version d'univers de la campagne (mémoire de campagne, MC-13) : 'base' ou la campagne
+    # précédente du même univers dont elle reprend la version (mêmes joueurs). None : campagne d'avant les versions.
+    universe_version: str|None = None
 
 
 class Membership(SQLModel,table=True):
@@ -71,7 +74,20 @@ class Campaigns:
             raise AccountError('not_found',404)
         return campaign,member.role
 
-    def create(self,actor,names,universe_ref,edition_id,gm_type):
+    def version_sources(self,actor,universe_ref,edition_id=None):
+        """Campagnes précédentes dont la version d'univers peut servir de point de départ (MC-13) : même univers
+        (et même édition), l'acteur y est MJ actif. Lecture locale au hub, aucun appel sortant."""
+        if actor['token_use']!='user':
+            raise AccountError('forbidden',403)
+        with Session(self.accounts.engine) as session:
+            statement=select(Campaign).join(Membership).where(
+                Membership.user_id==actor['sub'],Membership.active==True,Membership.role=='gm',
+                Campaign.universe_ref==universe_ref)
+            if edition_id is not None:
+                statement=statement.where(Campaign.edition_id==edition_id)
+            return session.exec(statement.order_by(Campaign.id)).all()
+
+    def create(self,actor,names,universe_ref,edition_id,gm_type,universe_version='base'):
         if actor['token_use']!='user':
             raise AccountError('forbidden',403)
         with Session(self.accounts.engine) as session:
@@ -79,7 +95,14 @@ class Campaigns:
             user=session.get(User,actor['sub'])
             if user is None or not user.active:
                 raise AccountError('unauthorized',401)
-            campaign=Campaign(owner_id=user.id,names=names,universe_ref=universe_ref,edition_id=edition_id,gm_type=gm_type)
+            if universe_version!='base':
+                source=session.get(Campaign,universe_version)
+                member=session.get(Membership,(universe_version,user.id))
+                if (source is None or member is None or not member.active or member.role!='gm'
+                        or source.universe_ref!=universe_ref or source.edition_id!=edition_id):
+                    raise AccountError('invalid_universe_version',422)
+            campaign=Campaign(owner_id=user.id,names=names,universe_ref=universe_ref,edition_id=edition_id,gm_type=gm_type,
+                              universe_version=universe_version)
             session.add(campaign);session.flush()
             session.add(Membership(campaign_id=campaign.id,user_id=user.id,role='gm'))
             session.commit();session.refresh(campaign)
