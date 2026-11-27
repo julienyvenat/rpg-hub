@@ -161,3 +161,10 @@ it('ignores a returned character that is not in the compatible list', async () =
   expect(screen.getByText('continue dans cette campagne').closest('label')).toHaveTextContent(/^Vétéran/);
   expect(screen.getAllByText('continue dans cette campagne')).toHaveLength(1);
 });
+it('never links a TV address that is not http(s)', async () => {
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111');
+  stub(path => path.includes('/games/1111') ? lobby({table: {status: 'ready', table_ready: true, tv_url: 'javascript:alert(1)'}}) : undefined);
+  render(<App/>);
+  expect(await screen.findByText("L'adresse de la télé apparaît quand la table est prête.")).toBeVisible();
+  expect(screen.queryByRole('link', {name: /javascript/})).toBeNull();
+});

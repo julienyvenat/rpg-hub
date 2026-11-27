@@ -46,7 +46,7 @@ class FakeServices:
     def __init__(self, issuer, origin):
         self.issuer, self.origin = issuer, origin
         self.calls, self.sheets, self.pairings, self.failures, self.bound = [], {}, {}, {}, {}
-        self.history = {}  # fiche -> campagnes quittées (rpg-characters : une seule histoire de campagne par fiche)
+        self.history, self.scenario_langs = {}, []  # fiche -> campagnes quittées (rpg-characters : une seule histoire de campagne par fiche)
         self.universes = {'demo': {'id': 'universe/demo', 'name': {'text': 'Monde de démonstration'},
                                    'edition_id': RULES_EDITION},
                           'songe': {'id': 'universe/songe', 'name': {'text': 'Le Songe'}, 'edition_id': TEXT_EDITION}}
@@ -97,6 +97,7 @@ class FakeServices:
             return httpx.Response(200, json={'items': items, 'total': len(items)})
         if parts[2:4] == ['entities', 'scenario'] and len(parts) == 5 and parts[4] in scenarios:
             assert request.url.params['campaign_ref'].startswith('campaign/')
+            self.scenario_langs.append(request.url.params['lang'])
             return httpx.Response(200, json={'id': 'scenario/' + parts[4], 'type': 'scenario',
                                              'data': {'pregens': scenarios[parts[4]]}})
         return httpx.Response(404)

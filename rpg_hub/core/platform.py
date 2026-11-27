@@ -138,11 +138,11 @@ class Platform:
             self.call('codex', 'POST', f'/api/v1/universes/{slug}/service-grants', user_id, request_id,
                       body={'service_sub': service_sub, 'campaign_ref': campaign_id, 'operations': ['read']})
 
-    def scenario(self, user_id, campaign, scenario_ref, request_id):
+    def scenario(self, user_id, campaign, scenario_ref, request_id, lang='fr'):
         """Le scénario de la partie, dans la version d'univers de SA campagne (MC-12), lu avec le jeton de l'hôte."""
         return self.call('codex', 'GET', '/api/v1/universes/' + campaign.universe_ref.split('/')[-1] + '/entities/scenario/'
                          + scenario_ref.split('/')[-1], user_id, request_id,
-                         params={'lang': 'fr', 'campaign_ref': campaign.id})
+                         params={'lang': lang, 'campaign_ref': campaign.id})
 
     # ---- table ----
     def prepare(self, user_id, session_id, lang, request_id):
@@ -164,7 +164,7 @@ class Platform:
             if status == 404 and code == 'tv_code_unknown':
                 return AccountError('tv_code_unknown', 422)
             if status == 429:
-                return AccountError('tv_rate_limited', 429)
+                return AccountError('tv_rate_limited', 429, retry_after=60)
         return self.call('table', 'POST', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/tv-pairings',
                          user_id, request_id, body={'code': code}, refuse=refuse)
 
@@ -204,14 +204,13 @@ class Platform:
         return 'characters:' + created['id']
 
     def sheet_mode(self, campaign, request_id):
-        """R-4 : « text » si rpg-rules ne fournit pas l'édition (404) ou si rpg-characters n'en a pas la mécanique ;
-        toute autre erreur des règles reste une erreur (503)."""
+        """R-4 : « text » quand rpg-characters n'a pas la mécanique de l'édition. Pour une édition à mécanique, les règles
+        doivent la fournir : un 404 là n'est pas « sans règles » mais une panne (503), comme toute autre erreur."""
         if campaign.edition_id not in MECHANICS_EDITIONS:
             return 'text'
-        missing = []
         self.call('rules', 'GET', '/api/v1/editions/' + campaign.edition_id, None, request_id, anonymous=True,
-                  refuse=lambda status, raw: missing.append(status) or False if status == 404 else None)
-        return 'text' if missing else 'rules'
+                  refuse=lambda status, raw: AccountError('dependency_unavailable', 503) if status == 404 else None)
+        return 'rules'
 
     def create_pregen(self, user_id, campaign, pregen, request_id, mode='rules'):
         """Prêt-à-jouer : fiche complète créée par rpg-characters AU NOM du joueur (jeton du joueur : owner_sub = lui),

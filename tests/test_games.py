@@ -73,7 +73,7 @@ class FakePlatform:
     def tvs(self, user, session_id, rid):
         return []
 
-    def scenario(self, user, campaign, ref, rid):
+    def scenario(self, user, campaign, ref, rid, lang='fr'):
         return {'id': ref.removeprefix('codex:'), 'data': {}}
 
     def sheet_mode(self, campaign, rid):

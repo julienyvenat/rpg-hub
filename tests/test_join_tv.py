@@ -37,8 +37,9 @@ def hub(tmp_path):
         yield app, fake, clients
 
 
-def launch(client, universe='demo', edition=RULES_EDITION, scenario='crypte'):
-    body = {'universe_ref': 'codex:universe/' + universe, 'edition_id': edition, 'gm_type': 'ai', 'expected_players': 2}
+def launch(client, universe='demo', edition=RULES_EDITION, scenario='crypte', lang='fr'):
+    body = {'universe_ref': 'codex:universe/' + universe, 'edition_id': edition, 'gm_type': 'ai', 'expected_players': 2,
+            'lang': lang}
     if scenario:
         body['scenario'] = {'id': 'codex:scenario/' + scenario, 'name': scenario.capitalize()}
     response = client.post('/api/v1/games', json=body)
@@ -68,7 +69,7 @@ def test_host_attaches_and_detaches_a_tv_others_are_refused(hub):
         assert c[name].delete(f'/api/v1/games/{ident}/tv/{uuid4()}').status_code == 404
     assert len(fake.calls) == before and '4F7K' in fake.tv_codes
     assert c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': '4F7K'}, headers={'X-CSRF-Token': 'x'}).status_code == 403
-    paired = c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': ' 4f 7k '})
+    paired = c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': ' 4f-7k '})
     assert paired.status_code == 200, paired.text
     tvs = paired.json()['tvs']
     assert len(tvs) == 1 and set(tvs[0]) == {'id', 'paired_at', 'last_seen_at'}
@@ -91,6 +92,7 @@ def test_host_attaches_and_detaches_a_tv_others_are_refused(hub):
     fake.failures[ident] = 10
     limited = c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': 'Q9TV'})
     assert limited.status_code == 429 and limited.json()['error']['details'] == [{'code': 'tv_rate_limited'}]
+    assert limited.headers['Retry-After'] == '60'
     detached = c['hote'].delete(f'/api/v1/games/{ident}/tv/{tvs[0]["id"]}')
     assert detached.status_code == 200 and detached.json()['tvs'] == []
     assert c['hote'].delete(f'/api/v1/games/{ident}/tv/{tvs[0]["id"]}').status_code == 200  # déjà détachée
@@ -264,3 +266,16 @@ def test_universe_dependency_accepts_only_a_rules_404(hub):
         check('codex:universe/songe', TEXT_EDITION, actor, str(uuid4()))
     assert error.value.status == 503
     assert c['hote'].post('/api/v1/games', json={'universe_ref': 'codex:universe/demo', 'edition_id': RULES_EDITION}).status_code == 503
+
+
+def test_rules_404_on_a_mechanics_edition_is_an_outage_not_a_text_sheet(hub):
+    app, fake, c = hub
+    game, ident = launch(c['hote'], lang='en')
+    join(c['alice'], game)
+    view = c['alice'].get(f'/api/v1/games/{ident}/seat').json()
+    assert fake.scenario_langs == ['en'] and [p['id'] for p in view['pregens']] == ['ysolde']  # langue de la partie
+    fake.editions.discard(RULES_EDITION)
+    view = c['alice'].get(f'/api/v1/games/{ident}/seat')
+    assert view.status_code == 200 and view.json()['sheet_mode'] == 'rules'
+    seated = c['alice'].put(f'/api/v1/games/{ident}/seat', json={'pregen': 'ysolde'})
+    assert seated.status_code == 503 and not fake.sheets

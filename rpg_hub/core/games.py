@@ -258,7 +258,7 @@ class Games:
         if lobby.scenario_ref:
             try:
                 values = usable(from_scenario(self.platform.scenario(lobby.host_id, campaign, lobby.scenario_ref,
-                                                                     request_id)), mode)
+                                                                     request_id, lobby.lang)), mode)
             except AccountError:
                 values = {}
         return values or usable(fallback(), mode)
