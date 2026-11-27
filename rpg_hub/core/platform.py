@@ -156,7 +156,12 @@ class Platform:
     def tv_pair(self, user_id, session_id, code, request_id):
         """P-5 : l'hôte rattache la télé qui affiche `code` (jeton de l'hôte, audience rpg-table)."""
         def refuse(status, raw):
-            if status == 404 and b'tv_code_unknown' in raw:
+            # Enveloppe d'erreur de rpg-table : {"error": {"code": "tv_code_unknown", ...}, "request_id": ...}
+            try:
+                code = (json.loads(raw).get('error') or {}).get('code')
+            except Exception:
+                code = None
+            if status == 404 and code == 'tv_code_unknown':
                 return AccountError('tv_code_unknown', 422)
             if status == 429:
                 return AccountError('tv_rate_limited', 429)

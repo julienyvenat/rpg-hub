@@ -37,6 +37,11 @@ def pregens():
              'text_sheet': {'text': 'Mira, conteuse. Atouts : mémoire, charme.'}}]
 
 
+def envelope(code):
+    """Format d'erreur de rpg-table."""
+    return {'error': {'code': code, 'message': 'Request failed', 'details': []}, 'request_id': str(uuid4())}
+
+
 class FakeServices:
     def __init__(self, issuer, origin):
         self.issuer, self.origin = issuer, origin
@@ -157,13 +162,13 @@ class FakeServices:
         if request.method == 'GET':
             return httpx.Response(200, json={'items': list(pairings.values())})
         if request.method == 'DELETE':
-            return httpx.Response(204) if pairings.pop(parts[3], None) else httpx.Response(404)
+            return httpx.Response(204) if pairings.pop(parts[3], None) else httpx.Response(404, json=envelope('not_found'))
         code = body['code'].replace(' ', '').upper()
         if self.failures.get(session, 0) >= 10:
-            return httpx.Response(429, json={'error': {'code': 'rate_limited'}})
+            return httpx.Response(429, headers={'Retry-After': '1'}, json=envelope('rate_limited'))
         if code not in self.tv_codes:
             self.failures[session] = self.failures.get(session, 0) + 1
-            return httpx.Response(404, json={'error': {'code': 'tv_code_unknown'}})
+            return httpx.Response(404, json=envelope('tv_code_unknown'))
         self.tv_codes.discard(code)
         ident = str(uuid4())
         pairings[ident] = {'id': ident, 'paired_at': '2026-11-27T20:00:00Z', 'last_seen_at': None}

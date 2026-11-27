@@ -79,6 +79,15 @@ def test_host_attaches_and_detaches_a_tv_others_are_refused(hub):
     unknown = c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': 'ZZZZ'})
     assert unknown.status_code == 422 and unknown.json()['error']['details'] == [{'code': 'tv_code_unknown'}]
     assert c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': 'trop-long-code'}).status_code == 422
+    # Seul error.code de l'enveloppe de la table compte : un autre 404 (session inconnue…) reste un refus générique.
+    import httpx
+    from fake_services import envelope
+    table = fake.table
+    for body in (envelope('not_found'), {'detail': 'tv_code_unknown'}):
+        fake.table = lambda *args, body=body: httpx.Response(404, json=body)
+        assert c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': 'Q9TV'}).json()['error']['details'] == [
+            {'code': 'dependency_refused'}]
+    fake.table = table
     fake.failures[ident] = 10
     limited = c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': 'Q9TV'})
     assert limited.status_code == 429 and limited.json()['error']['details'] == [{'code': 'tv_rate_limited'}]
