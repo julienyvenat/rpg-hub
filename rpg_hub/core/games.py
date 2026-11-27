@@ -51,6 +51,18 @@ def player_status(member, participant, current):
     return 'absent'
 
 
+def compatible(sheets, actor, campaign, hide_continued=True):
+    """« Existant compatible » : fiche du joueur, non archivée, même édition, univers libre ou celui de la campagne ;
+    liée à une autre campagne ou détachée d'une autre, elle continuera dans celle-ci (suite, voir `seat`). Une fiche
+    déjà continuée ici n'est plus proposée : sa suite l'est."""
+    sheets = [c for c in sheets if isinstance(c, dict) and isinstance(c.get('id'), str)
+              and c.get('owner_sub') == actor['sub'] and c.get('edition_id') == campaign.edition_id
+              and c.get('universe_ref') in (None, campaign.universe_ref)
+              and not c.get('archived_at') and not c.get('archived')]
+    continued = {c.get('continued_from') for c in sheets if c.get('campaign_ref') == campaign.id} if hide_continued else set()
+    return [c for c in sheets if 'characters:' + c['id'] not in continued]
+
+
 class Games:
     def __init__(self, accounts, campaigns, sessions, platform, dependencies, origin=''):
         self.accounts, self.campaigns, self.sessions = accounts, campaigns, sessions
@@ -263,12 +275,10 @@ class Games:
         from .pregens import catalogue
         game, campaign, lobby, seat, member, status = self.seat_context(actor, session_id)
         try:
-            owned = [c for c in self.platform.characters(actor['sub'], request_id)
-                     if c.get('owner_sub') == actor['sub'] and c.get('edition_id') == campaign.edition_id
-                     and c.get('universe_ref') in (None, campaign.universe_ref)
-                     and c.get('campaign_ref') in (None, campaign.id)]
             characters = [{'ref': 'characters:' + c['id'], 'name': c.get('name'),
-                           'in_campaign': c.get('campaign_ref') == campaign.id} for c in owned]
+                           'in_campaign': c.get('campaign_ref') == campaign.id,
+                           'continuation': c.get('campaign_ref') not in (None, campaign.id)}
+                          for c in compatible(self.platform.characters(actor['sub'], request_id), actor, campaign)]
             unavailable = False
         except AccountError:
             characters, unavailable = [], True
@@ -285,7 +295,12 @@ class Games:
                 'create': self.create_links(game, campaign)}
 
     def seat(self, actor, session_id, *, character_ref=None, pregen=None, private_audio=False, request_id):
-        """R-1 : un seul envoi — perso (existant compatible ou prêt-à-jouer) et audio privé (COM-5)."""
+        """R-1 : un seul envoi — perso (existant compatible ou prêt-à-jouer) et audio privé (COM-5).
+
+        Fiche libre : rattachée à la campagne. Fiche d'une autre campagne (ou détachée d'une autre, rattachement refusé) :
+        rpg-characters en crée la suite ici et c'est la suite qui prend le siège. Pas de portrait pour une suite : le
+        portrait d'origine reste à la fiche source (rpg-media le lie à sa campagne), le joueur en génère un au besoin.
+        """
         game, campaign, lobby, seat, member, _ = self.seat_context(actor, session_id)
         if member.role != 'player':
             raise AccountError('forbidden', 403)
@@ -299,10 +314,18 @@ class Games:
             raise AccountError('invalid_character', 422)
         elif member.character_ref != character_ref:
             sheet = self.platform.character(actor['sub'], character_ref, request_id)
-            if sheet.get('owner_sub') != actor['sub'] or sheet.get('edition_id') != campaign.edition_id:
+            if not compatible([sheet], actor, campaign, hide_continued=False):
                 raise AccountError('invalid_character', 422)
             if sheet.get('campaign_ref') is None:
-                self.platform.attach(actor['sub'], sheet, campaign.id, request_id)
+                try:
+                    self.platform.attach(actor['sub'], sheet, campaign.id, request_id)
+                except AccountError as error:
+                    # Détachée d'une autre campagne : rpg-characters refuse de la rattacher, on en ouvre la suite.
+                    if error.code != 'dependency_refused':
+                        raise
+                    character_ref = self.platform.continuation(actor['sub'], sheet, campaign.id, request_id)
+            elif sheet['campaign_ref'] != campaign.id:
+                character_ref = self.platform.continuation(actor['sub'], sheet, campaign.id, request_id)
         self.dependencies.character(character_ref, campaign, actor, request_id)
         self.campaigns.assign(actor, campaign.id, character_ref)
         self.sessions.presence(actor, session_id, character_ref)

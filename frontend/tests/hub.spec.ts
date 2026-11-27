@@ -191,7 +191,8 @@ test('a player creates a character from « Rejoindre », comes back preselected,
   await playerContext.route('https://characters.jdr.yvenat.eu/**', route => route.fulfill({status: 303,
     headers: {Location: new URL(route.request().url()).searchParams.get('return_to')! + '?character=' + encodeURIComponent(lyra)}}));
   for (const name of ['Pas à pas', 'Décris ton personnage']) {
-    await player.goto(seatURL); await expect(player.getByLabel(/^Kael/)).toBeChecked({timeout: 20000});
+    await player.goto(seatURL); await expect(player.getByLabel(/^Kael/)).toBeVisible({timeout: 20000});
+    await expect(player.getByLabel(/^Lyra/)).not.toBeChecked();
     await player.getByRole('link', {name, exact: true}).click();
     await expect(player).toHaveURL(seatURL + '?character=' + encodeURIComponent(lyra));
     await expect(player.getByLabel(/^Lyra/)).toBeChecked({timeout: 20000});

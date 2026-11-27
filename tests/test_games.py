@@ -200,7 +200,8 @@ def test_existing_character_is_attached_and_absent_after_presence_expiry(hub):
             'other': {'id': 'character/other', 'name': 'Ailleurs', 'owner_sub': alice, 'version': 1,
                       'edition_id': 'dnd5e-srd-5.2.1', 'universe_ref': 'codex:universe/autre', 'campaign_ref': 'campaign/x'}}
         seat = player.get(f'/api/v1/games/{ident}/seat').json()
-        assert seat['characters'] == [{'ref': 'characters:character/' + sheet_id, 'name': 'Kael', 'in_campaign': False}]
+        assert seat['characters'] == [{'ref': 'characters:character/' + sheet_id, 'name': 'Kael', 'in_campaign': False,
+                                      'continuation': False}]
         result = player.put(f'/api/v1/games/{ident}/seat', headers=ph,
                             json={'character_ref': 'characters:character/' + sheet_id})
         assert result.status_code == 200 and result.json()['status'] == 'ready' and result.json()['private_audio'] is False

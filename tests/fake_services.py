@@ -41,6 +41,7 @@ class FakeServices:
     def __init__(self, issuer, origin):
         self.issuer, self.origin = issuer, origin
         self.calls, self.sheets, self.pairings, self.failures, self.bound = [], {}, {}, {}, {}
+        self.history = {}  # fiche -> campagnes quittées (rpg-characters : une seule histoire de campagne par fiche)
         self.universes = {'demo': {'id': 'universe/demo', 'name': {'text': 'Monde de démonstration'},
                                    'edition_id': RULES_EDITION},
                           'songe': {'id': 'universe/songe', 'name': {'text': 'Le Songe'}, 'edition_id': TEXT_EDITION}}
@@ -117,15 +118,35 @@ class FakeServices:
         if len(parts) == 2:
             return httpx.Response(200, json=sheet)
         if parts[2] == 'campaign':  # comme rpg-characters : la fiche prend aussi l'univers de la campagne
-            if sheet['campaign_ref'] is not None or sheet['universe_ref'] not in (None, self.bound[body['campaign_ref']]):
+            if sheet['campaign_ref'] is not None or self.history.get(sheet['id'], {body['campaign_ref']}) != {body['campaign_ref']}:
                 return httpx.Response(409)
+            if sheet['universe_ref'] not in (None, self.bound[body['campaign_ref']]):
+                return httpx.Response(422)
             sheet.update(campaign_ref=body['campaign_ref'], universe_ref=self.bound[body['campaign_ref']])
             return httpx.Response(200, json=sheet)
+        if parts[2] == 'continuations':
+            target, source = body['campaign_ref'], 'characters:' + sheet['id']
+            if body['expected_version'] != sheet['version'] or target not in claims['campaigns'] or any(
+                    s.get('continued_from') == source and s['campaign_ref'] == target for s in self.sheets.values()):
+                return httpx.Response(409)
+            if sheet['universe_ref'] not in (None, self.bound.get(target)):
+                return httpx.Response(422)
+            ident = 'character/' + str(uuid4())
+            self.sheets[ident.split('/')[1]] = {**sheet, 'id': ident, 'version': 1, 'campaign_ref': target,
+                                                 'universe_ref': self.bound[target], 'continued_from': source,
+                                                 'portrait_asset': None}
+            return httpx.Response(201, json=self.sheets[ident.split('/')[1]])
         if parts[2] == 'state':
             return httpx.Response(409 if sheet['sheet_mode'] == 'text' else 200, json={})
         if parts[2] == 'portrait-jobs':
             return httpx.Response(503 if self.portrait_fails else 202, json={'id': 'job/' + str(uuid4())})
         return httpx.Response(404)
+
+    def detach(self, ident):
+        """La campagne se détache de la fiche (fin de campagne) ; rpg-characters en garde l'histoire."""
+        sheet = self.sheets[ident.split('/')[-1]]
+        self.history.setdefault(sheet['id'], set()).add(sheet['campaign_ref'])
+        sheet['campaign_ref'] = None
 
     def table(self, request, claims, body, parts):
         session = parts[1]

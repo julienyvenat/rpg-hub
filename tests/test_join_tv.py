@@ -146,14 +146,56 @@ def test_scenario_pregen_is_created_in_the_players_name_and_stays_theirs(hub):
     assert {x[4] for x in fake.calls if x[0] == 'characters' and x[1] == 'POST'} == {alice}
     assert c['alice'].put(f'/api/v1/games/{ident}/seat', json={'pregen': 'guerriere-naine'}).status_code == 422
     assert c['alice'].put(f'/api/v1/games/{ident}/seat', json={'pregen': 'Pas Un Id'}).status_code == 422
-    # « Reste sa propriété » : la campagne se détache, la fiche est proposée dans une nouvelle partie du même univers.
-    sheet['campaign_ref'] = None
+    # « Reste sa propriété » : la campagne se détache, la fiche est proposée dans une nouvelle partie du même univers ;
+    # rpg-characters garde une seule histoire de campagne par fiche : le rattachement est refusé, le hub en ouvre la suite.
+    fake.detach(sheet['id'])
     later, later_ident = launch(c['hote'], scenario='vide')
     join(c['alice'], later)
     view = c['alice'].get(f'/api/v1/games/{later_ident}/seat').json()
-    assert view['characters'] == [{'ref': 'characters:' + sheet['id'], 'name': 'Ysolde', 'in_campaign': False}]
+    assert view['characters'] == [{'ref': 'characters:' + sheet['id'], 'name': 'Ysolde', 'in_campaign': False,
+                                   'continuation': False}]  # la liste ne dit rien de l'histoire : repli au refus
     assert [p['id'] for p in view['pregens']] == ['guerriere-naine', 'magicien-humain']  # scénario sans prêts-à-jouer
     assert c['bob'].get(f'/api/v1/games/{later_ident}/seat').status_code == 404
+    seated = c['alice'].put(f'/api/v1/games/{later_ident}/seat', json={'character_ref': 'characters:' + sheet['id']})
+    assert seated.status_code == 200, seated.text
+    [suite] = [s for s in fake.sheets.values() if s.get('continued_from') == 'characters:' + sheet['id']]
+    assert seated.json()['character_ref'] == 'characters:' + suite['id'] and seated.json()['status'] == 'ready'
+    assert suite['owner_sub'] == alice and suite['campaign_ref'] == later['campaign_id'] and suite['name'] == 'Ysolde'
+    assert suite['portrait_asset'] is None and sheet['campaign_ref'] is None  # la source reste à Alice, intacte
+    calls = [x[2] for x in fake.calls if x[0] == 'characters' and x[1] in ('PATCH', 'POST')][-2:]
+    assert calls == [base + '/campaign', base + '/continuations']
+    assert not any(x[2].endswith('/portrait-jobs') for x in fake.calls[-8:])  # pas de portrait pour une suite
+    # La source déjà continuée ici n'est plus proposée : sa suite l'est.
+    assert c['alice'].get(f'/api/v1/games/{later_ident}/seat').json()['characters'] == [
+        {'ref': 'characters:' + suite['id'], 'name': 'Ysolde', 'in_campaign': True, 'continuation': False}]
+
+
+def test_sheet_of_another_campaign_is_continued_archived_and_foreign_ones_are_hidden(hub):
+    app, fake, c = hub
+    first, first_ident = launch(c['hote'])
+    join(c['alice'], first)
+    c['alice'].put(f'/api/v1/games/{first_ident}/seat', json={'pregen': 'ysolde'})
+    [sheet] = fake.sheets.values()
+    alice = me(c['alice'])
+    for suffix, extra in (('1', {'archived_at': '2026-11-01T00:00:00Z'}), ('2', {'universe_ref': 'codex:universe/songe'}),
+                          ('3', {'edition_id': 'autre'}), ('4', {'owner_sub': 'user/autre'})):
+        ident = '00000000-0000-4000-8000-00000000000' + suffix
+        fake.sheets[ident] = {'id': 'character/' + ident, 'name': 'Caché', 'owner_sub': alice, 'version': 1,
+                              'edition_id': RULES_EDITION, 'universe_ref': None, 'campaign_ref': None, **extra}
+    second, ident = launch(c['hote'], scenario='vide')
+    join(c['alice'], second)
+    view = c['alice'].get(f'/api/v1/games/{ident}/seat').json()
+    assert view['characters'] == [{'ref': 'characters:' + sheet['id'], 'name': 'Ysolde', 'in_campaign': False,
+                                   'continuation': True}]
+    assert c['alice'].put(f'/api/v1/games/{ident}/seat', json={'character_ref': 'characters:character/00000000-0000-4000-8000-000000000001'}).status_code == 422
+    seated = c['alice'].put(f'/api/v1/games/{ident}/seat', json={'character_ref': 'characters:' + sheet['id']})
+    assert seated.status_code == 200, seated.text
+    suite = fake.sheets[seated.json()['character_ref'].split('/')[-1]]
+    assert suite['continued_from'] == 'characters:' + sheet['id'] and suite['owner_sub'] == alice
+    assert sheet['campaign_ref'] == first['campaign_id']  # la fiche d'origine reste dans sa campagne
+    assert not any(x[2].endswith('/campaign') for x in fake.calls if x[1] == 'PATCH')
+    # Deuxième suite de la même fiche dans la même campagne : refusée par rpg-characters (409).
+    assert c['alice'].put(f'/api/v1/games/{ident}/seat', json={'character_ref': 'characters:' + sheet['id']}).status_code == 409
 
 
 def test_portrait_failure_does_not_cost_the_seat_and_host_cannot_take_a_seat(hub):

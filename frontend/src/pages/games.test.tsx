@@ -154,8 +154,10 @@ it('preselects the character created in rpg-characters on return, and shows scen
 it('ignores a returned character that is not in the compatible list', async () => {
   history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111/seat?character=characters%3Acharacter%2Fforeign');
   const seat = {session_id: 'session/11111111-1111-1111-1111-111111111111', name: 'La crypte', state: 'open', gm_type: 'ai', universe_ref: 'codex:universe/demo', scenario: null, status: 'joining', character_ref: null, private_audio: false,
-    characters: [{ref: 'characters:character/old', name: 'Ancien', in_campaign: false}], characters_unavailable: false, sheet_mode: 'text', pregens: [], create, table_url: null};
+    characters: [{ref: 'characters:character/old', name: 'Ancien', in_campaign: false, continuation: false}, {ref: 'characters:character/suite', name: 'Vétéran', in_campaign: false, continuation: true}], characters_unavailable: false, sheet_mode: 'text', pregens: [], create, table_url: null};
   stub(path => path.endsWith('/seat') ? JSON.stringify(seat) : undefined);
   render(<App/>);
   expect(await screen.findByLabelText(/Ancien/)).toBeChecked();
+  expect(screen.getByText('continue dans cette campagne').closest('label')).toHaveTextContent(/^Vétéran/);
+  expect(screen.getAllByText('continue dans cette campagne')).toHaveLength(1);
 });

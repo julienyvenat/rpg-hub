@@ -189,6 +189,15 @@ class Platform:
                          body={'campaign_ref': campaign_id, 'expected_version': character['version'],
                                'operation_id': str(uuid4())})
 
+    def continuation(self, user_id, character, campaign_id, request_id):
+        """Une fiche reste d'une seule histoire de campagne (rpg-characters) : pour jouer une fiche liée à une autre
+        campagne, ou détachée d'une autre, on en ouvre la SUITE dans celle-ci (nouvelle fiche, même propriétaire)."""
+        from uuid import uuid4
+        created = self.call('characters', 'POST', '/api/v1/characters/' + character['id'].split('/')[-1] + '/continuations',
+                            user_id, request_id, body={'campaign_ref': campaign_id, 'operation_id': str(uuid4()),
+                                                       'expected_version': character['version']})
+        return 'characters:' + created['id']
+
     def sheet_mode(self, campaign, request_id):
         """R-4 : « text » si rpg-rules ne fournit pas l'édition (404) ou si rpg-characters n'en a pas la mécanique ;
         toute autre erreur des règles reste une erreur (503)."""
