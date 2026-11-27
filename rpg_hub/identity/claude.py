@@ -113,6 +113,16 @@ def loopback(host):
     return host in ('localhost', '127.0.0.1', '::1')
 
 
+def canonical_resource(value):
+    """Adresse de ressource comparable : schéma et hôte en minuscules, sans barre finale (adresse collée à la main)."""
+    if not isinstance(value, str) or len(value) > 500:
+        return None
+    parts = urlsplit(value.strip())
+    if parts.query or parts.fragment:
+        return None
+    return f'{parts.scheme.lower()}://{parts.netloc.lower()}{parts.path.rstrip("/")}'
+
+
 class ClaudeAccess:
     def __init__(self, accounts, settings):
         self.accounts, self.settings = accounts, settings
@@ -247,12 +257,20 @@ class ClaudeAccess:
             self.accounts.transaction(session)
             # Clients jamais utilisés pour une connexion : supprimés après 24 h (l'enregistrement est anonyme).
             used = select(ClaudeGrant.client_id).where(ClaudeGrant.client_id != None)  # noqa: E711
-            stale = session.exec(select(ClaudeClient).where(
-                ClaudeClient.created_at < now()-timedelta(hours=UNUSED_CLIENT_HOURS),
-                ClaudeClient.client_id.not_in(used)).limit(200)).all()
-            for old in stale:
+            unused = select(ClaudeClient).where(ClaudeClient.client_id.not_in(used),
+                                                ClaudeClient.client_id.not_in(select(ClaudeCode.client_id)))
+            for old in session.exec(unused.where(
+                    ClaudeClient.created_at < now()-timedelta(hours=UNUSED_CLIENT_HOURS)).limit(200)).all():
                 session.delete(old)
-            if session.exec(select(func.count(ClaudeClient.client_id))).one() >= MAX_CLIENTS:
+            session.flush()
+            # Plafond atteint : le plus ancien client inutilisé laisse sa place, pour qu'une rafale d'enregistrements
+            # anonymes ne bloque jamais les vraies connexions. Refus seulement si tous les clients servent.
+            excess = session.exec(select(func.count(ClaudeClient.client_id))).one()-MAX_CLIENTS+1
+            if excess > 0:
+                for old in session.exec(unused.order_by(ClaudeClient.created_at).limit(excess)).all():
+                    session.delete(old)
+                    excess -= 1
+            if excess > 0:
                 raise AccountError('registration_closed', 503)
             session.add(client)
             session.commit()
@@ -280,7 +298,7 @@ class ClaudeAccess:
 
     def check_resource(self, resource):
         """RFC 8707 : une ressource absente vaut la passerelle ; toute autre ressource est refusée."""
-        if resource not in (None, '', self.settings.claude_resource):
+        if resource not in (None, '') and canonical_resource(resource) != canonical_resource(self.settings.claude_resource):
             raise AccountError('invalid_target', 400)
 
     def authorize(self, cookie, client_id, redirect_uri, challenge):

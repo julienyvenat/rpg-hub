@@ -410,3 +410,31 @@ def test_review_consent_accepts_browser_null_origin_and_code_replay_revokes(setu
     assert gateway(app, secrets)(first['access_token'])[1] == {'active': False}
     denied = consent(gina, client_id, decision='deny')
     assert 'iss=https%3A%2F%2Fhub.test' in denied.headers['location']
+
+
+def test_review_registration_flood_never_blocks_real_connections(setup, monkeypatch):
+    """Revue : au plafond, le plus ancien client inutilisé laisse sa place ; un client qui sert n'est jamais supprimé."""
+    from rpg_hub.identity import claude
+    monkeypatch.setattr(claude, 'MAX_CLIENTS', 3)
+    app, _, _ = setup
+    gina = browser(app, 'gina')
+    enable(gina)
+    connect(app, gina)
+    for _ in range(10):
+        assert register_client(app).status_code == 201
+    with Session(app.state.accounts.engine) as session:
+        clients = session.exec(select(claude.ClaudeClient)).all()
+        used = {g.client_id for g in session.exec(select(ClaudeGrant))}
+    assert len(clients) == 3 and used <= {c.client_id for c in clients}
+    connect(app, gina)  # une vraie connexion passe malgré la rafale
+
+
+def test_review_resource_tolerates_trailing_slash_and_host_case(setup):
+    app, _, _ = setup
+    access = app.state.claude
+    resource = app.state.settings.claude_resource
+    for same in (resource, resource+'/', resource.replace('gm-agents', 'GM-Agents'), None, ''):
+        access.check_resource(same)
+    for other in (resource+'/x', resource+'?a=1', resource.replace('https', 'http'), ['x']):
+        with pytest.raises(Exception):
+            access.check_resource(other)
