@@ -1,4 +1,4 @@
-"""Routes « Lancer une partie » (P-1 à P-4, OT-1, OT-4) et « Rejoindre » (R-1)."""
+"""Routes « Lancer une partie » (P-1 à P-5, OT-1, OT-4) et « Rejoindre » (R-1 à R-5)."""
 import io
 import re
 from typing import Literal
@@ -22,7 +22,7 @@ EDITION = r'^[a-z0-9]+(?:[_.-][a-z0-9]+)*$'
 def register_games(app, accounts, settings, Input, platform=None):
     scoped = app.state.hub_scoped
     platform = platform or Platform(app.state.issuer, settings)
-    games = Games(accounts, app.state.campaigns, app.state.sessions, platform, app.state.dependencies)
+    games = Games(accounts, app.state.campaigns, app.state.sessions, platform, app.state.dependencies, settings.origin)
     app.state.games, app.state.platform = games, platform
 
     class Scenario(Input):
@@ -46,8 +46,11 @@ def register_games(app, accounts, settings, Input, platform=None):
 
     class Seat(Input):
         character_ref: str | None = Field(default=None, pattern=CHARACTER_PATTERN, max_length=128)
-        pregen: str | None = Field(default=None, pattern=r'^[a-z-]{1,40}$')
+        pregen: str | None = Field(default=None, pattern=r'^[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=100)
         private_audio: StrictBool = False
+
+    class Tv(Input):
+        code: str = Field(min_length=1, max_length=16)
 
     def session_ref(ident):
         return 'session/' + str(ident)
@@ -59,6 +62,16 @@ def register_games(app, accounts, settings, Input, platform=None):
         view['table_url'] = (platform.origins['table'] + '/sessions/' + view['session_id'].removeprefix('session/')
                              if view['state'] == 'running' else None)
         return view
+
+    def host_view(actor, session_id, request_id):
+        """Le salon de l'hôte, avec les télés rattachées (lues sur la table ; vide si elle ne répond pas)."""
+        view = links(games.lobby(actor, session_id))
+        return view | games.tvs(actor, session_id, request_id)
+
+    @app.get('/api/v1/games')
+    def hosted(role: Literal['host'], actor=Depends(scoped('hub:read'))):
+        """Les parties non finies que l'on anime (`role=host`), pour rattacher la télé du QR (P-5)."""
+        return {'items': games.hosted(actor)}
 
     @app.get('/api/v1/games/universes')
     def universes(request: Request, actor=Depends(scoped('hub:read'))):
@@ -88,23 +101,37 @@ def register_games(app, accounts, settings, Input, platform=None):
             scenario=scenario, gm_type=body.gm_type, names={body.lang: name},
             expected_players=body.expected_players, lang=body.lang, request_id=request.state.request_id,
             universe_version=body.universe_version)
-        return links(games.lobby(actor, session_id))
+        return host_view(actor, session_id, request.state.request_id)
 
     @app.get('/api/v1/games/{ident}')
     def lobby(ident: UUID, request: Request, actor=Depends(scoped('hub:read'))):
         games.refresh(actor, session_ref(ident), request.state.request_id)
-        return links(games.lobby(actor, session_ref(ident)))
+        return host_view(actor, session_ref(ident), request.state.request_id)
 
     @app.post('/api/v1/games/{ident}/start')
     def start(ident: UUID, request: Request, actor=Depends(scoped('hub:state', True))):
         games.start(actor, session_ref(ident), request.state.request_id)
-        return links(games.lobby(actor, session_ref(ident)))
+        return host_view(actor, session_ref(ident), request.state.request_id)
 
     @app.post('/api/v1/games/{ident}/prepare')
     def retry(ident: UUID, request: Request, actor=Depends(scoped('hub:state', True))):
         """« Réessayer » (OT-4) : rejoue la préparation, qui ne refait que ce qui manque."""
         games.prepare(actor, session_ref(ident), request.state.request_id)
-        return links(games.lobby(actor, session_ref(ident)))
+        return host_view(actor, session_ref(ident), request.state.request_id)
+
+    @app.post('/api/v1/games/{ident}/tv')
+    def pair_tv(ident: UUID, body: Tv, request: Request, actor=Depends(scoped('hub:state', True))):
+        """P-5 : rattacher la télé qui affiche ce code (casse et espaces indifférents)."""
+        code = re.sub(r'\s+', '', body.code).upper()
+        if not re.fullmatch(r'[A-Z0-9]{4}', code):
+            raise AccountError('tv_code_unknown', 422)
+        games.tv(actor, session_ref(ident), request.state.request_id, code=code)
+        return host_view(actor, session_ref(ident), request.state.request_id)
+
+    @app.delete('/api/v1/games/{ident}/tv/{tv_id}')
+    def detach_tv(ident: UUID, tv_id: UUID, request: Request, actor=Depends(scoped('hub:state', True))):
+        games.tv(actor, session_ref(ident), request.state.request_id, tv_id=str(tv_id))
+        return host_view(actor, session_ref(ident), request.state.request_id)
 
     @app.get('/api/v1/games/{ident}/qr.svg', include_in_schema=False)
     def qr(ident: UUID, actor=Depends(scoped('hub:read'))):

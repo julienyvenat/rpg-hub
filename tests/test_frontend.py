@@ -17,7 +17,8 @@ def test_spa_routes_assets_headers_and_api_boundary(tmp_path, monkeypatch):
     app = create_app(Settings(tmp_path/'data', 'sqlite:///'+str(tmp_path/'hub.sqlite')))
     with TestClient(app) as client:
         for path in ('/', '/login', '/register', '/dashboard', '/campaigns/'+str(uuid4()),
-                     '/sessions/'+str(uuid4())+'/lobby', '/sessions/'+str(uuid4())+'/journal'):
+                     '/sessions/'+str(uuid4())+'/lobby', '/sessions/'+str(uuid4())+'/journal', '/tv/4F7K', '/tv/q9tv',
+                     '/games/'+str(uuid4())+'/seat'):
             response = client.get(path)
             assert response.status_code == 200 and '<div id="root">' in response.text
             assert response.headers['Cache-Control'] == 'no-store'
@@ -28,6 +29,7 @@ def test_spa_routes_assets_headers_and_api_boundary(tmp_path, monkeypatch):
         assert client.get('/assets/../../.env').status_code == 404
         assert client.get('/api/v1/nonexistent').status_code == 404
         assert client.get('/campaigns/not-a-uuid').status_code == 422
+        assert client.get('/tv/4F7').status_code == 404 and client.get('/tv/4F7K9').status_code == 404
         assert client.get('/api/v1/ui/config').json()['rules'] == 'https://rules.jdr.yvenat.eu'
         assert client.get('/api/v1/auth/me').status_code == 401
         bootstrap = client.get('/api/v1/auth/me?optional=true')

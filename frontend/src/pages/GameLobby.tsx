@@ -3,9 +3,10 @@ import {Link, useParams} from 'react-router-dom';
 import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
 import {Feedback} from '../components/Feedback';
+import {TvBlock} from '../components/TvBlock';
 import {playerStatus, stateName, type GameLobby as Lobby} from '../types';
 const aiGm: Record<string, string> = {connected: 'MJ IA branché', waiting_start: 'MJ IA branché au démarrage', waiting_players: 'MJ IA en attente d\'un perso', failed: 'MJ IA non branché', not_needed: 'MJ humain'};
-/** Salon de l'hôte (P-3, OT-4) : invitation, code TV, statut des joueurs, état de la table et « Réessayer ». */
+/** Salon de l'hôte (P-3, P-5, OT-4) : invitation, télé, statut des joueurs, état de la table et « Réessayer ». */
 export default function GameLobby() {
   const {id} = useParams(); const {mutate} = useAuth(); const base = '/games/'+id;
   const {data, error, reload} = useResource<Lobby>(base, 5000);
@@ -17,7 +18,7 @@ export default function GameLobby() {
   if (!data) return <Feedback error={error} loading={!error}/>;
   const t = data.table; const ready = data.players.filter(p => p.status === 'ready').length;
   return <><Link to="/dashboard">← Vos campagnes</Link><header className="page-heading"><p className="eyebrow">Salon de l'hôte</p><h1>{data.name}</h1><p>{data.scenario?.name || 'Partie libre'} · <span className="badge">{stateName[data.state]}</span></p></header><Feedback error={error || actionError}/>
-  <div className="grid forms"><section className="panel"><h2>Inviter les joueurs</h2><img className="qr" src={data.qr_url} alt="QR code du lien d'invitation" width={180} height={180}/><label>Lien d'invitation<input readOnly value={data.join_url} onFocus={e => e.currentTarget.select()}/></label><h3>Connecter la TV</h3>{t.tv_code ? <><p className="tv-code" aria-label="Code TV">{t.tv_code}</p><p>Sur la TV, ouvrez <a href={t.tv_url || '#'} rel="noreferrer">{t.tv_url}</a> et saisissez ce code.</p></> : <p>Le code TV apparaît quand la table est prête.</p>}</section>
+  <div className="grid forms"><section className="panel"><h2>Inviter les joueurs</h2><img className="qr" src={data.qr_url} alt="QR code du lien d'invitation" width={180} height={180}/><label>Lien d'invitation<input readOnly value={data.join_url} onFocus={e => e.currentTarget.select()}/></label><TvBlock base={base} tvUrl={t.tv_url} tvs={data.tvs ?? []} unavailable={data.tvs_unavailable} changed={reload}/></section>
   <section className="panel"><h2>La table</h2><ul className="checks"><li className={t.table_ready ? 'ok' : 'ko'}>{t.table_ready ? 'Table prête' : 'Table en préparation'}</li>{data.gm_type === 'ai' && <li className={t.ai_gm === 'connected' ? 'ok' : t.ai_gm === 'failed' ? 'ko' : ''}>{aiGm[t.ai_gm || ''] || 'MJ IA en attente'}</li>}</ul>{t.status === 'failed' && <p className="notice error" role="alert">La préparation a échoué{t.error_code ? ' ('+t.error_code+')' : ''}. Vous pouvez réessayer : seul ce qui manque sera refait.</p>}<button className="secondary" disabled={busy} onClick={() => void act('/prepare')}>Réessayer</button>
   <h2>Les joueurs · {ready} prêt{ready > 1 ? 's' : ''} / {data.expected_players}</h2>{!data.players.length && <p>Personne n'a encore rejoint. Partagez le QR code ou le lien.</p>}{data.players.map(p => <div className="member" key={p.user_id}><span>{p.username}<small>{p.character_ref || 'Choisit son personnage…'}{p.private_audio ? ' · audio privé' : ''}</small></span><span className={'badge status-'+p.status}>{playerStatus[p.status]}</span></div>)}
   {data.state === 'open' && <><button disabled={busy || !data.can_start} onClick={() => void act('/start')}>Démarrer la partie</button>{!data.can_start && <p>Il suffit d'un joueur prêt pour démarrer ; les retardataires pourront rejoindre en cours de partie.</p>}</>}

@@ -20,6 +20,9 @@ from rpg_hub.identity.issuer import SCOPES, ServiceClient, human_scopes
 PLATFORM_SERVICES = ('table', 'gm-agents', 'characters', 'codex', 'media')
 # Services du codex autorisés à lire l'univers pour la campagne (lecture seule).
 CODEX_READERS = ('service/table', 'service/gm-agents', 'service/characters')
+# Éditions dont rpg-characters sait calculer la fiche ; les autres univers jouent en fiche texte seule (R-4).
+MECHANICS_EDITIONS = tuple(e.strip() for e in os.environ.get('HUB_MECHANICS_EDITIONS', 'dnd5e-srd-5.2.1').split(',')
+                           if e.strip())
 
 
 def origin(name, settings):
@@ -75,7 +78,8 @@ class Platform:
             session.commit()
 
     # ---- transport ----
-    def call(self, service, method, path, user_id, request_id, *, body=None, params=None, anonymous=False):
+    def call(self, service, method, path, user_id, request_id, *, body=None, params=None, anonymous=False, refuse=None):
+        """`refuse(status, raw)` traduit un refus amont précis (code TV inconnu…) avant le classement générique."""
         headers = {'X-Request-ID': request_id, 'Accept': 'application/json'}
         if not anonymous:
             headers['Authorization'] = 'Bearer ' + self.token(user_id, service)
@@ -89,6 +93,11 @@ class Platform:
                         raw.extend(chunk)
                         if len(raw) > 1024 * 1024:
                             raise ValueError()
+                    error = refuse(response.status_code, bytes(raw)) if refuse else None
+                    if error is False:  # refus attendu et sans conséquence (déjà fait, absent…)
+                        return {}
+                    if error is not None:
+                        raise error
                     if response.status_code in (404, 409, 422, 403):
                         raise AccountError('dependency_refused', 409)
                     if response.status_code >= 300:
@@ -129,6 +138,12 @@ class Platform:
             self.call('codex', 'POST', f'/api/v1/universes/{slug}/service-grants', user_id, request_id,
                       body={'service_sub': service_sub, 'campaign_ref': campaign_id, 'operations': ['read']})
 
+    def scenario(self, user_id, campaign, scenario_ref, request_id):
+        """Le scénario de la partie, dans la version d'univers de SA campagne (MC-12), lu avec le jeton de l'hôte."""
+        return self.call('codex', 'GET', '/api/v1/universes/' + campaign.universe_ref.split('/')[-1] + '/entities/scenario/'
+                         + scenario_ref.split('/')[-1], user_id, request_id,
+                         params={'lang': 'fr', 'campaign_ref': campaign.id})
+
     # ---- table ----
     def prepare(self, user_id, session_id, lang, request_id):
         return self.call('table', 'POST', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/prepare',
@@ -137,6 +152,27 @@ class Platform:
     def preparation(self, user_id, session_id, request_id):
         return self.call('table', 'GET', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/prepare',
                          user_id, request_id)
+
+    def tv_pair(self, user_id, session_id, code, request_id):
+        """P-5 : l'hôte rattache la télé qui affiche `code` (jeton de l'hôte, audience rpg-table)."""
+        def refuse(status, raw):
+            if status == 404 and b'tv_code_unknown' in raw:
+                return AccountError('tv_code_unknown', 422)
+            if status == 429:
+                return AccountError('tv_rate_limited', 429)
+        return self.call('table', 'POST', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/tv-pairings',
+                         user_id, request_id, body={'code': code}, refuse=refuse)
+
+    def tvs(self, user_id, session_id, request_id):
+        data = self.call('table', 'GET', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/tv-pairings',
+                         user_id, request_id)
+        return [{key: item.get(key) for key in ('id', 'paired_at', 'last_seen_at')}
+                for item in data.get('items', []) if isinstance(item, dict) and isinstance(item.get('id'), str)]
+
+    def tv_detach(self, user_id, session_id, tv_id, request_id):
+        """Détacher deux fois revient au même : une télé déjà partie (404) n'est pas une erreur."""
+        self.call('table', 'DELETE', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/tv-pairings/' + tv_id,
+                  user_id, request_id, refuse=lambda status, raw: False if status == 404 else None)
 
     # ---- characters ----
     def characters(self, user_id, request_id):
@@ -153,17 +189,39 @@ class Platform:
                          body={'campaign_ref': campaign_id, 'expected_version': character['version'],
                                'operation_id': str(uuid4())})
 
-    def create_pregen(self, user_id, campaign, archetype, request_id):
-        """Prêt-à-jouer : fiche complète, créée par le service characters au nom du joueur, puis initialisée."""
+    def sheet_mode(self, campaign, request_id):
+        """R-4 : « text » si rpg-rules ne fournit pas l'édition (404) ou si rpg-characters n'en a pas la mécanique ;
+        toute autre erreur des règles reste une erreur (503)."""
+        if campaign.edition_id not in MECHANICS_EDITIONS:
+            return 'text'
+        missing = []
+        self.call('rules', 'GET', '/api/v1/editions/' + campaign.edition_id, None, request_id, anonymous=True,
+                  refuse=lambda status, raw: missing.append(status) or False if status == 404 else None)
+        return 'text' if missing else 'rules'
+
+    def create_pregen(self, user_id, campaign, pregen, request_id, mode='rules'):
+        """Prêt-à-jouer : fiche complète créée par rpg-characters AU NOM du joueur (jeton du joueur : owner_sub = lui),
+        initialisée (variante règles) ou en texte seul (R-4), puis portrait demandé s'il a une consigne (R-5)."""
         from uuid import uuid4
         from .pregens import choices
-        snapshot = self.call('rules', 'GET', f'/api/v1/editions/{campaign.edition_id}/character-mechanics', user_id,
-                             request_id, params={'lang': 'en', 'version': self.mechanics_version}, anonymous=True)
-        created = self.call('characters', 'POST', '/api/v1/characters', user_id, request_id, body={
-            'name': archetype['name'], 'universe_ref': campaign.universe_ref, 'campaign_ref': campaign.id,
-            'edition_id': campaign.edition_id, 'expected_version': 0, 'operation_id': str(uuid4()),
-            'choices': choices({'data': snapshot} if 'mechanics' in snapshot else snapshot, **archetype['build'])})
-        self.call('characters', 'POST', '/api/v1/characters/' + created['id'].split('/')[-1] + '/state', user_id,
-                  request_id, body={
-            'kind': 'initialize', 'expected_version': created['version'], 'operation_id': str(uuid4())})
+        body = {'name': pregen['name'], 'description': pregen.get('summary') or '', 'universe_ref': campaign.universe_ref,
+                'campaign_ref': campaign.id, 'edition_id': campaign.edition_id, 'expected_version': 0,
+                'operation_id': str(uuid4())}
+        if mode == 'text':
+            body['text_sheet'] = pregen['text_sheet']
+        else:
+            snapshot = self.call('rules', 'GET', f'/api/v1/editions/{campaign.edition_id}/character-mechanics', user_id,
+                                 request_id, params={'lang': 'en', 'version': self.mechanics_version}, anonymous=True)
+            body['choices'] = choices({'data': snapshot} if 'mechanics' in snapshot else snapshot, **pregen['build'])
+        created = self.call('characters', 'POST', '/api/v1/characters', user_id, request_id, body=body)
+        ident = created['id'].split('/')[-1]
+        if mode != 'text':
+            self.call('characters', 'POST', '/api/v1/characters/' + ident + '/state', user_id, request_id, body={
+                'kind': 'initialize', 'expected_version': created['version'], 'operation_id': str(uuid4())})
+        if pregen.get('portrait_prompt'):
+            try:  # Le portrait est un plus : son échec ne coûte pas le siège.
+                self.call('characters', 'POST', '/api/v1/characters/' + ident + '/portrait-jobs', user_id, request_id,
+                          body={'prompt': pregen['portrait_prompt']}, params={'lang': 'fr'})
+            except AccountError:
+                pass
         return 'characters:' + created['id']

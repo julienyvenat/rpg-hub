@@ -82,7 +82,14 @@ class Dependencies:
     def universe(self,universe_ref,edition_id,actor,request_id):
         if not re.fullmatch(r'codex:universe/[a-z0-9]+(?:[_-][a-z0-9]+)*',universe_ref) or not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*',edition_id):
             raise AccountError('invalid_reference',422)
-        edition=self.read('rules','/api/v1/editions/'+edition_id,actor,request_id)
+        try:
+            edition=self.read('rules','/api/v1/editions/'+edition_id,actor,request_id)
+        except AccountError as error:
+            # R-4 : édition absente de rpg-rules (404) = univers sans système de règles, joué en fiche texte seule ;
+            # l'univers doit tout de même exister avec cette édition. Toute autre erreur des règles reste bloquante.
+            if error.code!='invalid_reference':
+                raise
+            edition={'id':edition_id}
         universe=self.read('codex','/api/v1/universes/'+universe_ref.split('/')[-1],actor,request_id)
         if not isinstance(edition,dict) or edition.get('id')!=edition_id or not isinstance(universe,dict) or universe.get('id')!=universe_ref.removeprefix('codex:') or universe.get('edition_id')!=edition_id:
             raise AccountError('invalid_reference',422)

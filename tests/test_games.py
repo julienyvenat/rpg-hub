@@ -47,7 +47,7 @@ class FakePlatform:
             raise AccountError(self.fail_table, 503)
         self.table = {'status': 'ready' if self.running else 'pending', 'table_ready': True,
                       'ai_gm': 'connected' if self.running else 'waiting_start', 'error_code': None,
-                      'tv_code': 'K7M9PQ', 'tv_url': 'https://table.test/tv', 'roster': []}
+                      'tv_url': 'https://table.test/tv', 'roster': []}
         return self.table
 
     def preparation(self, user, session_id, rid):
@@ -70,7 +70,16 @@ class FakePlatform:
         self.calls.append(('attach', sheet['id'], campaign_id))
         sheet['campaign_ref'] = campaign_id
 
-    def create_pregen(self, user, campaign, archetype, rid):
+    def tvs(self, user, session_id, rid):
+        return []
+
+    def scenario(self, user, campaign, ref, rid):
+        return {'id': ref.removeprefix('codex:'), 'data': {}}
+
+    def sheet_mode(self, campaign, rid):
+        return 'rules'
+
+    def create_pregen(self, user, campaign, archetype, rid, mode='rules'):
         self.calls.append(('pregen', user, archetype['name']))
         return 'characters:character/00000000-0000-4000-8000-00000000000' + str(len(self.calls) % 10)
 
@@ -115,7 +124,7 @@ def test_launch_creates_everything_and_prepares_the_table(hub):
         assert game['state'] == 'open' and game['gm_type'] == 'ai' and game['name'] == 'Les Brumes'
         assert game['scenario'] == {'id': 'codex:scenario/brumes', 'name': 'Les Brumes'}
         assert game['join_url'].startswith(ORIGIN + '/join/') and 'join_token' not in game
-        assert game['table'] == platform.table and game['table']['tv_code'] == 'K7M9PQ'
+        assert game['table'] == platform.table and game['tvs'] == [] and game['tvs_unavailable'] is False
         assert game['players'] == [] and game['can_start'] is False and game['table_url'] is None
         assert [c[0] for c in platform.calls] == ['grant', 'bind', 'prepare']
         session_id = game['session_id']
@@ -217,7 +226,7 @@ def test_table_failure_is_shown_and_retry_only_redoes_what_is_missing(hub):
         platform.fail_table = None
         retried = client.post(f'/api/v1/games/{ident}/prepare', headers=h)
         assert retried.status_code == 200 and retried.json()['table']['status'] == 'pending'
-        assert retried.json()['table']['tv_code'] == 'K7M9PQ'
+        assert retried.json()['table']['tv_url'] == 'https://table.test/tv'
         assert [c[0] for c in platform.calls].count('bind') == 2  # rejoué : idempotent côté codex
         intruder = TestClient(app, base_url=ORIGIN)
         ih = login(intruder, 'intrus')

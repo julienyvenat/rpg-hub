@@ -56,7 +56,8 @@ footer {text-align: center; border-top: 1px solid #333b4a; padding: 1.5rem; colo
 button.choice {text-align: left; background: #1c2331; color: #e9e5dc; border-color: #363f50; font-weight: 400;}
 button.choice[aria-pressed="true"], button.choice:hover:enabled {border-color: #d8b16b;}
 .qr {background: #fff; border-radius: .5rem; display: block;}
-.tv-code {font-size: 2.2rem; letter-spacing: .3em; font-weight: 750; color: #f4efe4; font-family: ui-monospace, monospace;}
+.tv-input {font-size: 1.6rem; letter-spacing: .3em; text-transform: uppercase; font-family: ui-monospace, monospace;}
+.tvs {list-style: none; padding: 0; margin: 0;}
 .checks {list-style: none; padding: 0;}
 .checks li::before {content: '… '; color: #b4bdcc;}
 .checks li.ok::before {content: '✓ '; color: #9fd28a;}
