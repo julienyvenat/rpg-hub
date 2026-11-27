@@ -9,6 +9,9 @@ from rpg_hub.config import Settings
 from rpg_hub.core.accounts import User, database_engine
 from rpg_hub.migrations import TABLES, hub_metadata, upgrade_database
 
+HEAD = '0005'
+CLAUDE_TABLES = {'claudepreference', 'claudeclient', 'claudegrant', 'claudetoken', 'claudecode', 'claudeplayerhelp'}
+
 
 def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(tmp_path):
     engine = database_engine('sqlite:///'+str(tmp_path/'hub.sqlite'))
@@ -16,9 +19,10 @@ def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(
         upgrade_database(engine)
         upgrade_database(engine)
         # 0004 (lot 3) : salon de partie et sièges, hors du socle adopté par --baseline-existing.
-        assert set(inspect(engine).get_table_names()) == TABLES | {'alembic_version', 'gamelobby', 'lobbyseat'}
+        # 0005 (« Claude comme MJ ») : option du membre, clients OAuth, connexions, jetons, codes, aide du joueur.
+        assert set(inspect(engine).get_table_names()) == TABLES | {'alembic_version', 'gamelobby', 'lobbyseat'} | CLAUDE_TABLES
         with engine.connect() as db:
-            assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == '0004'
+            assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == HEAD
         app = create_app(Settings(tmp_path/'data', str(engine.url)))
         app.state.accounts.close()
     finally:
@@ -95,6 +99,6 @@ def test_both_published_0003_revisions_reach_the_same_head(tmp_path, lot3_first)
     assert 'all_campaigns' in columns
     assert {'gamelobby','lobbyseat'} <= set(inspect(engine).get_table_names())
     with engine.connect() as db:
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == '0004'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == HEAD
         assert db.execute(text("SELECT all_campaigns FROM serviceclient WHERE service='table'")).scalar() in (0, False)
     engine.dispose()
