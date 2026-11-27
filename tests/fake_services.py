@@ -40,7 +40,7 @@ def pregens():
 class FakeServices:
     def __init__(self, issuer, origin):
         self.issuer, self.origin = issuer, origin
-        self.calls, self.sheets, self.pairings, self.failures = [], {}, {}, {}
+        self.calls, self.sheets, self.pairings, self.failures, self.bound = [], {}, {}, {}, {}
         self.universes = {'demo': {'id': 'universe/demo', 'name': {'text': 'Monde de démonstration'},
                                    'edition_id': RULES_EDITION},
                           'songe': {'id': 'universe/songe', 'name': {'text': 'Le Songe'}, 'edition_id': TEXT_EDITION}}
@@ -82,6 +82,7 @@ class FakeServices:
         if len(parts) == 2:
             return httpx.Response(200, json=universe)
         if parts[2] in ('campaigns', 'service-grants'):
+            self.bound[body['campaign_ref']] = 'codex:' + universe['id']
             return httpx.Response(201, json={})
         scenarios = self.scenarios.get(parts[1], {})
         if parts[2:] == ['entities']:
@@ -115,8 +116,10 @@ class FakeServices:
             return httpx.Response(404)
         if len(parts) == 2:
             return httpx.Response(200, json=sheet)
-        if parts[2] == 'campaign':
-            sheet['campaign_ref'] = body['campaign_ref']
+        if parts[2] == 'campaign':  # comme rpg-characters : la fiche prend aussi l'univers de la campagne
+            if sheet['campaign_ref'] is not None or sheet['universe_ref'] not in (None, self.bound[body['campaign_ref']]):
+                return httpx.Response(409)
+            sheet.update(campaign_ref=body['campaign_ref'], universe_ref=self.bound[body['campaign_ref']])
             return httpx.Response(200, json=sheet)
         if parts[2] == 'state':
             return httpx.Response(409 if sheet['sheet_mode'] == 'text' else 200, json={})
