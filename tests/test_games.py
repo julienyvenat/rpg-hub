@@ -41,8 +41,9 @@ class FakePlatform:
         self.calls.append(('bind', universe_ref, campaign_id))
         self.versions[campaign_id] = version_from
 
-    def prepare(self, user, session_id, lang, rid):
+    def prepare(self, user, session_id, lang, rid, settings=None):
         self.calls.append(('prepare', user, session_id))
+        self.settings = settings
         if self.fail_table:
             raise AccountError(self.fail_table, 503)
         self.table = {'status': 'ready' if self.running else 'pending', 'table_ready': True,
@@ -312,3 +313,23 @@ def test_new_game_starts_from_the_base_or_from_a_previous_campaign_version(hub):
         platform.versions.clear()
         assert host.post('/api/v1/games/' + first['session_id'].removeprefix('session/') + '/prepare', headers=hh).status_code == 200
         assert platform.versions == {first_campaign: 'base'}
+
+
+def test_launch_settings_reach_the_table_and_the_lobby(hub):
+    """H-7 : délai de retour au scénario et aide du joueur, choisis au lancement, transmis à « prépare-toi »."""
+    app, platform = hub
+    with TestClient(app, base_url=ORIGIN) as client:
+        h = login(client, 'hote')
+        game = launch(client, h)
+        assert platform.settings == {'return_delay_minutes': 15, 'assistance_all': True}
+        assert game['settings'] == {'return_delay_minutes': 15, 'assistance_all': True}
+        game = launch(client, h, return_delay_minutes=30, player_assistance=False)
+        assert platform.settings == {'return_delay_minutes': 30, 'assistance_all': False}
+        # « Réessayer » renvoie les mêmes réglages ; la table ne les applique qu'une fois.
+        ident = game['session_id'].removeprefix('session/')
+        assert client.post(f'/api/v1/games/{ident}/prepare', headers=h).status_code == 200
+        assert platform.settings == {'return_delay_minutes': 30, 'assistance_all': False}
+        for wrong in ({'return_delay_minutes': 2}, {'return_delay_minutes': 121}, {'return_delay_minutes': '15'},
+                      {'player_assistance': 'yes'}):
+            body = {'universe_ref': UNIVERSE, 'edition_id': 'dnd5e-srd-5.2.1'} | wrong
+            assert client.post('/api/v1/games', json=body, headers=h).status_code == 422

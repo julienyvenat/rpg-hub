@@ -27,10 +27,13 @@ it('launches a game in 4 steps and lands in the host lobby', async () => {
   fireEvent.click(await screen.findByRole('button', {name: /La crypte/}));
   fireEvent.click(await screen.findByRole('button', {name: /MJ IA/}));
   fireEvent.change(screen.getByLabelText('Nombre de joueurs attendus'), {target: {value: '2'}});
+  // H-7 : réglages de la partie dès le lancement.
+  fireEvent.change(screen.getByLabelText('Délai de retour au scénario (minutes de jeu)'), {target: {value: '20'}});
+  fireEvent.click(screen.getByLabelText('Aide du joueur (Claude) activée pour tous'));
   fireEvent.click(screen.getByRole('button', {name: 'Démarrer la partie'}));
   await screen.findByText("Salon de l'hôte");
   const body = JSON.parse(String(calls.find(c => c.path.endsWith('/games') && c.options?.method === 'POST')?.options?.body));
-  expect(body).toMatchObject({universe_ref: 'codex:universe/demo', edition_id: 'dnd5e-srd-5.2.1', scenario: {id: 'codex:scenario/crypte'}, gm_type: 'ai', expected_players: 2, universe_version: 'base'});
+  expect(body).toMatchObject({universe_ref: 'codex:universe/demo', edition_id: 'dnd5e-srd-5.2.1', scenario: {id: 'codex:scenario/crypte'}, gm_type: 'ai', expected_players: 2, universe_version: 'base', return_delay_minutes: 20, player_assistance: false});
   expect(screen.queryByLabelText('Univers de la campagne')).toBeNull();
 });
 it('continues the universe version of a previous campaign (MC-13)', async () => {
