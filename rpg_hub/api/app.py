@@ -217,6 +217,8 @@ def create_app(settings=None,*,dependencies=None,platform=None):
     register_games(app,accounts,settings,Input,platform)
     from .journal import register_journal
     register_journal(app,accounts,Input)
+    from .memory import register_memory
+    register_memory(app,accounts)
     from .frontend import register_frontend
     register_frontend(app,settings)
     from mcp.server.transport_security import TransportSecuritySettings
