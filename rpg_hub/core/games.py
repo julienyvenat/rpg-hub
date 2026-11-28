@@ -263,11 +263,13 @@ class Games:
                 values = {}
         return values or usable(fallback(), mode)
 
+    def seat_url(self, game):
+        return self.origin + '/games/' + game.id.removeprefix('session/') + '/seat'
+
     def create_links(self, game, campaign):
         """R-1/R-2 : créer un personnage chez rpg-characters puis revenir sur ce siège (`return_to`)."""
         query = urlencode({'campaign_ref': campaign.id, 'universe_ref': campaign.universe_ref,
-                           'edition_id': campaign.edition_id,
-                           'return_to': self.origin + '/games/' + game.id.removeprefix('session/') + '/seat'})
+                           'edition_id': campaign.edition_id, 'return_to': self.seat_url(game)})
         base = self.platform.origins['characters'] + '/characters/'
         return {'step_by_step_url': base + 'new?' + query, 'describe_url': base + 'describe?' + query}
 
@@ -304,12 +306,14 @@ class Games:
         game, campaign, lobby, seat, member, _ = self.seat_context(actor, session_id)
         if member.role != 'player':
             raise AccountError('forbidden', 403)
+        prompt = None
         if pregen is not None:
             mode = self.platform.sheet_mode(campaign, request_id)
             pregens = self.pregens(campaign, lobby, mode, request_id)
             if pregen not in pregens:
                 raise AccountError('invalid_character', 422)
             character_ref = self.platform.create_pregen(actor['sub'], campaign, pregens[pregen], request_id, mode)
+            prompt = pregens[pregen].get('portrait_prompt')
         elif character_ref is None:
             raise AccountError('invalid_character', 422)
         elif member.character_ref != character_ref:
@@ -335,4 +339,11 @@ class Games:
             row.private_audio = private_audio
             db.add(row)
             db.commit()
-        return self.player_view(actor, session_id, request_id)
+        view = self.player_view(actor, session_id, request_id)
+        # R-5 : un prêt-à-jouer avec consigne de portrait passe par l'étape portrait de rpg-characters (R-3), consigne
+        # préremplie ; le joueur lance la génération, l'image est associée à sa fiche, puis il revient sur ce siège.
+        view['portrait_step_url'] = (self.platform.origins['characters'] + '/characters/'
+                                     + character_ref.split('/')[-1] + '/portrait-step?' + urlencode(
+                                         {'lang': 'fr', 'prompt': prompt, 'return_to': self.seat_url(game)})
+                                     if prompt else None)
+        return view

@@ -214,7 +214,8 @@ class Platform:
 
     def create_pregen(self, user_id, campaign, pregen, request_id, mode='rules'):
         """Prêt-à-jouer : fiche complète créée par rpg-characters AU NOM du joueur (jeton du joueur : owner_sub = lui),
-        initialisée (variante règles) ou en texte seul (R-4), puis portrait demandé s'il a une consigne (R-5)."""
+        initialisée (variante règles) ou en texte seul (R-4). Le portrait (R-5) suit par l'étape portrait de
+        rpg-characters (``Games.seat``) : c'est elle qui associe l'image générée à la fiche."""
         from uuid import uuid4
         from .pregens import choices
         body = {'name': pregen['name'], 'description': pregen.get('summary') or '', 'universe_ref': campaign.universe_ref,
@@ -231,10 +232,4 @@ class Platform:
         if mode != 'text':
             self.call('characters', 'POST', '/api/v1/characters/' + ident + '/state', user_id, request_id, body={
                 'kind': 'initialize', 'expected_version': created['version'], 'operation_id': str(uuid4())})
-        if pregen.get('portrait_prompt'):
-            try:  # Le portrait est un plus : son échec ne coûte pas le siège.
-                self.call('characters', 'POST', '/api/v1/characters/' + ident + '/portrait-jobs', user_id, request_id,
-                          body={'prompt': pregen['portrait_prompt']}, params={'lang': 'fr'})
-            except AccountError:
-                pass
         return 'characters:' + created['id']

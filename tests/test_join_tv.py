@@ -147,10 +147,14 @@ def test_scenario_pregen_is_created_in_the_players_name_and_stays_theirs(hub):
     assert sheet['data']['choices']['class_ref'] == 'class/fighter' and sheet['data']['choices']['species_ref'] == 'species/dwarf'
     assert seated.json()['character_ref'] == 'characters:' + sheet['id'] and seated.json()['status'] == 'ready'
     base = '/api/v1/characters/' + sheet['id'].split('/')[1]
-    assert [x[2] for x in fake.calls if x[0] == 'characters' and x[1] == 'POST'] == [
-        '/api/v1/characters', base + '/state', base + '/portrait-jobs']
-    portrait = [x for x in fake.calls if x[2].endswith('/portrait-jobs')][0]
-    assert portrait[3] == {'prompt': 'Naine en armure, lanterne à la main'}
+    # Le portrait n'est pas lancé en aveugle : le joueur passe par l'étape portrait de rpg-characters (R-3), consigne
+    # préremplie, qui associe l'image à sa fiche puis le ramène sur ce siège.
+    assert [x[2] for x in fake.calls if x[0] == 'characters' and x[1] == 'POST'] == ['/api/v1/characters', base + '/state']
+    step = urlsplit(seated.json()['portrait_step_url'])
+    assert step.path == '/characters/' + sheet['id'].split('/')[1] + '/portrait-step'
+    assert parse_qs(step.query) == {'lang': ['fr'], 'prompt': ['Naine en armure, lanterne à la main'],
+                                    'return_to': parse_qs(urlsplit(seated.json()['create']['step_by_step_url']).query)['return_to']}
+    assert c['alice'].get(f'/api/v1/games/{ident}/seat').json().get('portrait_step_url') is None
     # Le scénario est lu dans la version d'univers de la campagne, avec le jeton de l'hôte (pas celui du joueur) ;
     # la fiche, elle, est créée avec celui du joueur.
     assert {x[4] for x in fake.calls if '/entities/scenario/' in x[2]} == {me(c['hote'])}
@@ -209,13 +213,14 @@ def test_sheet_of_another_campaign_is_continued_archived_and_foreign_ones_are_hi
     assert c['alice'].put(f'/api/v1/games/{ident}/seat', json={'character_ref': 'characters:' + sheet['id']}).status_code == 409
 
 
-def test_portrait_failure_does_not_cost_the_seat_and_host_cannot_take_a_seat(hub):
+def test_pregen_seat_never_depends_on_media_and_host_cannot_take_a_seat(hub):
     app, fake, c = hub
     fake.portrait_fails = True
     game, ident = launch(c['hote'])
     join(c['alice'], game)
-    assert c['alice'].put(f'/api/v1/games/{ident}/seat', json={'pregen': 'ysolde'}).json()['status'] == 'ready'
-    assert any(x[2].endswith('/portrait-jobs') for x in fake.calls)
+    seated = c['alice'].put(f'/api/v1/games/{ident}/seat', json={'pregen': 'ysolde'}).json()
+    assert seated['status'] == 'ready' and seated['portrait_step_url']
+    assert not any(x[2].endswith('/portrait-jobs') for x in fake.calls)  # la génération est faite par le joueur, à l'étape
     assert c['bob'].put(f'/api/v1/games/{ident}/seat', json={'pregen': 'ysolde'}).status_code == 404
 
 
@@ -279,3 +284,8 @@ def test_rules_404_on_a_mechanics_edition_is_an_outage_not_a_text_sheet(hub):
     assert view.status_code == 200 and view.json()['sheet_mode'] == 'rules'
     seated = c['alice'].put(f'/api/v1/games/{ident}/seat', json={'pregen': 'ysolde'})
     assert seated.status_code == 503 and not fake.sheets
+    # Même règle à la création de la partie : pas de partie « en texte seul » sur une édition à mécanique.
+    with pytest.raises(AccountError) as error:
+        app.state.dependencies.universe('codex:universe/demo', RULES_EDITION, {'sub': me(c['hote']), 'token_use': 'user'},
+                                        str(uuid4()))
+    assert error.value.status == 503

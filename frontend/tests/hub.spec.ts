@@ -188,8 +188,14 @@ test('a player creates a character from « Rejoindre », comes back preselected,
   }
   // rpg-characters simulé : après création, retour sur return_to avec ?character=.
   const lyra = 'characters:character/00000000-0000-4000-8000-0000000000af';
-  await playerContext.route('https://characters.jdr.yvenat.eu/**', route => route.fulfill({status: 303,
-    headers: {Location: new URL(route.request().url()).searchParams.get('return_to')! + '?character=' + encodeURIComponent(lyra)}}));
+  // Étape portrait d'un prêt-à-jouer (R-5) : consigne préremplie, retour sur le siège avec la fiche du joueur.
+  const prompts: string[] = [];
+  await playerContext.route('https://characters.jdr.yvenat.eu/**', route => {
+    const url = new URL(route.request().url()); const step = url.pathname.match(/^\/characters\/([0-9a-f-]{36})\/portrait-step$/);
+    if (step) prompts.push(url.searchParams.get('prompt')!);
+    return route.fulfill({status: 303, headers: {Location: url.searchParams.get('return_to')! + '?character='
+      + encodeURIComponent(step ? 'characters:character/' + step[1] : lyra)}});
+  });
   for (const name of ['Pas à pas', 'Décris ton personnage']) {
     await player.goto(seatURL); await expect(player.getByLabel(/^Kael/)).toBeVisible({timeout: 20000});
     await expect(player.getByLabel(/^Lyra/)).not.toBeChecked();
@@ -203,11 +209,13 @@ test('a player creates a character from « Rejoindre », comes back preselected,
   await expect(player).toHaveURL(seatURL); await expect(player.getByLabel(/^Lyra/)).toBeChecked(); await fit(player);
   await expect(host.getByText('Prêt', {exact: true})).toBeVisible({timeout: 15000});
   // Une autre partie : le prêt-à-jouer du scénario, créé au nom d'Alice.
-  await join();
+  const pregenSeat = await join();
   await player.getByLabel(/Prêt-à-jouer : Ysolde/).check();
   await player.getByRole('button', {name: 'Je suis prêt'}).click();
   await expect(player.getByText("Vous êtes prêt. La table s'ouvrira quand l'hôte démarrera la partie.")).toBeVisible({timeout: 20000});
   await expect(player.getByLabel(/^Ysolde/)).toBeChecked(); await fit(player);
+  expect(prompts).toEqual(['Naine en armure, lanterne à la main']);
+  expect(player.url().startsWith(pregenSeat + '?character=characters%3Acharacter%2F')).toBe(true);
   await expect(host.getByText(/^characters:character\//)).toBeVisible({timeout: 15000});
   expect(errors).toEqual([]);
   await playerContext.close();
