@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import Depends, Query
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
-from rpg_hub.core.memory import KEY_PATTERN, SUBJECT_PATTERN, Memory
+from rpg_hub.core.memory import KEY_PATTERN, OPERATION_PATTERN, SUBJECT_PATTERN, Memory
 from .projections import memory_overview_view, memory_view
 from .views import MemoryOverview, MemoryPage, MemoryRecorded, MemoryView
 
@@ -33,9 +33,10 @@ class MemoryRecord(MemoryFields):
 
 
 class MemoryAdd(MemoryFields):
-    """GM addition; `acting_sub` only when the table relays a human GM."""
+    """GM addition; `acting_sub` only when the table relays a human GM; `operation_id` makes a retry idempotent."""
     session_id: UUID | None = None
     acting_sub: str | None = Field(default=None, pattern=ACTING)
+    operation_id: str | None = Field(default=None, pattern=OPERATION_PATTERN)
 
 
 class MemoryCorrection(BaseModel):

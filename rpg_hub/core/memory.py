@@ -18,6 +18,8 @@ KINDS = ('fact', 'npc', 'promise', 'lead', 'place_visited', 'place_missed', 'sum
 STATUSES = ('open', 'closed')
 ATTITUDES = ('hostile', 'indifferent', 'friendly')  # SRD 5.2.1 attitudes
 KEY_PATTERN = r'^[a-z0-9][a-z0-9._:/-]{0,127}$'
+OPERATION_PATTERN = r'^[A-Za-z0-9._-]{1,64}$'
+GM_OPERATION_PREFIX = 'gm-op/'  # key of an idempotent GM addition; an AI record on it is protected like any GM entry
 SUBJECT_PATTERN = r'^[a-z][a-z-]*:[a-z_]+/[A-Za-z0-9][A-Za-z0-9_.:-]{0,150}$'
 AI_SERVICE = 'service/gm-agents'
 GM_SERVICES = ('service/table',)
@@ -109,17 +111,17 @@ class Memory:
 
     def editor(self, db, actor, campaign_id, acting_sub):
         """Who corrects as GM: the human GM themself, or the table acting for a current human GM of the campaign.
-        The AI service never corrects as GM (it only records, and its records never override a GM correction)."""
+        The AI service never corrects as GM (it only records, and its records never override a GM correction).
+        The GM check comes first: a non-GM gets 404 whatever it sends, so it never learns that an entry exists."""
+        self.gm(db, actor, campaign_id)
         if 'hub:append' not in actor.get('scope', []):
             raise AccountError('forbidden', 403)
         if actor['token_use'] == 'user':
             if acting_sub not in (None, actor['sub']):
                 raise AccountError('forbidden', 403)
-            self.gm(db, actor, campaign_id)
             return actor['sub']
         if actor['token_use'] != 'service' or actor['sub'] not in GM_SERVICES:
             raise AccountError('forbidden', 403)
-        self.gm(db, actor, campaign_id)
         member = db.get(Membership, (campaign_id, acting_sub)) if isinstance(acting_sub, str) else None
         user = db.get(User, acting_sub) if isinstance(acting_sub, str) else None
         if member is None or not member.active or member.role != 'gm' or user is None or not user.active:
@@ -257,7 +259,10 @@ class Memory:
     # --- GM writes (MC-5): never blocking, always protecting the entry afterwards ---------------------------------
 
     def add(self, actor, campaign_id, *, kind, title, text='', session_id=None, scene_ref=None, attitude=None,
-            subject_ref=None, status='open', lang='en', acting_sub=None):
+            subject_ref=None, status='open', lang='en', acting_sub=None, operation_id=None):
+        """`operation_id` makes a retried addition (table timeout) return the first entry instead of a duplicate."""
+        if operation_id is not None and not (isinstance(operation_id, str) and re.fullmatch(OPERATION_PATTERN, operation_id)):
+            raise AccountError('invalid_memory', 422)
         fields = validate({'kind': kind, 'title': title, 'text': text, 'scene_ref': scene_ref, 'attitude': attitude,
                            'subject_ref': subject_ref, 'status': status, 'lang': lang})
         if fields['attitude'] is not None and kind != 'npc':
@@ -266,8 +271,14 @@ class Memory:
             self.accounts.transaction(db)
             author = self.editor(db, actor, campaign_id, acting_sub)
             fields['session_id'] = self.session_of(db, campaign_id, session_ref(session_id))
+            key = GM_OPERATION_PREFIX+operation_id if operation_id is not None else None
+            if key is not None:
+                existing = db.exec(select(MemoryEntry).where(MemoryEntry.campaign_id == campaign_id,
+                                                             MemoryEntry.key == key)).first()
+                if existing is not None:
+                    return existing
             row = MemoryEntry(campaign_id=campaign_id, source='gm', gm_corrected=True, created_by=author,
-                              updated_by=author, **fields)
+                              updated_by=author, key=key, **fields)
             db.add(row)
             db.commit()
             db.refresh(row)

@@ -95,6 +95,12 @@ def test_gm_correction_is_never_rewritten_by_the_ai(memory_setup):
     # A GM addition is protected from the start and carries the author.
     added = store.add(gm, campaign.id, kind='promise', title='Payer le passeur', session_id=game.id, lang='fr')
     assert added.source == 'gm' and added.gm_corrected and added.created_by == gm['sub'] and added.key is None
+    # A retried GM addition (table timeout) returns the first entry, never a duplicate.
+    once = store.add(service('table'), campaign.id, kind='fact', title='Le pont est coupé', acting_sub=gm['sub'], operation_id='op-1')
+    assert store.add(service('table'), campaign.id, kind='fact', title='Le pont est coupé', acting_sub=gm['sub'],
+                     operation_id='op-1').id == once.id
+    assert store.list(gm, campaign.id, q='pont')[1] == 1
+    expect(422, store.add, gm, campaign.id, kind='fact', title='x', operation_id='bad id')
     # The table relays a current human GM; the AI never corrects as GM.
     table_fix = store.correct(service('table'), lead.id, restored.version, text='Vue par le MJ', acting_sub=gm['sub'])
     assert table_fix.updated_by == gm['sub']
@@ -119,7 +125,9 @@ def test_full_memory_is_gm_only_for_every_role(memory_setup):
         expect(404, store.add, actor, campaign.id, kind='fact', title='x')
     for actor in (alice, gm, service('table'), service('codex')):
         expect(403, store.record, actor, campaign.id, key='x', kind='fact', title='x', session_id=game.id)
-    expect(403, store.add, service('codex'), campaign.id, kind='fact', title='x', acting_sub=gm['sub'])
+    expect(404, store.add, service('codex'), campaign.id, kind='fact', title='x', acting_sub=gm['sub'])
+    # A player sending someone else's acting_sub learns nothing either: 404, not 403.
+    expect(404, store.correct, alice, row.id, 1, text='x', acting_sub=gm['sub'])
     # An allocated gm machine other than table / gm-agents never reads the memory.
     expect(404, store.list, service('codex'), campaign.id)
     expect(404, store.get, service('codex'), row.id)
