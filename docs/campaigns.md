@@ -46,3 +46,10 @@ de la même édition dont l'hôte est encore MJ actif ; sinon 422
 points de départ (lecture locale). À la préparation de la partie, le hub
 rattache la campagne au codex avec `version_from` ; une campagne créée avant la
 migration 0005 (`NULL`) reçoit une version copiée de la base.
+
+Réglages de la partie (refonte de la table v1.2, H-7) : `POST /api/v1/games` accepte
+`return_delay_minutes` (5 à 120, 15 par défaut), le délai avant que le MJ IA ramène les joueurs vers le
+scénario principal (PS-17), et `player_assistance` (booléen, `true` par défaut), l'aide du joueur pour tous
+(CM-24). Ils sont gardés dans `gamelobby.settings` (migration 0006, `NULL` pour les salons existants) et
+envoyés à la table dans le corps de « prépare-toi » (`settings`). La table ne les applique qu'une fois ; l'hôte
+les modifie ensuite, pour tous ou par joueur, dans sa console sur la table.
