@@ -27,14 +27,18 @@ from .claims import validate_claims
 
 SCOPES = {
  'rules': {'read','write'}, 'media': {'read','generate'}, 'characters': {'read','write','state','grant'},
- 'codex': {'read','write','reveal'}, 'gm-agents': {'read','write','run'},
+ 'codex': {'read','write','reveal','prepare'}, 'gm-agents': {'read','write','run'},
  'hub': {'read','write','state','append','membership','admin'}, 'table': {'read','write','state'},
 }
 SERVICE_NAMES = frozenset(SCOPES)
+# Autorités d'opérateur de confiance, jamais émises à un humain ni à un client d'interface : codex:prepare (agent de
+# préparation du scénario de rpg-gm-agents, toute la file du Studio) ne s'accorde qu'à un compte de service.
+SERVICE_ONLY = frozenset({'prepare'})
 
 
 def human_scopes(service, requested, campaigns):
-    """The grant scope is issued only to current human campaign GMs."""
+    """The grant scope is issued only to current human campaign GMs; service-only scopes never."""
+    requested = [scope for scope in requested if scope.split(':', 1)[1] not in SERVICE_ONLY]
     if service == 'characters' and 'gm' not in campaigns.values():
         return [scope for scope in requested if scope != 'characters:grant']
     return list(requested)
@@ -300,7 +304,7 @@ class Issuer:
                     raise AccountError('invalid_redirect',422)
             record=UIClient(client_id=client_id,redirect_uri=redirect_uri,
                             audience='rpg-hub' if client_id=='table-presence' else 'rpg-'+client_id,
-                            scopes=['hub:state'] if client_id=='table-presence' else [client_id+':'+s for s in sorted(SCOPES[client_id])])
+                            scopes=['hub:state'] if client_id=='table-presence' else [client_id+':'+s for s in sorted(SCOPES[client_id]-SERVICE_ONLY)])
             session.merge(record);session.commit()
 
     def presence_binding(self, session, user, session_ref, browser_hash):
