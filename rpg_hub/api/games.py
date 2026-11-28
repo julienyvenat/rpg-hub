@@ -40,6 +40,9 @@ def register_games(app, accounts, settings, Input, platform=None):
         lang: Literal['en', 'fr'] = 'fr'
         # Point de départ de l'univers de la campagne (MC-13) : la base, ou la version d'une campagne précédente.
         universe_version: str = Field(default='base', pattern=UNIVERSE_VERSION, max_length=128)
+        # Réglages de la partie (H-7), modifiables ensuite depuis la console de l'hôte sur la table.
+        return_delay_minutes: StrictInt = Field(default=15, ge=5, le=120)
+        player_assistance: StrictBool = True
 
     class Join(Input):
         token: str = Field(min_length=16, max_length=128)
@@ -87,7 +90,8 @@ def register_games(app, accounts, settings, Input, platform=None):
         session_id = games.create(actor, universe_ref=body.universe_ref, edition_id=body.edition_id,
             scenario=scenario, gm_type=body.gm_type, names={body.lang: name},
             expected_players=body.expected_players, lang=body.lang, request_id=request.state.request_id,
-            universe_version=body.universe_version)
+            universe_version=body.universe_version,
+            settings={'return_delay_minutes': body.return_delay_minutes, 'assistance_all': body.player_assistance})
         return links(games.lobby(actor, session_id))
 
     @app.get('/api/v1/games/{ident}')

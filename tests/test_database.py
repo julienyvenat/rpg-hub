@@ -9,7 +9,7 @@ from rpg_hub.config import Settings
 from rpg_hub.core.accounts import User, database_engine
 from rpg_hub.migrations import TABLES, hub_metadata, upgrade_database
 
-HEAD = '0006'
+HEAD = '0007'
 CLAUDE_TABLES = {'claudepreference', 'claudeclient', 'claudegrant', 'claudetoken', 'claudecode', 'claudeplayerhelp'}
 
 
@@ -21,6 +21,7 @@ def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(
         # 0004 (lot 3) : salon de partie et sièges, hors du socle adopté par --baseline-existing ; 0005 : version
         # d'univers des campagnes (mémoire de campagne, lot 4).
         # 0006 (« Claude comme MJ ») : option du membre, clients OAuth, connexions, jetons, codes, aide du joueur.
+        # 0007 (table v1.2) : réglages de la partie choisis au lancement (colonne settings du salon).
         assert set(inspect(engine).get_table_names()) == TABLES | {'alembic_version', 'gamelobby', 'lobbyseat'} | CLAUDE_TABLES
         with engine.connect() as db:
             assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == HEAD
@@ -78,7 +79,7 @@ def test_presence_migration_preserves_existing_code_and_clients(tmp_path):
 @pytest.mark.parametrize('lot3_first', [False, True])
 def test_both_published_0003_revisions_reach_the_same_head(tmp_path, lot3_first):
     """La prod NAS est en 0003 = all_campaigns ; une base qui a reçu le lot 3 avant la réconciliation est en
-    0003 = salon. Les deux rejoignent la tête (0006) avec le même schéma, sans perdre les clients machine ni les salons."""
+    0003 = salon. Les deux rejoignent la tête (HEAD) avec le même schéma, sans perdre les clients machine ni les salons."""
     from alembic import command
     from alembic.config import Config
     from rpg_hub import migrations
