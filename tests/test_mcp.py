@@ -67,6 +67,12 @@ def test_http_mcp_and_rest_projections_and_idempotent_append_are_identical(setup
         second = plan(app, gm, campaign)
         assert call(client, 'append_log', {'ident': second.id.split('/')[1], 'body': body}, headers)['structuredContent']['sequence'] == 1
         assert app.state.journal.list(gm, game.id)[1] == 1
+        # Mémoire de campagne : gm-agents relit le journal d'une séance de MJ humain, même projection que REST.
+        secret = {'event_id': str(uuid4()), 'type': 'message', 'text': 'Note du MJ', 'visibility': 'gm'}
+        assert not call(client, 'append_log', {'ident': ident, 'body': secret}, headers).get('isError', False)
+        log = call(client, 'read_log', {'ident': ident, 'limit': 1, 'offset': 1}, headers)
+        assert log['structuredContent'] == client.get('/api/v1/sessions/'+ident+'/journal?limit=1&offset=1', headers=headers).json()
+        assert log['structuredContent']['total'] == 2 and log['structuredContent']['items'][0]['text'] == 'Note du MJ'
 
 
 def test_http_scopes_cookie_refusal_validation_and_correlation(setup):
@@ -196,7 +202,8 @@ def test_stdio_real_protocol_unique_safe_logs_and_authenticated_append(setup, tm
                     await session.initialize()
                     tools = await session.list_tools()
                     assert {t.name for t in tools.tools} == {'get_campaign', 'get_session_context', 'append_log', 'get_character_engagement',
-                            'get_memory_overview', 'search_memory', 'get_memory_entry', 'record_memory', 'add_memory', 'correct_memory'}
+                            'get_memory_overview', 'search_memory', 'get_memory_entry', 'record_memory', 'add_memory', 'correct_memory',
+                            'read_log'}
                     assert not (await session.call_tool('get_campaign', {'ident': campaign.id.split('/')[1]})).is_error
                     body = {'event_id': str(uuid4()), 'type': 'message', 'text': 'SECRET_SENTINEL'}
                     assert not (await session.call_tool('append_log', {'ident': game.id.split('/')[1], 'body': body})).is_error
