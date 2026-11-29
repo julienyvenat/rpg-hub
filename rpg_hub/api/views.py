@@ -121,3 +121,57 @@ class LogPage(View):
     total: int
     limit: int
     offset: int
+
+
+MemoryKind=Literal['fact','npc','promise','lead','place_visited','place_missed','summary']
+
+
+class MemoryView(View):
+    id: str
+    campaign_ref: str
+    session_ref: str|None
+    scene_ref: str|None
+    kind: MemoryKind
+    title: str
+    text: str
+    attitude: Literal['hostile','indifferent','friendly']|None
+    subject_ref: str|None
+    status: Literal['open','closed']
+    lang: Literal['en','fr']
+    key: str|None
+    source: Literal['ai','gm']
+    gm_corrected: bool
+    removed: bool
+    ai_pending: dict|None
+    created_by: str
+    updated_by: str
+    created_at: datetime
+    updated_at: datetime
+    version: int
+
+
+class MemoryPage(View):
+    items: list[MemoryView]
+    total: int
+    limit: int
+    offset: int
+
+
+class MemoryRecorded(View):
+    entry: MemoryView
+    outcome: Literal['created','updated','unchanged','protected']
+
+
+class MemoryStatusCount(View):
+    open: int
+    closed: int
+
+
+class MemoryOverview(View):
+    campaign_ref: str
+    counts: dict[MemoryKind,MemoryStatusCount]
+    open_leads: list[MemoryView]
+    open_promises: list[MemoryView]
+    missed_places: list[MemoryView]
+    npcs: list[MemoryView]
+    latest_summary: MemoryView|None

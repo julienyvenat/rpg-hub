@@ -9,7 +9,7 @@ from rpg_hub.config import Settings
 from rpg_hub.core.accounts import User, database_engine
 from rpg_hub.migrations import TABLES, hub_metadata, upgrade_database
 
-HEAD = '0007'
+HEAD = '0008'
 CLAUDE_TABLES = {'claudepreference', 'claudeclient', 'claudegrant', 'claudetoken', 'claudecode', 'claudeplayerhelp'}
 
 
@@ -22,7 +22,8 @@ def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(
         # d'univers des campagnes (mémoire de campagne, lot 4).
         # 0006 (« Claude comme MJ ») : option du membre, clients OAuth, connexions, jetons, codes, aide du joueur.
         # 0007 (table v1.2) : réglages de la partie choisis au lancement (colonne settings du salon).
-        assert set(inspect(engine).get_table_names()) == TABLES | {'alembic_version', 'gamelobby', 'lobbyseat'} | CLAUDE_TABLES
+        # 0008 : entrées de la mémoire de campagne (lot 0).
+        assert set(inspect(engine).get_table_names()) == TABLES | {'alembic_version', 'gamelobby', 'lobbyseat', 'memoryentry'} | CLAUDE_TABLES
         with engine.connect() as db:
             assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == HEAD
         assert 'universe_version' in {column['name'] for column in inspect(engine).get_columns('campaign')}

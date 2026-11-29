@@ -32,3 +32,18 @@ def context_view(result, lang, origin, limit, offset):
 
 def log_view(row):
     return row.model_dump() | {'created_at': utc(row.created_at)}
+
+
+def memory_view(row):
+    return {'id': row.id, 'campaign_ref': row.campaign_id, 'session_ref': row.session_id, 'scene_ref': row.scene_ref,
+            'kind': row.kind, 'title': row.title, 'text': row.text, 'attitude': row.attitude,
+            'subject_ref': row.subject_ref, 'status': row.status, 'lang': row.lang, 'key': row.key,
+            'source': row.source, 'gm_corrected': row.gm_corrected, 'removed': row.removed,
+            'ai_pending': row.ai_pending, 'created_by': row.created_by, 'updated_by': row.updated_by,
+            'created_at': utc(row.created_at), 'updated_at': utc(row.updated_at), 'version': row.version}
+
+
+def memory_overview_view(data):
+    return data | {key: [memory_view(row) for row in data[key]]
+                   for key in ('open_leads', 'open_promises', 'missed_places', 'npcs')} | {
+           'latest_summary': memory_view(data['latest_summary']) if data['latest_summary'] is not None else None}
