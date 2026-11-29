@@ -286,3 +286,15 @@ def test_codex_prepare_scope_is_service_only(setup):
     machine = verify(app, issuer.service_token('gm-agents', secret, 'rpg-codex', ['codex:prepare'])['access_token'],
                      'rpg-codex')
     assert machine['token_use'] == 'service' and machine['scope'] == ['codex:prepare']
+
+
+def test_media_prepare_scope_is_service_only(setup):
+    """Médias de préparation (rpg-media, hors campagne) : media:prepare ne va qu'aux comptes de service."""
+    app, admin, cookie = setup
+    issuer = app.state.issuer
+    human = verify(app, issuer.user_token(cookie, 'rpg-media')['access_token'], 'rpg-media')
+    assert 'media:generate' in human['scope'] and 'media:prepare' not in human['scope']
+    secret = issuer.register_service(admin.id, cookie, 'codex', {'rpg-media': ['media:read', 'media:prepare']}, {})
+    machine = verify(app, issuer.service_token('codex', secret, 'rpg-media', ['media:read', 'media:prepare'])['access_token'],
+                     'rpg-media')
+    assert machine['token_use'] == 'service' and machine['scope'] == ['media:read', 'media:prepare']
