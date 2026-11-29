@@ -148,7 +148,7 @@ avec leurs grants (voir plus bas pourquoi) :
 ```
 docker exec $HUB rpg-hub register-service-client table --secret-file /tmp/table.secret \
   --global-membership --all-campaigns \
-  --grants '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-media":["media:read"],"rpg-characters":["characters:read"],"rpg-codex":["codex:read"],"rpg-rules":["rules:read"],"rpg-gm-agents":["gm-agents:run"]}'
+  --grants '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-media":["media:read"],"rpg-characters":["characters:read"],"rpg-codex":["codex:read","codex:write"],"rpg-rules":["rules:read"],"rpg-gm-agents":["gm-agents:run"]}'
 (umask 077; docker exec $HUB cat /tmp/table.secret > /chemin/prive/table-hub.secret) && docker exec $HUB rm /tmp/table.secret
 sudo chown $TABLE_UID /chemin/prive/table-hub.secret   # le service lit son fichier (mode 600)
 
