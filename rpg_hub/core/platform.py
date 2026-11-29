@@ -18,8 +18,9 @@ from rpg_hub.identity.issuer import SCOPES, ServiceClient, human_scopes
 # Services de la plateforme qui reçoivent l'autorité « gm » sur chaque partie lancée depuis le hub (P-2) :
 # sans elle, le MJ IA, la table et les fiches ne pourraient pas lire la nouvelle campagne.
 PLATFORM_SERVICES = ('table', 'gm-agents', 'characters', 'codex', 'media')
-# Services du codex autorisés à lire l'univers pour la campagne (lecture seule).
-CODEX_READERS = ('service/table', 'service/gm-agents', 'service/characters')
+# Délégations du codex sur l'univers de la campagne. La table écrit aussi : ce que le MJ improvise depuis sa vue (PNJ, lieu,
+# scène) est réintégré dans la version de la campagne, marqué « improvisé », et l'usage du scénario y est suivi (PS-13, PS-15).
+CODEX_GRANTS = {'service/table': ['read', 'write'], 'service/gm-agents': ['read'], 'service/characters': ['read']}
 
 
 def origin(name, settings):
@@ -121,13 +122,13 @@ class Platform:
 
     def bind_universe(self, user_id, universe_ref, campaign_id, request_id, version_from='base'):
         """Rattache la campagne à l'univers, avec SA version de l'univers (MC-12, MC-13 : copiée de la base ou de la
-        version d'une campagne précédente), et autorise table, MJ IA et fiches à la lire (idempotent côté codex)."""
+        version d'une campagne précédente), et autorise table, MJ IA et fiches à la lire, la table à y improviser (idempotent côté codex)."""
         slug = universe_ref.split('/')[-1]
         self.call('codex', 'POST', f'/api/v1/universes/{slug}/campaigns', user_id, request_id,
                   body={'campaign_ref': campaign_id, 'version_from': version_from})
-        for service_sub in CODEX_READERS:
+        for service_sub, operations in CODEX_GRANTS.items():
             self.call('codex', 'POST', f'/api/v1/universes/{slug}/service-grants', user_id, request_id,
-                      body={'service_sub': service_sub, 'campaign_ref': campaign_id, 'operations': ['read']})
+                      body={'service_sub': service_sub, 'campaign_ref': campaign_id, 'operations': operations})
 
     # ---- table ----
     def prepare(self, user_id, session_id, lang, request_id, settings=None):

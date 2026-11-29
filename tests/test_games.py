@@ -336,3 +336,14 @@ def test_launch_settings_reach_the_table_and_the_lobby(hub):
                       {'player_assistance': 'yes'}):
             body = {'universe_ref': UNIVERSE, 'edition_id': 'dnd5e-srd-5.2.1'} | wrong
             assert client.post('/api/v1/games', json=body, headers=h).status_code == 422
+
+
+def test_bind_universe_lets_the_table_improvise_in_the_campaign_version():
+    """Préparation du scénario, lot 6 (PS-13) : la table réintègre les improvisations du MJ, les autres services lisent."""
+    calls = []
+    platform = Platform.__new__(Platform)
+    platform.call = lambda service, method, path, user, rid, **kw: calls.append((service, method, path, kw.get('body')))
+    platform.bind_universe('user/hote', UNIVERSE, 'campaign/c1', 'rid', 'base')
+    assert calls[0] == ('codex', 'POST', '/api/v1/universes/phare/campaigns', {'campaign_ref': 'campaign/c1', 'version_from': 'base'})
+    grants = {body['service_sub']: body['operations'] for _, _, path, body in calls[1:] if path.endswith('/service-grants')}
+    assert grants == {'service/table': ['read', 'write'], 'service/gm-agents': ['read'], 'service/characters': ['read']}
