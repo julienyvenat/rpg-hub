@@ -143,4 +143,6 @@ class Sessions:
                 statement = statement.where(False)
             total = db.exec(select(func.count()).select_from(statement.subquery())).one()
             participants = db.exec(statement.order_by(SessionParticipant.user_id).offset(offset).limit(limit)).all()
-            return game, campaign, role, participants, total
+            from .games import GameLobby  # games importe sessions
+            lobby = db.get(GameLobby, ident)
+            return game, campaign, role, lobby.scenario_ref if lobby else None, participants, total

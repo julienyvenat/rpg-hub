@@ -96,6 +96,7 @@ class SessionContext(View):
     edition_id: str
     gm_type: Literal['human','ai']
     viewer_role: Literal['gm','player']
+    scenario_ref: str | None = None  # scénario choisi au lancement de la partie (déjà visible dans le salon)
     participants: list[PresenceView]
     total: int
     limit: int

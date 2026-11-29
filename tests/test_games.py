@@ -125,6 +125,9 @@ def test_launch_creates_everything_and_prepares_the_table(hub):
             assert row.state == 'open'
         qr = client.get(game['qr_url'])
         assert qr.status_code == 200 and qr.headers['content-type'] == 'image/svg+xml' and b'<svg' in qr.content
+        # Scénario de la partie dans le contexte de session : l'IA de mémoire en tire les lieux prévus (mémoire, lot 1).
+        context = client.get(f"/api/v1/sessions/{session_id.removeprefix('session/')}/context")
+        assert context.status_code == 200 and context.json()['scenario_ref'] == 'codex:scenario/brumes'
 
 
 def test_player_joins_picks_a_pregen_and_host_starts(hub):

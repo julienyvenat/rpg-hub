@@ -14,7 +14,7 @@ from rpg_hub.api.journal import LogInput
 from rpg_hub.api.memory import (Kind, MemoryAdd, MemoryCorrection, MemoryRecord, add_args, correction_args,
                                 record_args)
 from rpg_hub.api.projections import campaign_view, context_view, log_view, memory_overview_view, memory_view
-from rpg_hub.api.views import (CampaignView, CharacterEngagement, SessionContext, LogView, MemoryOverview, MemoryPage,
+from rpg_hub.api.views import (CampaignView, CharacterEngagement, SessionContext, LogPage, LogView, MemoryOverview, MemoryPage,
                                MemoryRecorded, MemoryView)
 from rpg_hub.core.references import CHARACTER_PATTERN
 from rpg_hub.core.accounts import AccountError
@@ -25,7 +25,7 @@ TOOLS = {'get_campaign': {'ident', 'lang'}, 'get_session_context': {'ident', 'la
          'get_memory_overview': {'ident'},
          'search_memory': {'ident', 'kind', 'status', 'session', 'q', 'corrected', 'include_removed', 'limit', 'offset'},
          'get_memory_entry': {'ident'}, 'record_memory': {'ident', 'body'}, 'add_memory': {'ident', 'body'},
-         'correct_memory': {'ident', 'body'}}
+         'correct_memory': {'ident', 'body'}, 'read_log': {'ident', 'limit', 'offset'}}
 CODES = {401: 'unauthorized', 403: 'forbidden', 404: 'not_found', 409: 'conflict',
          422: 'validation_error', 429: 'rate_limited', 503: 'service_unavailable'}
 
@@ -151,6 +151,15 @@ def create_mcp(app, *, transport='http'):
             context = app.state.sessions.context(principal(ctx, 'hub:read'), 'session/'+str(ident), limit, offset)
             return SessionContext.model_validate(context_view(context, lang, app.state.table_origin, limit, offset)).model_dump(mode='json')
         return await invoke(ctx, 'get_session_context', operation)
+
+    @server.tool(description='Lire le journal d\'une séance par UUID local, dans l\'ordre (narrations, messages, jets, effets) ; pagination limit 1-200, offset. Même projection que GET REST /journal : MJ humain ou service alloué MJ = tout, joueur = public et ses entrées. hub:read. Sert à l\'IA de mémoire pour une séance de MJ humain.')
+    async def read_log(ident: UUID, ctx: Context, limit: Annotated[StrictInt, Field(ge=1, le=200)] = 50,
+          offset: Annotated[StrictInt, Field(ge=0)] = 0) -> CallToolResult:
+        def operation():
+            rows, total = app.state.journal.list(principal(ctx, 'hub:read'), 'session/'+str(ident), limit, offset)
+            return LogPage.model_validate({'items': [log_view(row) for row in rows], 'total': total, 'limit': limit,
+                                           'offset': offset}).model_dump(mode='json')
+        return await invoke(ctx, 'read_log', operation)
 
     @server.tool(description='Ajouter narration/message/jet/effet au journal par UUID session. body identique POST REST : event_id UUID stable, text <=16000, data JSON <=32KiB, visibilité public/gm/owner. hub:append ; MJ humain ou service gm-agents/table alloué MJ. Même event_id et contenu = entrée existante ; contenu modifié = conflit.')
     async def append_log(ident: UUID, body: LogInput, ctx: Context) -> CallToolResult:
