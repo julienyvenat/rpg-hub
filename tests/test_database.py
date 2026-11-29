@@ -9,8 +9,9 @@ from rpg_hub.config import Settings
 from rpg_hub.core.accounts import User, database_engine
 from rpg_hub.migrations import TABLES, hub_metadata, upgrade_database
 
-HEAD = '0008'
+HEAD = '0009'
 CLAUDE_TABLES = {'claudepreference', 'claudeclient', 'claudegrant', 'claudetoken', 'claudecode', 'claudeplayerhelp'}
+UNIVERSE_TABLES = {'universecocreator', 'universeinvitation'}
 
 
 def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(tmp_path):
@@ -23,7 +24,9 @@ def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(
         # 0006 (« Claude comme MJ ») : option du membre, clients OAuth, connexions, jetons, codes, aide du joueur.
         # 0007 (table v1.2) : réglages de la partie choisis au lancement (colonne settings du salon).
         # 0008 : entrées de la mémoire de campagne (lot 0).
-        assert set(inspect(engine).get_table_names()) == TABLES | {'alembic_version', 'gamelobby', 'lobbyseat', 'memoryentry'} | CLAUDE_TABLES
+        # 0009 (« Créer un univers par chat ») : co-créateurs des univers et invitations.
+        assert set(inspect(engine).get_table_names()) == (TABLES | {'alembic_version', 'gamelobby', 'lobbyseat', 'memoryentry'}
+                                                          | CLAUDE_TABLES | UNIVERSE_TABLES)
         with engine.connect() as db:
             assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == HEAD
         assert 'universe_version' in {column['name'] for column in inspect(engine).get_columns('campaign')}

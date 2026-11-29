@@ -61,7 +61,8 @@ class Platform:
             scopes = human_scopes(service, [service + ':' + s for s in sorted(SCOPES[service] - {'admin', 'membership'})],
                                   campaigns)
             return self.issuer.sign(session, subject=user.id, use='user', audience='rpg-' + service, scopes=scopes,
-                                    roles=[user.global_role], campaigns=campaigns)['access_token']
+                                    roles=[user.global_role], campaigns=campaigns,
+                                    extra=self.issuer.codex_claims(session, user, 'rpg-' + service))['access_token']
 
     def grant_services(self, campaign_id):
         """Donne aux clients machine de la plateforme l'autorité « gm » sur la campagne (idempotent)."""

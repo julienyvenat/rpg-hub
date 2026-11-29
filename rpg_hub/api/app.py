@@ -217,6 +217,8 @@ def create_app(settings=None,*,dependencies=None,platform=None):
     register_sessions(app,accounts,settings,Input)
     from .games import register_games
     register_games(app,accounts,settings,Input,platform)
+    from .universes import register_universes
+    register_universes(app,accounts,settings,Input,mutation)
     from .journal import register_journal
     register_journal(app,accounts,Input)
     from .memory import register_memory

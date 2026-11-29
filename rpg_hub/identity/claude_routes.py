@@ -177,8 +177,10 @@ def register_claude(app, accounts, settings, Input, mutation):
             '<p>Vous êtes connecté au hub en tant que <strong>%s</strong>.</p>'
             '<p>Cette application Claude, <strong>avec votre abonnement personnel</strong>, pourra agir en votre nom :</p>'
             '<ul><li>comme <strong>maître de jeu</strong> dans les campagnes où vous êtes MJ (vision MJ, secrets compris) ;</li>'
-            '<li>comme <strong>aide du joueur</strong> dans les campagnes où vous jouez, avec seulement ce que vous voyez.</li></ul>'
-            '<p>Elle n\'aura accès à aucune autre campagne, ni à l\'administration du hub. L\'accès dure au plus 30 jours '
+            '<li>comme <strong>aide du joueur</strong> dans les campagnes où vous jouez, avec seulement ce que vous voyez ;</li>'
+            '<li>comme <strong>créateur d\'univers</strong> : créer des univers et écrire dans ceux que vous avez créés ou dont '
+            'vous êtes co-créateur.</li></ul>'
+            '<p>Elle n\'aura accès à aucune autre campagne, à aucun autre univers, ni à l\'administration du hub. L\'accès dure au plus 30 jours '
             'et vous pouvez le retirer à tout moment depuis votre profil.</p>'
             '<p><small>Retour vers : %s</small></p>'
             '<form method="post" action="/oauth/claude/authorize/confirm">%s'
@@ -275,6 +277,21 @@ def register_claude(app, accounts, settings, Input, mutation):
                 or 'hub:membership' not in actor['scope']):
             raise AccountError('forbidden', 403)
         return claude.introspect(body.token)
+
+    class CodexToken(Introspection):
+        universe_id: str | None = Field(default=None, pattern=r'^universe/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=128)
+
+    @app.post('/api/v1/claude/codex-token')
+    def codex_token(body: CodexToken, request: Request, response: Response,
+                    credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        if credentials is None or request.headers.get('Origin') is not None:
+            raise AccountError('unauthorized', 401)
+        actor = app.state.hub_identity.bearer(credentials.credentials)
+        if (actor['token_use'] != 'service' or actor['sub'] != 'service/gm-agents'
+                or 'hub:membership' not in actor['scope']):
+            raise AccountError('forbidden', 403)
+        response.headers['Cache-Control'] = 'no-store'
+        return claude.codex_token(body.token, body.universe_id, app.state.issuer)
 
     # -- Réglages du membre (CM-1, CM-2) -------------------------------------------------------------------------------
 
