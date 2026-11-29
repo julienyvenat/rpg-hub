@@ -130,9 +130,10 @@ class Platform:
                       body={'service_sub': service_sub, 'campaign_ref': campaign_id, 'operations': ['read']})
 
     # ---- table ----
-    def prepare(self, user_id, session_id, lang, request_id):
+    def prepare(self, user_id, session_id, lang, request_id, settings=None):
+        body = {'lang': lang} | ({'settings': settings} if settings else {})
         return self.call('table', 'POST', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/prepare',
-                         user_id, request_id, body={'lang': lang})
+                         user_id, request_id, body=body)
 
     def preparation(self, user_id, session_id, request_id):
         return self.call('table', 'GET', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/prepare',

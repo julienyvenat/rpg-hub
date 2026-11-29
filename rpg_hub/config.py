@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 import ipaddress
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -14,6 +15,10 @@ class Settings:
     registration: bool = False
     trusted_proxies: tuple = ()
     invitations_enabled: bool = True
+    # « Claude comme MJ » : adresse MCP de la passerelle gm-agents (ressource OAuth, RFC 8707) et hôtes HTTPS autorisés
+    # comme adresses de retour des connecteurs Claude (enregistrement dynamique). La boucle locale est toujours admise.
+    claude_resource: str = "https://gm-agents.jdr.yvenat.eu/claude/mcp"
+    claude_redirect_hosts: tuple = ("claude.ai","claude.com")
 
     def __post_init__(self):
         for item in self.trusted_proxies:
@@ -27,6 +32,13 @@ class Settings:
             raise ValueError("Invalid hub origin")
         if parsed.scheme!="https" and not (self.development and parsed.hostname in ("localhost","127.0.0.1","::1")):
             raise ValueError("HTTPS required outside local development")
+        resource=urlsplit(self.claude_resource)
+        if (resource.query or resource.fragment or resource.username or not resource.hostname or not resource.path
+                or resource.scheme!="https" and not (self.development and resource.scheme=="http"
+                    and resource.hostname in ("localhost","127.0.0.1","::1"))):
+            raise ValueError("Invalid HUB_CLAUDE_RESOURCE (https URL of the gm-agents MCP gateway)")
+        if not self.claude_redirect_hosts or any(not re.fullmatch(r"[a-z0-9.-]+",host) for host in self.claude_redirect_hosts):
+            raise ValueError("Invalid HUB_CLAUDE_REDIRECT_HOSTS (comma-separated host names)")
 
     @property
     def cookie_name(self):
@@ -40,9 +52,12 @@ class Settings:
         if mode not in ("true","false") or registration not in ("true","false") or invitations not in ("true","false"):
             raise ValueError("Invalid hub boolean configuration")
         data=Path(os.environ.get("HUB_DATA_DIR","./var/hub"))
+        gateway=os.environ.get("HUB_GM_AGENTS_ORIGIN","https://gm-agents.jdr.yvenat.eu").rstrip("/")+"/claude/mcp"
+        hosts=tuple(h.strip().lower() for h in os.environ.get("HUB_CLAUDE_REDIRECT_HOSTS","claude.ai,claude.com").split(",") if h.strip())
         return cls(data,os.environ.get("HUB_DATABASE_URL","sqlite:///"+str(data/"hub.sqlite")),
                    os.environ.get("HUB_ORIGIN","https://hub.jdr.yvenat.eu"),mode=="true",registration=="true",
-                   parse_trusted_proxies(os.environ.get("HUB_TRUSTED_PROXIES","")),invitations=="true")
+                   parse_trusted_proxies(os.environ.get("HUB_TRUSTED_PROXIES","")),invitations=="true",
+                   os.environ.get("HUB_CLAUDE_RESOURCE",gateway),hosts)
 
     def uvicorn_proxy_options(self):
         """Uvicorn keyword options: forwarded headers honoured only from trusted proxies."""

@@ -209,6 +209,8 @@ def create_app(settings=None,*,dependencies=None,platform=None):
     register_identity(app,accounts,settings,Input,mutation)
     from rpg_hub.api.campaigns import register_campaigns
     register_campaigns(app,accounts,settings,Input,dependencies)
+    from rpg_hub.identity.claude_routes import register_claude
+    register_claude(app,accounts,settings,Input,mutation)
     from rpg_hub.api.choices import register_choices
     register_choices(app)
     from .sessions import register_sessions
