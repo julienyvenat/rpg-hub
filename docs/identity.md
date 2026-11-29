@@ -154,14 +154,14 @@ sudo chown $TABLE_UID /chemin/prive/table-hub.secret   # le service lit son fich
 
 docker exec $HUB rpg-hub register-service-client gm-agents --secret-file /tmp/gm-agents.secret \
   --global-membership --all-campaigns \
-  --grants '{"rpg-hub":["hub:read","hub:membership"],"rpg-rules":["rules:read","rules:write"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write","codex:prepare"],"rpg-media":["media:read","media:generate"],"rpg-table":["table:read","table:state","table:write"]}'
+  --grants '{"rpg-hub":["hub:read","hub:membership"],"rpg-rules":["rules:read","rules:write"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write","codex:prepare"],"rpg-media":["media:read","media:generate","media:prepare"],"rpg-table":["table:read","table:state","table:write"]}'
 # puis copier le secret vers GM_AGENTS_HUB_SECRET (.env) et supprimer /tmp/gm-agents.secret
 
 docker exec $HUB rpg-hub register-service-client media --secret-file /tmp/media.secret \
   --global-membership --all-campaigns --grants '{"rpg-hub":["hub:membership"]}'
 
 docker exec $HUB rpg-hub register-service-client codex --secret-file /tmp/codex.secret \
-  --global-membership --all-campaigns --grants '{"rpg-hub":["hub:membership"]}'
+  --global-membership --all-campaigns --grants '{"rpg-hub":["hub:membership"],"rpg-media":["media:read","media:prepare"]}'
 
 docker exec $HUB rpg-hub register-service-client characters --secret-file /tmp/characters.secret \
   --global-membership --all-campaigns \

@@ -26,13 +26,15 @@ from rpg_hub.core.observability import LOGGER
 from .claims import validate_claims
 
 SCOPES = {
- 'rules': {'read','write'}, 'media': {'read','generate'}, 'characters': {'read','write','state','grant'},
+ 'rules': {'read','write'}, 'media': {'read','generate','prepare'}, 'characters': {'read','write','state','grant'},
  'codex': {'read','write','reveal','prepare'}, 'gm-agents': {'read','write','run'},
  'hub': {'read','write','state','append','membership','admin'}, 'table': {'read','write','state'},
 }
 SERVICE_NAMES = frozenset(SCOPES)
 # Autorités d'opérateur de confiance, jamais émises à un humain ni à un client d'interface : codex:prepare (agent de
-# préparation du scénario de rpg-gm-agents, toute la file du Studio) ne s'accorde qu'à un compte de service.
+# préparation du scénario de rpg-gm-agents, toute la file du Studio) et media:prepare (médias de cette préparation,
+# hors campagne : génération par rpg-gm-agents, lecture et remplacement par le Studio du codex) ne s'accordent qu'à un
+# compte de service.
 SERVICE_ONLY = frozenset({'prepare'})
 
 
