@@ -16,4 +16,7 @@ export type Seat = {session_id: string; name: string; state: Game['state']; gm_t
 export const playerStatus = {ready: 'Prêt', joining: 'En cours', absent: 'Absent'};
 export type ClaudeConnection = {id: string; kind: 'oauth' | 'personal'; label: string; created_at: string; expires_at: string; last_used_at: string | null};
 export type ClaudeOverview = {enabled: boolean; connections: ClaudeConnection[]; mcp_url: string};
+export type MyUniverses = {owned: {universe_id: string; name: string}[]; co_created: {universe_id: string; invited_by: string; since: string}[]};
+export type CoCreators = {universe_id: string; items: {user_id: string; username: string; since: string}[]};
+export type UniverseInvitation = {token: string; universe_id: string; expires_at: string};
 export type ClaudeHelp = {campaign_ref: string; role: 'gm' | 'player'; campaign_enabled: boolean; self_enabled: boolean; gm_enabled_for_me: boolean; players?: {user_id: string; username: string; gm_enabled: boolean; self_enabled: boolean; effective: boolean}[]};

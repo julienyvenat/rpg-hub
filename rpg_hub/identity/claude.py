@@ -8,6 +8,9 @@ Un membre branche SON abonnement Claude sur la passerelle MCP de rpg-gm-agents. 
   donc une révocation, une expiration ou une exclusion de campagne prend effet immédiatement ;
 - les campagnes autorisées sont lues au moment de l'introspection, jamais figées dans le jeton (CM-3) : seulement celles où
   le membre a un rôle actif, avec ce rôle ; l'aide du joueur coupée (CM-24) retire la campagne pour ce joueur.
+- profil « créateur d'univers » (CDC « Créer un univers par chat », lot 1, UC-2 à UC-4) : la passerelle demande ici, pour
+  chaque univers, un jeton du codex COURT (5 min au plus) et LIMITÉ à cet univers (claim `universe`), sans aucune autorité
+  de campagne ; le codex n'y autorise l'écriture qu'au créateur de l'univers et à ses co-créateurs invités.
 
 Seuls des condensats SHA-256 des jetons et des codes sont stockés ; aucun jeton n'est jamais journalisé.
 """
@@ -21,6 +24,7 @@ import secrets
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+import sqlalchemy as sa
 from sqlalchemy import Column, JSON, func
 from sqlmodel import Field, Session, SQLModel, select
 
@@ -37,6 +41,7 @@ UNUSED_CLIENT_HOURS = 24
 # Seule adresse de retour HTTPS admise sur les hôtes Claude : le rappel OAuth des connecteurs MCP.
 CALLBACK_PATHS = ('/api/mcp/auth_callback',)
 USED_TOUCH_SECONDS = 60
+CODEX_TOKEN_SECONDS = 300
 PREFIXES = {'access': 'rpgca_', 'refresh': 'rpgcr_', 'personal': 'rpgcp_'}
 TOKEN = re.compile(r'rpgc[arp]_[A-Za-z0-9_-]{43}\Z')
 CLIENT_ID = re.compile(r'claude-[0-9a-f]{32}\Z')
@@ -68,6 +73,9 @@ class ClaudeGrant(SQLModel, table=True):
     expires_at: datetime
     revoked_at: datetime | None = None
     last_used_at: datetime | None = None
+    # Consentement au profil « créateur d'univers » (écriture dans le codex), donné avec la connexion : les connexions
+    # autorisées avant ce profil (migration 0009) ne le reçoivent jamais en silence.
+    creator: bool = Field(default=False, sa_column_kwargs={'server_default': sa.false()})
 
 
 class ClaudeToken(SQLModel, table=True):
@@ -199,7 +207,8 @@ class ClaudeAccess:
             ClaudeGrant.expires_at > moment)).one()
         if active >= MAX_ACTIVE_GRANTS:
             raise AccountError('too_many_connections', 409)
-        grant = ClaudeGrant(user_id=user_id, kind=kind, label=label, expires_at=expires_at, client_id=client_id)
+        grant = ClaudeGrant(user_id=user_id, kind=kind, label=label, expires_at=expires_at, client_id=client_id,
+                            creator=True)
         session.add(grant)
         session.flush()
         return grant
@@ -423,20 +432,28 @@ class ClaudeAccess:
 
     # -- Introspection par la passerelle (RFC 7662) --------------------------------------------------------------------
 
+    def _resolve(self, session, value, moment):
+        """(jeton, connexion, membre) d'un jeton d'accès ou personnel valable ; None sinon."""
+        if not isinstance(value, str) or not TOKEN.match(value) or value.startswith(PREFIXES['refresh']):
+            return None
+        record = session.get(ClaudeToken, _token_hash(value))
+        grant = session.get(ClaudeGrant, record.grant_id) if record else None
+        user = session.get(User, grant.user_id) if grant else None
+        if (record is None or record.kind not in ('access', 'personal') or grant is None or grant.revoked_at is not None
+                or utc(grant.expires_at) <= moment or utc(record.expires_at) <= moment
+                or user is None or not user.active or not self._enabled(session, user.id)):
+            return None
+        return record, grant, user
+
     def introspect(self, value):
         inactive = {'active': False}
-        if not isinstance(value, str) or not TOKEN.match(value) or value.startswith(PREFIXES['refresh']):
-            return inactive
         from rpg_hub.core.campaigns import Campaign, Membership
         with Session(self.accounts.engine) as session:
-            record = session.get(ClaudeToken, _token_hash(value))
-            grant = session.get(ClaudeGrant, record.grant_id) if record else None
-            user = session.get(User, grant.user_id) if grant else None
             moment = now()
-            if (record is None or record.kind not in ('access', 'personal') or grant is None or grant.revoked_at is not None
-                    or utc(grant.expires_at) <= moment or utc(record.expires_at) <= moment
-                    or user is None or not user.active or not self._enabled(session, user.id)):
+            resolved = self._resolve(session, value, moment)
+            if resolved is None:
                 return inactive
+            record, grant, user = resolved
             rows = session.exec(select(Membership, Campaign).join(Campaign, Campaign.id == Membership.campaign_id).where(
                 Membership.user_id == user.id, Membership.active == True)).all()  # noqa: E712
             campaigns = {}
@@ -457,7 +474,7 @@ class ClaudeAccess:
             touch = grant.last_used_at is None or (moment-utc(grant.last_used_at)).total_seconds() > USED_TOUCH_SECONDS
             result = {'active': True, 'sub': user.id, 'username': user.username, 'grant_id': grant.id,
                       'token_kind': record.kind, 'exp': int(min(utc(record.expires_at), utc(grant.expires_at)).timestamp()),
-                      'campaigns': campaigns}
+                      'campaigns': campaigns, 'creator': grant.creator is True}
         if touch:  # « dernière utilisation » visible du membre, écrite au plus une fois par minute
             with Session(self.accounts.engine) as session:
                 self.accounts.transaction(session)
@@ -466,6 +483,31 @@ class ClaudeAccess:
                 session.add(current)
                 session.commit()
         return result
+
+    # -- Profil « créateur d'univers » : jeton du codex par univers (UC-2 à UC-4) ----------------------------------------
+
+    def codex_token(self, value, universe, issuer):
+        """Jeton utilisateur du codex pour la passerelle : 5 min au plus (jamais au-delà de la connexion Claude), sans
+        campagne, limité à `universe` (lecture et écriture) ou, sans univers, en lecture seule pour lister les univers
+        du membre. Les droits réels (créateur, co-créateur) sont décidés par le codex."""
+        with Session(self.accounts.engine) as session:
+            self.accounts.transaction(session)
+            moment = now()
+            resolved = self._resolve(session, value, moment)
+            if resolved is None:
+                raise AccountError('invalid_token', 403)
+            record, grant, user = resolved
+            if grant.creator is not True:  # connexion antérieure au profil : aucun jeton d'écriture du codex
+                raise AccountError('invalid_token', 403)
+            remaining = int((min(utc(record.expires_at), utc(grant.expires_at)) - moment).total_seconds())
+            if remaining < 1:
+                raise AccountError('invalid_token', 403)
+            extra = issuer.codex_claims(session, user, 'rpg-codex') or {}
+            if universe is not None:
+                extra['universe'] = universe
+            return issuer.sign(session, subject=user.id, use='user', audience='rpg-codex',
+                               scopes=['codex:read', 'codex:write'] if universe is not None else ['codex:read'],
+                               roles=['user'], campaigns={}, extra=extra, ttl=min(CODEX_TOKEN_SECONDS, remaining))
 
     # -- Aide du joueur (CM-24) ----------------------------------------------------------------------------------------
 

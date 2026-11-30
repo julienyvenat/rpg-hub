@@ -105,6 +105,14 @@ class Issuer:
         self.accounts,self.settings = accounts,settings
         self.key_dir = settings.data_dir / 'identity-private'
         self.membership = membership or (lambda session, user: {})
+        # Univers co-créés (core.universes), ajoutés aux seuls jetons du codex : le codex revérifie le rôle courant.
+        self.universes = lambda session, user: {}
+
+    def codex_claims(self, session, user, audience):
+        if audience != 'rpg-codex':
+            return None
+        universes = self.universes(session, user)
+        return {'universes': universes} if universes else None
 
     def rotate(self):
         self.key_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -146,7 +154,7 @@ class Issuer:
         keys=session.exec(select(SigningKey).order_by(SigningKey.kid)).all()
         return {'keys':[k.public_jwk for k in keys if k.active or k.retired_at is not None and k.retired_at>time()-1200]}
 
-    def sign(self, session, *, subject, use, audience, scopes, roles, campaigns, presence=None):
+    def sign(self, session, *, subject, use, audience, scopes, roles, campaigns, presence=None, extra=None, ttl=None):
         keys=session.exec(select(SigningKey).where(SigningKey.active==True)).all()
         if len(keys)!=1:
             raise AccountError('issuer_unavailable',503)
@@ -163,9 +171,11 @@ class Issuer:
         timestamp=int(time())
         claims={'iss':self.settings.origin,'aud':audience,'sub':subject,'token_use':use,'scope':scopes,
                 'roles':roles,'campaigns':campaigns,'iat':timestamp,'nbf':timestamp,
-                'exp':timestamp+(900 if use=='user' else 300),'jti':str(uuid4())}
+                'exp':timestamp+min(ttl or 900, 900 if use=='user' else 300),'jti':str(uuid4())}
         if presence is not None:
             claims.update(presence)
+        if extra is not None:
+            claims.update(extra)
         validate_claims(claims)
         return {'access_token':jwt.encode(claims,key,algorithm='RS256',headers={'typ':'at+jwt','kid':record.kid}),
                 'token_type':'Bearer','expires_in':claims['exp']-timestamp}
@@ -191,7 +201,8 @@ class Issuer:
             scopes=human_scopes(service,
                 [service+':'+s for s in sorted(SCOPES[service]-{'admin','membership'})], campaigns)
             return self.sign(session,subject=user.id,use='user',audience=audience,scopes=scopes,
-                             roles=[user.global_role],campaigns=campaigns)
+                             roles=[user.global_role],campaigns=campaigns,
+                             extra=self.codex_claims(session,user,audience))
 
     def register_service(self, admin, cookie, service, grants, campaigns, global_membership=False, all_campaigns=False):
         return self.provision_service(service,grants,campaigns,global_membership,all_campaigns,via='admin',
@@ -377,6 +388,7 @@ class Issuer:
             campaigns=self.membership(session,user)
             result=self.sign(session,subject=user.id,use='user',audience=client.audience,
                              scopes=human_scopes(client_id,client.scopes,campaigns),
-                             roles=[user.global_role],campaigns=campaigns,presence=presence)
+                             roles=[user.global_role],campaigns=campaigns,presence=presence,
+                             extra=self.codex_claims(session,user,client.audience))
             record.used=True;session.add(record);session.commit()
             return result
