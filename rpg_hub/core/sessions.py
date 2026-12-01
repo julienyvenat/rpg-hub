@@ -145,4 +145,7 @@ class Sessions:
             participants = db.exec(statement.order_by(SessionParticipant.user_id).offset(offset).limit(limit)).all()
             from .games import GameLobby  # games importe sessions
             lobby = db.get(GameLobby, ident)
+            if lobby is None:  # séance suivante d'une partie : même campagne, même scénario
+                lobby = db.exec(select(GameLobby).where(GameLobby.campaign_id == campaign.id)
+                                .order_by(GameLobby.created_at.desc())).first()
             return game, campaign, role, lobby.scenario_ref if lobby else None, participants, total
