@@ -121,6 +121,7 @@ def test_routes_csrf_context_safe_table_url_and_dependency_failure(setup):
         response=client.get(route+'/context?lang=fr&limit=1')
         context=response.json()
         assert context['viewer_role']=='gm' and context['session']['name']=='Séance'
+        assert context['scenario_ref'] is None  # campagne sans partie lancée : aucun scénario à reprendre
         assert response.headers['Cache-Control']=='no-store'
         assert 'owner_sub' not in str(context)
         running=client.patch(route,json={'expected_version':2,'state':'running'},headers=h)
