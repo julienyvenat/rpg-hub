@@ -128,6 +128,14 @@ def test_launch_creates_everything_and_prepares_the_table(hub):
         # Scénario de la partie dans le contexte de session : l'IA de mémoire en tire les lieux prévus (mémoire, lot 1).
         context = client.get(f"/api/v1/sessions/{session_id.removeprefix('session/')}/context")
         assert context.status_code == 200 and context.json()['scenario_ref'] == 'codex:scenario/brumes'
+        # Séance suivante de la même campagne (mémoire, lot 6) : elle reprend le scénario de la partie, pour les scènes
+        # de la table et les lieux prévus de l'IA de mémoire.
+        campaign = game['campaign_id'].removeprefix('campaign/')
+        later = client.post(f'/api/v1/campaigns/{campaign}/sessions', headers=h, json={
+            'names': {'fr': 'Séance 2', 'en': None}, 'scheduled_at': '2026-12-08T19:00:00+01:00'})
+        assert later.status_code == 201, later.text
+        context = client.get(f"/api/v1/sessions/{later.json()['id'].removeprefix('session/')}/context")
+        assert context.status_code == 200 and context.json()['scenario_ref'] == 'codex:scenario/brumes'
 
 
 def test_player_joins_picks_a_pregen_and_host_starts(hub):
