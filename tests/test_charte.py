@@ -48,3 +48,9 @@ def test_hub_screens_use_the_charte():
     for old in ('#141923', '#1a202d', '#1c2331', '#d8b16b', '#e4bf7a', 'ui-sans-serif'):
         assert old not in css, old
     assert '#16161a' in (SOURCE.parent / 'index.html').read_text()
+
+
+def test_claude_authorization_page_uses_the_charte():
+    from rpg_hub.identity.claude_routes import PAGE
+    assert 'background:#16161a' in PAGE and '#d4af64' in PAGE
+    assert '#4b3f8f' not in PAGE and '#1d1b26' not in PAGE
