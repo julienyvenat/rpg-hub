@@ -18,7 +18,12 @@ import httpx
 import pytest
 from sqlmodel import Session, select
 
-sync_api = pytest.importorskip('playwright.sync_api')
+# Le job CI « parcours-390 » pose HUB_REQUIRE_PARCOURS=1 : sans Playwright ou sans bundle, le test échoue au lieu d'être ignoré.
+REQUIRED = os.environ.get('HUB_REQUIRE_PARCOURS') == '1'
+if REQUIRED:
+    from playwright import sync_api
+else:
+    sync_api = pytest.importorskip('playwright.sync_api')
 
 from rpg_hub.api.app import create_app  # noqa: E402
 from rpg_hub.config import Settings  # noqa: E402
@@ -36,7 +41,8 @@ LONG_CAMPAIGN = 'La Malédiction des Brumes Éternelles sur le Phare de Kerdonis
 LONG_GAME = "Le Dernier Soir avant la Marée d'Équinoxe — chapitre premier de la Complainte des Noyés"
 PLAYERS = ('gwendolyn-de-kerdonis-du-vieux-port', 'bartholomew-ironquill', 'claire')
 
-pytestmark = pytest.mark.skipif(not (DIST / 'index.html').exists(), reason='bundle frontend absent (npm run build)')
+pytestmark = pytest.mark.skipif(not REQUIRED and not (DIST / 'index.html').exists(),
+                                reason='bundle frontend absent (npm run build)')
 
 
 class Dependencies:
@@ -138,6 +144,12 @@ def test_player_screens_at_390px_are_readable_with_44px_targets_and_4_5_contrast
         if found:
             problems[name] = found
 
+    def tall(page, link, name):
+        # L'audit exempte les liens dans une phrase (WCAG 2.5.8) ; sur le parcours du joueur, on les veut à 44 px.
+        box = page.get_by_role('link', name=link).bounding_box()
+        if box['height'] < 44:
+            problems.setdefault(name, []).append(f'lien du parcours {link!r} : {box["height"]:.0f} px de haut')
+
     with closing(api(origin, 'hote')) as host_api:
         for name in (LONG_CAMPAIGN, 'Les Chroniques de la Forteresse Oubliée'):
             response = host_api.post('/api/v1/campaigns', json={'names': {'fr': name}, 'universe_ref': UNIVERSE,
@@ -151,6 +163,7 @@ def test_player_screens_at_390px_are_readable_with_44px_targets_and_4_5_contrast
             host.goto('/login')
             host.get_by_role('heading', name='Retrouvez votre table.').wait_for()
             audit(host, 'connexion')
+            tall(host, 'Créer un compte', 'connexion')
             host.get_by_label('Identifiant', exact=True).fill('hote')
             host.get_by_label('Mot de passe', exact=True).fill(PASSWORD)
             host.get_by_role('button', name='Se connecter', exact=True).click()
@@ -207,6 +220,7 @@ def test_player_screens_at_390px_are_readable_with_44px_targets_and_4_5_contrast
             player.get_by_text('Rejoindre la partie').wait_for()
             player.get_by_text('Prêt-à-jouer : Brunhild').wait_for()
             audit(player, 'rejoindre')
+            tall(player, 'Créer un nouveau personnage →', 'rejoindre')
             player.get_by_text('Prêt-à-jouer : Elarion').click()
             player.get_by_role('button', name='Je suis prêt').click()
             player.get_by_role('button', name='Mettre à jour').wait_for()

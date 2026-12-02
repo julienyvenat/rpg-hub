@@ -16,8 +16,8 @@ button.secondary:hover:enabled, .button.secondary:hover {background: var(--da-go
 .brand-mark {font-size: 1.4rem; color: var(--da-gold);}
 nav {display: flex; flex-wrap: wrap; align-items: center; gap: 1.1rem;}
 nav a {color: var(--da-text); font-size: .95rem; display: inline-flex; align-items: center; justify-content: center; min-height: var(--da-touch); min-width: var(--da-touch);}
-/* DA-7 : liens isolés (« ← Vos campagnes ») en zone tactile de 44 px ; les liens dans une phrase restent en ligne. */
-main > a, section > a:not(.card, .button) {display: inline-flex; align-items: center; min-height: var(--da-touch);}
+/* DA-7 : liens isolés (« ← Vos campagnes ») et liens du parcours joueur (.touch-link) en zone tactile de 44 px ; les autres liens dans une phrase restent en ligne. */
+main > a, section > a:not(.card, .button), .touch-link {display: inline-flex; align-items: center; min-height: var(--da-touch);}
 main {max-width: 1100px; margin: auto; padding: 2.8rem 1.25rem 4rem; min-height: 80vh;}
 h1, h2, h3 {line-height: 1.2; color: var(--da-text); font-family: var(--da-font-title); font-weight: 600; letter-spacing: .03em; margin: 0 0 1rem;}
 h1 {font-size: clamp(2rem, 5vw, 3.2rem);}

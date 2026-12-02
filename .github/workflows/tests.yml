@@ -53,4 +53,6 @@ jobs:
           python -m pip install --no-index --no-deps --force-reinstall vendor/rpg_kit-0.1.1-py3-none-any.whl
           python -m playwright install --with-deps chromium
       - name: Parcours à 390 px
+        env:
+          HUB_REQUIRE_PARCOURS: "1"
         run: python -m pytest -q -rfEs tests/test_da_lot1_browser.py
