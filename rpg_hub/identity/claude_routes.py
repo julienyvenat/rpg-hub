@@ -49,9 +49,10 @@ def oauth_error(code, status=400, description=None):
 
 PAGE = """<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title} · RPG Hub</title><style>body{{font-family:system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem;
-line-height:1.5;color:#1d1b26}}.panel{{border:1px solid #d6d2e0;border-radius:.75rem;padding:1.5rem}}button,a.button{{font:inherit;
-padding:.6rem 1.1rem;border-radius:.5rem;border:1px solid #4b3f8f;margin-right:.5rem;cursor:pointer}}button.primary{{background:#4b3f8f;
-color:#fff}}a.button{{display:inline-block;text-decoration:none;color:#4b3f8f}}small{{color:#5c5870}}</style></head>
+line-height:1.5;color:#ecebf1;background:#16161a}}.panel{{background:#1f1f25;border:1px solid #3a3944;border-radius:.75rem;padding:1.5rem}}
+button,a.button{{font:inherit;min-height:44px;padding:.6rem 1.1rem;border-radius:.5rem;border:1px solid #d4af64;margin-right:.5rem;cursor:pointer;
+background:transparent;color:#d4af64}}button.primary{{background:#d4af64;color:#16161a}}a.button{{display:inline-block;text-decoration:none}}
+a{{color:#d4af64}}small{{color:#a3a2ad}}:focus-visible{{outline:3px solid #e9c983;outline-offset:3px}}</style></head>
 <body><main class="panel">{body}</main></body></html>"""
 
 
