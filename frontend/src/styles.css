@@ -12,15 +12,18 @@ button:hover:enabled, .button:hover {background: var(--da-gold-strong); text-dec
 button.secondary:hover:enabled, .button.secondary:hover {background: var(--da-gold-soft);}
 :focus-visible {outline: 3px solid var(--da-gold-strong); outline-offset: 4px;}
 .site-header {display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; border-bottom: 1px solid var(--da-line); padding: 1.3rem max(1.25rem, calc((100% - 1100px) / 2)); background: var(--da-surface);}
-.brand {display: flex; gap: .65rem; align-items: center; white-space: nowrap; font: 600 1.3rem var(--da-font-title); letter-spacing: .06em; color: var(--da-text);}
+.brand {display: inline-flex; min-height: var(--da-touch); gap: .65rem; align-items: center; white-space: nowrap; font: 600 1.3rem var(--da-font-title); letter-spacing: .06em; color: var(--da-text);}
 .brand-mark {font-size: 1.4rem; color: var(--da-gold);}
 nav {display: flex; flex-wrap: wrap; align-items: center; gap: 1.1rem;}
-nav a {color: var(--da-text); font-size: .95rem;}
+nav a {color: var(--da-text); font-size: .95rem; display: inline-flex; align-items: center; justify-content: center; min-height: var(--da-touch); min-width: var(--da-touch);}
+/* DA-7 : liens isolés (« ← Vos campagnes ») et liens du parcours joueur (.touch-link) en zone tactile de 44 px ; les autres liens dans une phrase restent en ligne. */
+main > a, section > a:not(.card, .button), .touch-link {display: inline-flex; align-items: center; min-height: var(--da-touch);}
 main {max-width: 1100px; margin: auto; padding: 2.8rem 1.25rem 4rem; min-height: 80vh;}
 h1, h2, h3 {line-height: 1.2; color: var(--da-text); font-family: var(--da-font-title); font-weight: 600; letter-spacing: .03em; margin: 0 0 1rem;}
 h1 {font-size: clamp(2rem, 5vw, 3.2rem);}
 h2 {font-size: 1.35rem;}
 h3 {font-size: 1.5rem; margin-top: 1rem;}
+.panel > h2:not(:first-child) {margin-top: 2rem;}
 p {margin: .75rem 0 1.2rem; color: var(--da-muted); overflow-wrap: anywhere;}
 .page-heading {margin: 1.75rem 0 2.6rem;}
 .eyebrow {text-transform: uppercase; letter-spacing: .16em; font-size: .72rem; font-weight: 700; color: var(--da-gold);}
@@ -34,8 +37,8 @@ a.card:hover {border-color: var(--da-gold); text-decoration: none;}
 label {display: block; color: var(--da-text); font-size: .92rem; margin: 1rem 0;}
 input, select, textarea {display: block; width: 100%; min-width: 0; border: 1px solid #4a4955; background: var(--da-bg); border-radius: .5rem; color: var(--da-text); padding: .7rem; margin-top: .4rem; font: inherit;}
 textarea {resize: vertical;}
-.checkbox {display: flex; gap: .7rem; align-items: center;}
-.checkbox input {width: 1.2rem; margin: 0;}
+.checkbox, .check {display: flex; gap: .7rem; align-items: center; min-height: var(--da-touch);}
+.checkbox input, .check input {width: 1.2rem; height: 1.2rem; margin: 0; flex-shrink: 0;}
 .badge {display: inline-block; background: var(--da-gold-soft); border: 1px solid var(--da-gold); color: var(--da-gold); border-radius: 2rem; padding: .2rem .7rem; font-size: .78rem;}
 .notice {background: var(--da-surface-2); border: 1px solid var(--da-line); border-radius: .5rem; padding: .8rem;}
 .error {background: var(--da-surface-2); border-color: var(--da-danger); color: var(--da-danger);}
@@ -50,7 +53,7 @@ small {display: block; color: var(--da-muted); font-size: .78rem;}
 pre {max-width: 100%; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; padding: .8rem; background: var(--da-bg); border-radius: .4rem;}
 summary {cursor: pointer; color: var(--da-gold);}
 footer {text-align: center; border-top: 1px solid var(--da-line); padding: 1.5rem; color: var(--da-muted); font-size: .8rem;}
-@media (max-width: 650px) {.site-header {align-items: start; flex-direction: column; gap: .8rem; padding: 1rem;} nav {gap: .8rem;} nav button {padding: .4rem .7rem; font-size: .85rem;} main {padding: 1.6rem 1rem 3rem;} .panel, .card {padding: 1.2rem;} .auth {margin: 1rem auto;} .page-heading {margin-top: 1.2rem;} .member {flex-wrap: wrap;}}
+@media (max-width: 650px) {.site-header {align-items: start; flex-direction: column; gap: .8rem; padding: 1rem;} nav {gap: 0 .8rem;} nav button {padding: .4rem .7rem; font-size: .85rem;} main {padding: 1.6rem 1rem 3rem;} .panel, .card {padding: 1.2rem;} .auth {margin: 1rem auto;} .page-heading {margin-top: 1.2rem;} .member {flex-wrap: wrap;}}
 .steps {display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; margin: 1rem 0 0;}
 .steps li {border: 1px solid var(--da-line); border-radius: 2rem; padding: .2rem .8rem; font-size: .85rem; color: var(--da-muted);}
 .steps li.done {border-color: var(--da-move); color: var(--da-move);}
