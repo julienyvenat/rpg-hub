@@ -89,3 +89,16 @@ it('joins through the link then picks a pregen and private audio on one screen',
   await waitFor(() => expect(calls.some(c => c.options?.method === 'PUT')).toBe(true));
   expect(JSON.parse(String(calls.find(c => c.options?.method === 'PUT')?.options?.body))).toEqual({character_ref: null, pregen: 'guerriere-naine', private_audio: true});
 });
+it('warns the host anonymously when a scenario theme crosses a player line, and checks again', async () => {
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111');
+  let check = {status: 'checked', warnings: [{theme: 'torture', label: 'Torture'}], complete: true};
+  const calls = stub(path => path.endsWith('/limits-check') ? JSON.stringify(check) : path.includes('/games/1111') ? lobby() : undefined);
+  render(<App/>);
+  expect(await screen.findByText('Un joueur a une ligne sur ce thème :')).toBeVisible();
+  expect(screen.getByText('Torture')).toBeVisible();
+  expect(screen.getByText(/Vous ne saurez pas de qui elle vient/)).toBeVisible();
+  check = {status: 'unavailable', warnings: [], complete: false};
+  fireEvent.click(screen.getByRole('button', {name: 'Vérifier de nouveau'}));
+  expect(await screen.findByText(/n'a pas pu être fait/)).toBeVisible();
+  expect(calls.filter(c => c.path.endsWith('/limits-check')).length).toBe(2);
+});

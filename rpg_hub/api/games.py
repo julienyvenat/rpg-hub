@@ -99,6 +99,11 @@ def register_games(app, accounts, settings, Input, platform=None):
         games.refresh(actor, session_ref(ident), request.state.request_id)
         return links(games.lobby(actor, session_ref(ident)))
 
+    @app.get('/api/v1/games/{ident}/limits-check')
+    def limits_check(ident: UUID, request: Request, actor=Depends(scoped('hub:read'))):
+        """Avertissement anonyme à l'hôte (garde-fous GF-6) : thèmes du scénario qui heurtent la ligne d'un joueur."""
+        return games.limits_check(actor, session_ref(ident), request.state.request_id)
+
     @app.post('/api/v1/games/{ident}/start')
     def start(ident: UUID, request: Request, actor=Depends(scoped('hub:state', True))):
         games.start(actor, session_ref(ident), request.state.request_id)

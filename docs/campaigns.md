@@ -69,3 +69,12 @@ Le MJ IA (service gm-agents alloué MJ) lit `GET /api/v1/campaigns/{id}/limits/t
 `get_table_limits` : les limites de tous les membres actifs, regroupées sans nom ni compte, une ligne l'emportant
 sur un voile du même thème. Table `playerlimits` (migration 0010) ; les journaux ne portent ni thème, ni texte, ni
 joueur.
+
+**Avertissement au lancement (GF-6, GF-7).** Dans le salon « Lancer une partie », l'hôte lit
+`GET /api/v1/games/{id}/limits-check` : le hub demande à gm-agents (`POST /api/v1/campaigns/{id}/launch-check`, jeton
+utilisateur frais `gm-agents:read`) quels thèmes sensibles du scénario, encore traités normalement, heurtent la ligne
+d'un joueur, y compris une ligne en texte libre jugée par un petit modèle. Réponse : `status` (`checked`,
+`unavailable`, `no_scenario`), `warnings` (thème et libellé seulement : « Un joueur a une ligne sur ce thème ») et
+`complete` (le contrôle a tout vérifié). Jamais un nom, un compte ou un texte libre ; gm-agents en panne ou trop lent
+(15 s) : `unavailable`, et la partie peut quand même commencer. L'hôte adapte le scénario dans le Studio (voile ou
+retrait du thème) ou en choisit un autre, puis « Vérifier de nouveau ».

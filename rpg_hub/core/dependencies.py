@@ -79,6 +79,28 @@ class Dependencies:
         except Exception:
             raise AccountError('dependency_unavailable',503) from None
 
+    def launch_check(self,campaign_id,scenario_ref,lang,actor,request_id):
+        """Garde-fous GF-6 : contrôle des limites de la table au lancement, demandé à gm-agents au nom de l'hôte (jeton de
+        lecture frais). Seuls les thèmes reviennent, jamais un joueur ni un texte libre."""
+        with Session(self.issuer.accounts.engine) as session:
+            self.issuer.accounts.transaction(session)
+            user=session.get(User,actor['sub'])
+            if actor['token_use']!='user' or user is None or not user.active:
+                raise AccountError('forbidden',403)
+            token=self.issuer.sign(session,subject=user.id,use='user',audience='rpg-gm-agents',scopes=['gm-agents:read'],
+                roles=[user.global_role],campaigns=self.issuer.membership(session,user))['access_token']
+        try:
+            # Le petit modèle oui/non peut prendre quelques secondes ; au-delà, le salon affiche « indisponible ».
+            with httpx.Client(timeout=15,follow_redirects=False,trust_env=False,transport=self.transport) as client:
+                response=client.post(self.origins['gm-agents']+'/api/v1/campaigns/'+campaign_id.removeprefix('campaign/')+'/launch-check',
+                    headers={'Authorization':'Bearer '+token,'X-Request-ID':request_id,'Accept':'application/json'},
+                    json={'scenario_ref':scenario_ref,'lang':lang})
+                response.raise_for_status()
+                if len(response.content)>64*1024:raise ValueError()
+                return response.json()
+        except Exception:
+            raise AccountError('dependency_unavailable',503) from None
+
     def universe(self,universe_ref,edition_id,actor,request_id):
         if not re.fullmatch(r'codex:universe/[a-z0-9]+(?:[_-][a-z0-9]+)*',universe_ref) or not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*',edition_id):
             raise AccountError('invalid_reference',422)

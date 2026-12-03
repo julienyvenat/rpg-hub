@@ -12,6 +12,7 @@ from sqlmodel import Field, Session, SQLModel, select
 
 from .accounts import AccountError, User, now, utc
 from .campaigns import Campaign, Membership
+from .limits import THEMES
 from .sessions import GameSession, SessionParticipant
 
 PRESENCE = timedelta(seconds=90)
@@ -140,6 +141,25 @@ class Games:
         if game.state == 'open':
             self.sessions.update(actor, session_id, game.version, state='running')
         return self.prepare(actor, session_id, request_id)
+
+    def limits_check(self, actor, session_id, request_id):
+        """Garde-fous GF-6 : l'hôte apprend quels thèmes du scénario heurtent la ligne d'un joueur, sans savoir de qui.
+        Le contrôle est fait par gm-agents ; en panne, le salon le dit et le lancement continue."""
+        with Session(self.accounts.engine) as db:
+            _, campaign, lobby = self.host(db, actor, session_id)
+        if not lobby.scenario_ref:
+            return {'status': 'no_scenario', 'warnings': [], 'complete': True}
+        try:
+            data = self.dependencies.launch_check(campaign.id, lobby.scenario_ref, lobby.lang, actor, request_id)
+            warnings = [w['theme'] for w in data['warnings'] if isinstance(w, dict)]
+            status, free_text = data['status'], data.get('free_text')
+        except Exception:
+            return {'status': 'unavailable', 'warnings': [], 'complete': False}
+        lang = lobby.lang if lobby.lang in ('en', 'fr') else 'en'
+        return {'status': status if status in ('checked', 'unavailable') else 'unavailable',
+                'warnings': [{'theme': t, 'label': THEMES[t][lang]} for t in THEMES if t in warnings],
+                # Sans dire s'il existe des limites en texte libre : seulement si le contrôle a pu tout vérifier.
+                'complete': status == 'checked' and free_text in ('none', 'checked')}
 
     def players(self, db, campaign, lobby):
         current = now()

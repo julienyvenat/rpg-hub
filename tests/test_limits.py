@@ -153,3 +153,67 @@ def test_no_route_or_log_associates_a_limit_with_a_player_by_role(setup, caplog)
                 assert SECRET not in response.text and 'torture' not in response.text
     logged = ' '.join(repr(record.__dict__) for record in caplog.records)
     assert SECRET not in logged and 'torture' not in logged and alice['sub'] not in logged
+
+
+def test_host_is_warned_anonymously_in_the_lobby_when_a_theme_crosses_a_line(tmp_path):
+    """§13 : un scénario avec un thème sur la ligne d'un joueur déclenche l'avertissement anonyme au lancement ; le
+    hub relaie le contrôle de gm-agents au seul hôte, avec le thème seul, et ne bloque jamais le lancement."""
+    import test_games
+    hub = test_games.hub.__wrapped__(tmp_path)
+    app, platform = next(hub)
+    calls = []
+
+    class Checker(test_games.Dependencies):
+        result = {'status': 'checked', 'warnings': [{'theme': 'torture'}, {'theme': 'inconnu'}], 'free_text': 'checked'}
+
+        def launch_check(self, campaign_id, scenario_ref, lang, actor, request_id):
+            calls.append((campaign_id, scenario_ref, lang, actor['sub']))
+            if isinstance(self.result, Exception):
+                raise self.result
+            return self.result
+
+    app.state.games.dependencies = checker = Checker()
+    with TestClient(app, base_url=ORIGIN) as client:
+        game = test_games.launch(client, test_games.login(client, 'hote'))
+        path = '/api/v1/games/'+game['session_id'].split('/')[1]+'/limits-check'
+        warned = client.get(path)
+        assert warned.status_code == 200 and warned.json() == {
+            'status': 'checked', 'warnings': [{'theme': 'torture', 'label': 'Torture'}], 'complete': True}
+        assert calls == [(game['campaign_id'], 'codex:scenario/brumes', 'fr', calls[0][3])]
+        checker.result = RuntimeError('gm-agents down')
+        assert client.get(path).json() == {'status': 'unavailable', 'warnings': [], 'complete': False}
+        client.cookies.clear()
+        test_games.login(client, 'alice')
+        assert client.get(path).status_code == 404  # un joueur ne voit pas le contrôle de l'hôte
+        client.cookies.clear()
+        free = test_games.launch(client, test_games.login(client, 'hote'), scenario=None)
+        assert client.get('/api/v1/games/'+free['session_id'].split('/')[1]+'/limits-check').json() == {
+            'status': 'no_scenario', 'warnings': [], 'complete': True}
+    next(hub, None)
+
+
+def test_launch_check_reaches_gm_agents_as_the_host_with_a_read_token(tmp_path):
+    import httpx
+    from test_campaign_model import world
+    from rpg_hub.identity.claims import verify_token
+    fixture = world.__wrapped__(tmp_path)
+    app, client, user, campaign, _ = next(fixture)
+    seen = []
+
+    def upstream(request):
+        seen.append(request)
+        claims = verify_token(request.headers['Authorization'].removeprefix('Bearer '), app.state.issuer.jwks(),
+                              issuer=ORIGIN, audience='rpg-gm-agents')
+        assert claims['sub'] == user.id and claims['scope'] == ['gm-agents:read']
+        assert request.method == 'POST' and request.url.path == '/api/v1/campaigns/'+campaign.id.split('/')[1]+'/launch-check'
+        assert request.content and b'codex:scenario/brumes' in request.content
+        return httpx.Response(200, json={'status': 'checked', 'warnings': [{'theme': 'gore'}], 'free_text': 'none'})
+
+    app.state.dependencies.transport = httpx.MockTransport(upstream)
+    actor = {'sub': user.id, 'token_use': 'user'}
+    assert app.state.dependencies.launch_check(campaign.id, 'codex:scenario/brumes', 'fr', actor, 'rid')['warnings'] == [
+        {'theme': 'gore'}]
+    app.state.dependencies.transport = httpx.MockTransport(lambda request: httpx.Response(500))
+    with pytest.raises(AccountError):
+        app.state.dependencies.launch_check(campaign.id, 'codex:scenario/brumes', 'fr', actor, 'rid')
+    next(fixture, None)
