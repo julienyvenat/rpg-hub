@@ -50,11 +50,13 @@ class ProviderCredential(SQLModel, table=True):
 
 
 class ProviderConsent(SQLModel, table=True):
-    """Accord d'un membre désigné : demandé, accepté (pour la partie ou toute la campagne), refusé ou retiré."""
+    """Accord d'un membre désigné : demandé, accepté (pour la séance ou toute la campagne), refusé ou retiré ; il porte
+    sur des termes précis, la liste des [façon, modèle] pour lesquels ce membre est désigné."""
     id: str = Field(default_factory=lambda: 'provider-consent/' + str(uuid4()), primary_key=True)
     user_id: str = Field(foreign_key='user.id', index=True)
     campaign_id: str = Field(foreign_key='campaign.id', index=True)
-    session_id: str = Field(foreign_key='gamesession.id', index=True)
+    session_id: str | None = Field(default=None, foreign_key='gamesession.id', index=True)
+    terms: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     scope: str = 'game'
     status: str = 'requested'
     requested_by: str = Field(foreign_key='user.id')
@@ -62,10 +64,10 @@ class ProviderConsent(SQLModel, table=True):
     responded_at: datetime | None = None
 
 
-class GameAiConfig(SQLModel, table=True):
-    """Configuration de la partie : façon de faire tourner le MJ IA, modèle, fournisseur principal, ordre de relève."""
-    session_id: str = Field(foreign_key='gamesession.id', primary_key=True)
-    campaign_id: str = Field(foreign_key='campaign.id', index=True)
+class CampaignAiConfig(SQLModel, table=True):
+    """Configuration de la partie (toutes les séances de la campagne) : façon de faire tourner le MJ IA, modèle,
+    fournisseur principal, ordre de relève ; modifiable tant qu'aucune séance n'est en cours."""
+    campaign_id: str = Field(foreign_key='campaign.id', primary_key=True)
     mode: str
     model: str | None = None
     provider_id: str = Field(foreign_key='user.id')
@@ -110,7 +112,16 @@ def check_key(kind, key, transport=None):
                     return 'unavailable'
                 data = response.json().get('data') or {}
                 remaining = data.get('limit_remaining')
-                return 'no_credit' if isinstance(remaining, (int, float)) and remaining <= 0 else 'valid'
+                if isinstance(remaining, (int, float)) and remaining <= 0:
+                    return 'no_credit'
+                # Une clé sans limite propre dépend du solde du compte ; réponse illisible : on ne conclut pas.
+                credits = client.get('https://openrouter.ai/api/v1/credits', headers={'Authorization': 'Bearer ' + key})
+                if credits.status_code == 200:
+                    data = credits.json().get('data') or {}
+                    total, used = data.get('total_credits'), data.get('total_usage')
+                    if isinstance(total, (int, float)) and isinstance(used, (int, float)) and total - used <= 0:
+                        return 'no_credit'
+                return 'valid'
             # Claude API : un seul jeton de sortie sur le plus petit modèle (une fraction de centime).
             response = client.post('https://api.anthropic.com/v1/messages', headers={
                 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
@@ -203,22 +214,55 @@ class Providers:
             return self.view(row)
 
     # ---- Désignation et accords (lot 1) ----
+    # La configuration vaut pour la campagne (toutes ses séances) ; un accord porte sur une séance ou sur toute la
+    # campagne, et toujours sur la façon et le modèle acceptés (« termes ») : les changer redemande l'accord.
     @staticmethod
-    def consented(db, user_id, session_id, campaign_id):
+    def chain(config):
+        return [{'user_id': config.provider_id, 'mode': config.mode, 'model': config.model}] + [
+            {'user_id': i['user_id'], 'mode': i['mode'], 'model': i.get('model')} for i in config.fallback]
+
+    def terms(self, config, user_id):
+        return sorted({(i['mode'], i['model'] or '') for i in self.chain(config) if i['user_id'] == user_id})
+
+    @staticmethod
+    def same_terms(row, terms):
+        return sorted(tuple(t) for t in (row.terms or [])) == terms
+
+    def consented(self, db, user_id, session_id, config):
+        terms = self.terms(config, user_id)
         rows = db.exec(select(ProviderConsent).where(ProviderConsent.user_id == user_id,
                                                      ProviderConsent.status == 'accepted',
-                                                     ProviderConsent.campaign_id == campaign_id)).all()
-        return any(row.session_id == session_id or row.scope == 'campaign' for row in rows)
+                                                     ProviderConsent.campaign_id == config.campaign_id)).all()
+        return bool(terms) and any((row.scope == 'campaign' or row.session_id is not None and row.session_id == session_id)
+                                   and self.same_terms(row, terms) for row in rows)
 
     @staticmethod
     def has_provider(db, user_id, mode):
         row = db.get(ProviderCredential, (user_id, mode))
         return row is not None and (mode == 'claude_subscription' or bool(row.ciphertext))
 
-    def configure(self, db, actor, game, campaign, *, mode, model, provider_id=None, fallback=()):
-        """L'hôte choisit la façon, le modèle, le membre fournisseur (lui-même par défaut, FIP-11) et la relève."""
-        if game.state != 'open':
-            raise AccountError('ai_config_locked', 409)  # FIP-2 : en partie, seule la relève change le fournisseur
+    @staticmethod
+    def active_member(db, campaign_id, user_id):
+        member, user = db.get(Membership, (campaign_id, user_id)), db.get(User, user_id)
+        return member is not None and member.active and user is not None and user.active
+
+    @staticmethod
+    def next_session(db, campaign_id):
+        """La séance pour laquelle on demande l'accord : la prochaine non close (ouverte ou planifiée)."""
+        from .sessions import GameSession
+        rows = db.exec(select(GameSession).where(GameSession.campaign_id == campaign_id,
+                                                 GameSession.state.in_(['open', 'planned']))).all()
+        return min(rows, key=lambda g: (g.state != 'open', g.scheduled_at), default=None)
+
+    def configure(self, db, actor, campaign, *, mode, model, provider_id=None, fallback=()):
+        """L'hôte choisit la façon, le modèle, le membre fournisseur (lui-même par défaut, FIP-11) et la relève ;
+        entre deux séances seulement (FIP-2) : en partie, seule la relève change le fournisseur."""
+        from .sessions import GameSession
+        if actor['token_use'] != 'user':
+            raise AccountError('forbidden', 403)
+        if db.exec(select(GameSession).where(GameSession.campaign_id == campaign.id,
+                                             GameSession.state == 'running')).first() is not None:
+            raise AccountError('ai_config_locked', 409)
         provider_id = provider_id or actor['sub']
         chain = [{'user_id': provider_id, 'mode': mode, 'model': model}] + [dict(item) for item in fallback]
         if len(chain) > MAX_FALLBACK + 1:
@@ -226,34 +270,63 @@ class Providers:
         seen = set()
         for item in chain:
             self.check_choice(item['mode'], item['model'])
-            key = (item['user_id'], item['mode'])
-            if key in seen:
-                raise AccountError('invalid_ai_config', 422)
-            seen.add(key)
-            if item['user_id'] != actor['sub']:
-                member = db.get(Membership, (campaign.id, item['user_id']))
-                user = db.get(User, item['user_id'])
-                if member is None or not member.active or user is None or not user.active:
-                    raise AccountError('invalid_provider_member', 422)
-        config = db.get(GameAiConfig, game.id) or GameAiConfig(session_id=game.id, campaign_id=campaign.id,
-                                                               mode=mode, provider_id=provider_id, updated_at=now())
+            if (item['user_id'], item['mode']) in seen or not self.active_member(db, campaign.id, item['user_id']):
+                raise AccountError('invalid_ai_config' if (item['user_id'], item['mode']) in seen
+                                   else 'invalid_provider_member', 422)
+            seen.add((item['user_id'], item['mode']))
+        config = db.get(CampaignAiConfig, campaign.id) or CampaignAiConfig(
+            campaign_id=campaign.id, mode=mode, provider_id=provider_id, updated_at=now())
         config.mode, config.model, config.provider_id = mode, model, provider_id
         config.fallback, config.updated_at = chain[1:], now()
         db.add(config)
-        # FIP-12 : une demande par membre désigné qui n'a pas déjà accepté (partie ou campagne) ni refusé cette partie.
-        for user_id in dict.fromkeys(item['user_id'] for item in chain):
-            if self.consented(db, user_id, game.id, campaign.id):
+        db.flush()
+        self.ensure_requests(db, config, self.next_session(db, campaign.id), actor['sub'])
+        return config
+
+    def ensure_requests(self, db, config, game, requested_by):
+        """FIP-12 : une demande à chaque membre désigné qui n'a pas d'accord valable pour cette séance et ces termes.
+        Un refus sur les mêmes termes reste un refus ; de nouveaux termes sont une nouvelle demande."""
+        session_id = game.id if game is not None else None
+        for user_id in dict.fromkeys(item['user_id'] for item in self.chain(config)):
+            terms = self.terms(config, user_id)
+            if self.consented(db, user_id, session_id, config):
                 continue
             row = db.exec(select(ProviderConsent).where(ProviderConsent.user_id == user_id,
-                                                        ProviderConsent.session_id == game.id)).first()
+                                                        ProviderConsent.campaign_id == config.campaign_id,
+                                                        ProviderConsent.session_id == session_id)).first()
             if row is None:
-                db.add(ProviderConsent(user_id=user_id, campaign_id=campaign.id, session_id=game.id,
-                                       requested_by=actor['sub'], requested_at=now()))
-            elif row.status in ('refused', 'withdrawn'):
-                # Une nouvelle désignation par l'hôte est une nouvelle demande ; le membre reste libre de refuser.
-                row.status, row.scope, row.requested_at, row.responded_at = 'requested', 'game', now(), None
+                db.add(ProviderConsent(user_id=user_id, campaign_id=config.campaign_id, session_id=session_id,
+                                       terms=[list(t) for t in terms], requested_by=requested_by, requested_at=now()))
+            elif not self.same_terms(row, terms):
+                row.status, row.scope, row.terms = 'requested', 'game', [list(t) for t in terms]
+                row.requested_by, row.requested_at, row.responded_at = requested_by, now(), None
                 db.add(row)
-        return config
+
+    def guard_start(self, db, game, campaign):
+        """Pas de démarrage en MJ IA tant que le fournisseur principal n'a pas accepté (FIP-12), par toute voie."""
+        if campaign.gm_type != 'ai':
+            return
+        config = db.get(CampaignAiConfig, campaign.id)
+        if config is None or self.ready(db, game, config):
+            return
+        self.ensure_requests(db, config, game, campaign.owner_id)
+        db.commit()  # les demandes restent, même si le démarrage est refusé
+        raise AccountError('ai_provider_pending', 409)
+
+    def session_planned(self, game):
+        """Nouvelle séance d'une campagne MJ IA : les accords limités à une séance sont redemandés tout de suite."""
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            config = db.get(CampaignAiConfig, game.campaign_id)
+            if config is not None:
+                from .campaigns import Campaign
+                self.ensure_requests(db, config, game, db.get(Campaign, game.campaign_id).owner_id)
+                db.commit()
+
+    def ready(self, db, game, config):
+        return (self.consented(db, config.provider_id, game.id, config)
+                and self.has_provider(db, config.provider_id, config.mode)
+                and self.active_member(db, config.campaign_id, config.provider_id))
 
     @staticmethod
     def check_choice(mode, model):
@@ -265,52 +338,70 @@ class Providers:
         elif model not in {item['id'] for item in MODELS[mode]}:
             raise AccountError('invalid_ai_config', 422)
 
-    def status(self, db, user_id, game, campaign_id):
-        if self.consented(db, user_id, game.id, campaign_id):
+    def status(self, db, user_id, session_id, config):
+        if self.consented(db, user_id, session_id, config):
             return 'accepted'
         row = db.exec(select(ProviderConsent).where(ProviderConsent.user_id == user_id,
-                                                    ProviderConsent.session_id == game.id)).first()
-        return row.status if row else 'requested'
+                                                    ProviderConsent.campaign_id == config.campaign_id,
+                                                    ProviderConsent.session_id == session_id)).first()
+        return row.status if row and row.status != 'accepted' else 'requested'
 
-    def game_view(self, db, game):
-        """Ce que voit l'hôte (FIP-1, FIP-23) : qui fournit, son accord, qui n'a pas répondu ; aucun montant."""
-        config = db.get(GameAiConfig, game.id)
+    def campaign_view(self, db, campaign, game=None):
+        """Ce que voit l'hôte (FIP-1, FIP-23) pour une séance (par défaut la prochaine) : qui fournit, son accord, qui
+        n'a pas répondu, les membres désignables ; aucun montant."""
+        from .sessions import GameSession
+        config = db.get(CampaignAiConfig, campaign.id)
         if config is None:
             return None
+        game = game or self.next_session(db, campaign.id)
+        session_id = game.id if game is not None else None
 
-        def entry(user_id, mode, model):
-            user = db.get(User, user_id)
-            return {'user_id': user_id, 'username': user.username if user else None, 'mode': mode, 'model': model,
-                    'consent': self.status(db, user_id, game, config.campaign_id),
-                    'ready': self.has_provider(db, user_id, mode)}
-        provider = entry(config.provider_id, config.mode, config.model)
-        fallback = [entry(item['user_id'], item['mode'], item.get('model')) for item in config.fallback]
+        def entry(item):
+            user = db.get(User, item['user_id'])
+            return {'user_id': item['user_id'], 'username': user.username if user else None, 'mode': item['mode'],
+                    'model': item['model'], 'consent': self.status(db, item['user_id'], session_id, config),
+                    'ready': self.has_provider(db, item['user_id'], item['mode'])
+                             and self.active_member(db, campaign.id, item['user_id'])}
+        provider, *fallback = [entry(item) for item in self.chain(config)]
         pending = list(dict.fromkeys(e['username'] for e in [provider] + fallback if e['consent'] == 'requested'))
+        members = db.exec(select(Membership, User).join(User, User.id == Membership.user_id).where(
+            Membership.campaign_id == campaign.id, Membership.active == True, User.active == True)).all()  # noqa: E712
+        running = db.exec(select(GameSession).where(GameSession.campaign_id == campaign.id,
+                                                    GameSession.state == 'running')).first()
         return {'mode': config.mode, 'model': config.model, 'provider': provider, 'fallback': fallback,
-                'pending': pending, 'ready': provider['consent'] == 'accepted' and provider['ready']}
+                'pending': pending, 'session_id': session_id, 'editable': running is None,
+                'ready': game is not None and provider['consent'] == 'accepted' and provider['ready'],
+                'members': [{'user_id': u.id, 'username': u.username} for _, u in members]}
+
+    def game_view(self, db, game, campaign):
+        """Le salon d'une séance close montre la prochaine séance de la campagne."""
+        return self.campaign_view(db, campaign, game if game.state != 'closed' else None)
 
     def requests(self, user):
         from .sessions import GameSession
+        from .campaigns import Campaign
         with Session(self.accounts.engine) as db:
             rows = db.exec(select(ProviderConsent).where(ProviderConsent.user_id == user.id)
                            .order_by(ProviderConsent.requested_at.desc())).all()
             items = []
             for row in rows:
-                game, host = db.get(GameSession, row.session_id), db.get(User, row.requested_by)
-                config = db.get(GameAiConfig, row.session_id)
-                modes = [] if config is None else [i['mode'] for i in
-                                                   [{'user_id': config.provider_id, 'mode': config.mode}] + config.fallback
-                                                   if i['user_id'] == user.id]
+                game = db.get(GameSession, row.session_id) if row.session_id else None
+                campaign, host = db.get(Campaign, row.campaign_id), db.get(User, row.requested_by)
+                modes = [t[0] for t in row.terms or []]
+                names = (game or campaign).names if (game or campaign) else {}
                 items.append({'id': row.id, 'status': row.status, 'scope': row.scope, 'session_id': row.session_id,
                               'campaign_id': row.campaign_id, 'host': host.username if host else None,
-                              'name': (game.names.get('fr') or game.names.get('en')) if game else None,
+                              'name': names.get('fr') or names.get('en'),
+                              'terms': [{'mode': t[0], 'model': t[1] or None} for t in row.terms or []],
                               'modes': modes, 'missing': [m for m in modes if not self.has_provider(db, user.id, m)],
+                              'closed': game is not None and game.state == 'closed',
                               'requested_at': utc(row.requested_at),
                               'responded_at': utc(row.responded_at) if row.responded_at else None})
             return {'items': items, 'pending': sum(1 for item in items if item['status'] == 'requested')}
 
     def respond(self, user, ident, decision, scope='game'):
-        """Accepter (partie ou campagne, FIP-13), refuser, ou retirer son accord à tout moment (FIP-14)."""
+        """Accepter (séance ou campagne, FIP-13), refuser, ou retirer son accord à tout moment (FIP-14)."""
+        from .sessions import GameSession
         with Session(self.accounts.engine) as db:
             self.accounts.transaction(db)
             row = db.get(ProviderConsent, ident)
@@ -321,11 +412,10 @@ class Providers:
             if row.status not in allowed:
                 raise AccountError('invalid_transition', 409)
             if decision == 'accept':
-                config = db.get(GameAiConfig, row.session_id)
-                modes = [] if config is None else [i['mode'] for i in
-                                                   [{'user_id': config.provider_id, 'mode': config.mode}] + config.fallback
-                                                   if i['user_id'] == user.id]
-                if any(not self.has_provider(db, user.id, mode) for mode in modes):
+                game = db.get(GameSession, row.session_id) if row.session_id else None
+                if scope == 'game' and game is None or game is not None and game.state == 'closed':
+                    raise AccountError('invalid_transition', 409)  # demande périmée ou sans séance
+                if any(not self.has_provider(db, user.id, t[0]) for t in row.terms or []):
                     raise AccountError('provider_missing', 409)  # enregistrer d'abord la clé ou l'abonnement
                 row.status, row.scope = 'accepted', scope
             else:
@@ -351,11 +441,11 @@ class Providers:
                     raise AccountError('forbidden', 403)
             else:
                 game = db.get(GameSession, session_id) if session_id else None
-                config = db.get(GameAiConfig, session_id) if session_id else None
-                chain = [] if config is None else [{'user_id': config.provider_id, 'mode': config.mode}] + config.fallback
-                if (caller != 'service/gm-agents' or game is None or game.state == 'closed'
-                        or not any(i['user_id'] == user_id and i['mode'] == kind for i in chain)
-                        or not self.consented(db, user_id, game.id, game.campaign_id)):
+                config = db.get(CampaignAiConfig, game.campaign_id) if game else None
+                if (caller != 'service/gm-agents' or config is None or game.state == 'closed'
+                        or not any(i['user_id'] == user_id and i['mode'] == kind for i in self.chain(config))
+                        or not self.active_member(db, game.campaign_id, user_id)
+                        or not self.consented(db, user_id, game.id, config)):
                     raise AccountError('forbidden', 403)  # FIP-12 : jamais sans accord accepté
             return {'user_id': user_id, 'kind': kind, 'ciphertext': row.ciphertext, 'last4': row.last4}
 
@@ -374,10 +464,7 @@ class Providers:
                     continue
                 row = db.get(ProviderCredential, (user.id, 'openrouter'))
                 if row is not None and row.ciphertext:
-                    report['kept'] += 1  # une clé saisie dans le hub l'emporte
-                    if item.get('media'):
-                        row.media = True
-                        db.add(row)
+                    report['kept'] += 1  # une clé saisie dans le hub l'emporte, sans changer son usage pour les médias
                     continue
                 row = row or ProviderCredential(user_id=user.id, kind='openrouter', created_at=now(), updated_at=now())
                 row.ciphertext, row.last4 = item['ciphertext'], key[-4:]

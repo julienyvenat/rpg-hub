@@ -26,7 +26,7 @@ lu par `rpg_kit.secrets`), puis **jamais renvoyée** : réponses, erreurs de val
 clé de membre. Sans clé maître, la page s'affiche avec `keys_enabled: false` et l'enregistrement répond 503
 `provider_keys_disabled`.
 
-« Tester » fait un appel minimal : OpenRouter `GET /api/v1/key` (gratuit, `limit_remaining <= 0` ou 402 = crédit
+« Tester » fait un appel minimal : OpenRouter `GET /api/v1/key` (gratuit, `limit_remaining <= 0`, 402, ou solde du compte `GET /api/v1/credits` à zéro = crédit
 épuisé) ; Claude API `POST /v1/messages` avec 1 jeton de sortie sur `claude-haiku-5-5` (400 « credit balance » ou 402 =
 crédit épuisé). 401/403 = clé refusée ; autre réponse ou réseau = indisponible.
 
@@ -37,19 +37,24 @@ crédit épuisé). 401/403 = clé refusée ; autre réponse ou réseau = indispo
 avec le coût estimé d'une séance (FIP-5 ; `null` pour l'abonnement). Le fournisseur est l'hôte lui-même par défaut (FIP-11)
 et son accord lui est demandé comme à tout membre désigné.
 
-Entre deux séances (salon ouvert, FIP-2), l'hôte change la façon, le modèle, le membre fournisseur (lui-même ou un joueur
-de la campagne) et jusqu'à 4 relèves ordonnées : `PUT /api/v1/games/{id}/ai`
-`{mode, model, provider_id?, fallback: [{user_id, mode, model}]}`. En partie (`running`), 409 `ai_config_locked`.
+La configuration (table `campaignaiconfig`) vaut pour **toutes les séances de la campagne**. Entre deux séances (aucune
+séance `running`, FIP-2), l'hôte change depuis le salon la façon, le modèle, le membre fournisseur (lui-même ou un membre
+actif de la campagne) et jusqu'à 4 relèves ordonnées : `PUT /api/v1/games/{id}/ai`
+`{mode, model, provider_id?, fallback: [{user_id, mode, model}]}`. Séance en cours : 409 `ai_config_locked`.
 
-Chaque membre désigné qui n'a pas déjà accepté reçoit une **demande** (FIP-12) : badge « Fournisseurs d'IA » dans la
-navigation et liste sur la page. `GET /api/v1/me/ai-requests`, puis `POST /api/v1/me/ai-requests/{id}`
+Un accord porte sur des **termes** : la liste des [façon, modèle] pour lesquels le membre est désigné. Changer la façon
+ou le modèle d'un membre lui redemande son accord ; l'ancien ne sert plus. Chaque membre désigné sans accord valable pour
+la prochaine séance (ouverte, sinon planifiée) et ces termes reçoit une **demande** (FIP-12) ; planifier une nouvelle
+séance redemande les accords limités à une séance. Badge « Fournisseurs d'IA » dans la navigation et liste sur la page. `GET /api/v1/me/ai-requests`, puis `POST /api/v1/me/ai-requests/{id}`
 `{decision: accept|refuse|withdraw, scope: game|campaign}` : accepter pour la partie ou toute la campagne (FIP-13),
 refuser, ou retirer son accord à tout moment (FIP-14). Accepter exige d'avoir enregistré la clé ou déclaré l'abonnement
-de la façon demandée (409 `provider_missing`).
+de la façon demandée (409 `provider_missing`) ; une demande d'une séance close ne s'accepte plus (409).
 
-Le salon de l'hôte (`GET /api/v1/games/{id}`) porte `ai: {mode, model, provider, fallback, pending, ready}` : qui
-fournit, son accord, qui n'a pas répondu ; **aucun montant** (FIP-23). Tant que le fournisseur principal n'a pas accepté,
-`can_start` est faux et `POST /start` répond 409 `ai_provider_pending`. Une partie MJ IA créée sans `ai` (préprod,
+Le salon de l'hôte (`GET /api/v1/games/{id}`) porte `ai: {mode, model, provider, fallback, pending, ready, session_id,
+editable, members}` pour la séance du salon (la prochaine si elle est close) : qui fournit, son accord, qui n'a pas
+répondu ; **aucun montant** (FIP-23). Tant que le fournisseur principal n'a pas accepté, aucune voie ne fait passer une
+séance en cours : `POST /start` et `PATCH /api/v1/sessions/{id} {state: running}` répondent 409 (détail
+`ai_provider_pending`). Une partie MJ IA créée sans `ai` (préprod,
 parties d'avant) garde le fournisseur configuré dans gm-agents.
 
 ## Services : texte chiffré seulement
@@ -59,13 +64,14 @@ en-tête Origin. Renvoie `{user_id, kind, ciphertext, last4}`, le **texte chiffr
 l'appel avec la même clé maître :
 
 - `purpose: media`, client `media` seulement : clé OpenRouter cochée pour les médias (FIP-24) ;
-- `purpose: game`, client `gm-agents` seulement (lot 3) : membre de la configuration de la partie avec cette façon,
-  **accord accepté** pour la partie ou la campagne, partie non close (FIP-12). Sinon 403 ; clé absente : 404.
+- `purpose: game`, client `gm-agents` seulement (lot 3) : membre actif désigné dans la configuration de la campagne
+  avec cette façon, **accord accepté** sur ces termes pour la séance ou la campagne, séance non close (FIP-12). Sinon
+  403 ; clé absente : 404.
 
 ## Migration depuis rpg-media
 
 `rpg-media export-provider-keys` rechiffre les anciennes clés OpenRouter de media avec la clé maître ;
-`rpg-hub import-provider-keys <fichier>` les reprend (une clé déjà saisie dans le hub l'emporte). Procédure :
+`rpg-hub import-provider-keys <fichier>` les reprend (une clé déjà saisie dans le hub l'emporte, sans changer son usage pour les médias). Procédure :
 `rpg-platform/docs/deploiement/07-migration-production.md`.
 
 ## Tests

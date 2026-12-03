@@ -1,5 +1,5 @@
 """Fournisseurs d'IA en production (lots 0 et 1) : clés chiffrées et abonnements prêtés des membres, accords des membres
-désignés, configuration du MJ IA de chaque partie. Tables nouvelles uniquement : aucune donnée existante n'est touchée."""
+désignés, configuration du MJ IA de chaque partie (campagne). Tables nouvelles uniquement : aucune donnée existante n'est touchée."""
 from alembic import op
 import sqlalchemy as sa
 
@@ -27,7 +27,8 @@ def upgrade():
     sa.Column('id', sa.String(), nullable=False),
     sa.Column('user_id', sa.String(), nullable=False),
     sa.Column('campaign_id', sa.String(), nullable=False),
-    sa.Column('session_id', sa.String(), nullable=False),
+    sa.Column('session_id', sa.String(), nullable=True),
+    sa.Column('terms', sa.JSON(), nullable=False),
     sa.Column('scope', sa.String(), nullable=False),
     sa.Column('status', sa.String(), nullable=False),
     sa.Column('requested_by', sa.String(), nullable=False),
@@ -42,20 +43,17 @@ def upgrade():
     op.create_index(op.f('ix_providerconsent_user_id'), 'providerconsent', ['user_id'], unique=False)
     op.create_index(op.f('ix_providerconsent_campaign_id'), 'providerconsent', ['campaign_id'], unique=False)
     op.create_index(op.f('ix_providerconsent_session_id'), 'providerconsent', ['session_id'], unique=False)
-    op.create_table('gameaiconfig',
-    sa.Column('session_id', sa.String(), nullable=False),
+    op.create_table('campaignaiconfig',
     sa.Column('campaign_id', sa.String(), nullable=False),
     sa.Column('mode', sa.String(), nullable=False),
     sa.Column('model', sa.String(), nullable=True),
     sa.Column('provider_id', sa.String(), nullable=False),
     sa.Column('fallback', sa.JSON(), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
-    sa.ForeignKeyConstraint(['session_id'], ['gamesession.id'], ),
     sa.ForeignKeyConstraint(['campaign_id'], ['campaign.id'], ),
     sa.ForeignKeyConstraint(['provider_id'], ['user.id'], ),
-    sa.PrimaryKeyConstraint('session_id')
+    sa.PrimaryKeyConstraint('campaign_id')
     )
-    op.create_index(op.f('ix_gameaiconfig_campaign_id'), 'gameaiconfig', ['campaign_id'], unique=False)
 
 
 def downgrade():

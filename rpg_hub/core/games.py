@@ -77,8 +77,7 @@ class Games:
             if gm_type == 'ai' and ai is not None:
                 # FIP-1, FIP-11 : façon et modèle choisis par l'hôte, fournisseur par défaut l'hôte lui-même ; son accord
                 # est demandé comme pour tout membre désigné (FIP-12).
-                self.providers.configure(db, actor, db.get(GameSession, game.id), db.get(Campaign, campaign.id),
-                                         mode=ai['mode'], model=ai.get('model'))
+                self.providers.configure(db, actor, db.get(Campaign, campaign.id), mode=ai['mode'], model=ai.get('model'))
             db.commit()
         # Salle et code TV dès le salon ; un échec ici est affiché, l'hôte réessaie.
         self.prepare(actor, game.id, request_id)
@@ -143,27 +142,20 @@ class Games:
                 raise AccountError('invalid_transition', 409)
             if not any(p['status'] == 'ready' for p in self.players(db, campaign, lobby)):
                 raise AccountError('no_ready_player', 409)
-            if game.state == 'open' and not self.ai_ready(db, game, campaign):
-                raise AccountError('ai_provider_pending', 409)  # pas de démarrage en MJ IA sans accord du fournisseur
+        # Sans accord du fournisseur principal, la séance refuse de passer en cours (Providers.guard_start).
         if game.state == 'open':
             self.sessions.update(actor, session_id, game.version, state='running')
         return self.prepare(actor, session_id, request_id)
 
-    def ai_ready(self, db, game, campaign):
-        """Sans configuration (parties d'avant les fournisseurs, préprod), le fournisseur reste celui de gm-agents."""
-        if campaign.gm_type != 'ai' or self.providers is None:
-            return True
-        view = self.providers.game_view(db, game)
-        return view is None or view['ready']
-
     def configure_ai(self, actor, session_id, **choice):
-        """FIP-2 : l'hôte change la façon, le modèle, le fournisseur ou la relève entre deux séances."""
+        """FIP-2 : l'hôte change la façon, le modèle, le fournisseur ou la relève entre deux séances, depuis le salon ;
+        la configuration vaut pour toutes les séances de la campagne."""
         with Session(self.accounts.engine) as db:
             self.accounts.transaction(db)
-            game, campaign, lobby = self.host(db, actor, session_id)
+            _, campaign, _ = self.host(db, actor, session_id)
             if campaign.gm_type != 'ai':
                 raise AccountError('invalid_ai_config', 422)
-            self.providers.configure(db, actor, game, campaign, **choice)
+            self.providers.configure(db, actor, campaign, **choice)
             db.commit()
 
     def players(self, db, campaign, lobby):
@@ -188,7 +180,8 @@ class Games:
             game, campaign, lobby = self.host(db, actor, session_id)
             players = self.players(db, campaign, lobby)
             table = lobby.table or {}
-            ai = self.providers.game_view(db, game) if self.providers is not None and campaign.gm_type == 'ai' else None
+            # Sans configuration (parties d'avant les fournisseurs, préprod), le fournisseur reste celui de gm-agents.
+            ai = self.providers.game_view(db, game, campaign) if self.providers is not None and campaign.gm_type == 'ai' else None
             return {'session_id': game.id, 'campaign_id': campaign.id, 'name': game.names.get(lobby.lang) or
                     game.names.get('en') or game.names.get('fr'), 'state': game.state, 'version': game.version,
                     'gm_type': campaign.gm_type, 'universe_ref': campaign.universe_ref,

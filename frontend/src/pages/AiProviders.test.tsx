@@ -6,7 +6,7 @@ const KEY = 'sk-ant-api03-very-secret-XyZ9';
 it('saves a key, shows only its last 4 characters, tests, deletes it and accepts a request', async () => {
   let items: unknown[] = []; let status = 'requested';
   const calls: {path: string; method?: string; body?: unknown}[] = [];
-  const request = () => ({items: [{id: 'provider-consent/11111111-1111-4111-8111-111111111111', status, scope: 'game', session_id: 'session/x', campaign_id: 'campaign/x', host: 'hote', name: 'Les Brumes', modes: ['claude_api'], missing: [], requested_at: '2026-12-03T10:00:00Z', responded_at: null}], pending: status === 'requested' ? 1 : 0});
+  const request = () => ({items: [{id: 'provider-consent/11111111-1111-4111-8111-111111111111', status, scope: 'game', session_id: 'session/x', campaign_id: 'campaign/x', host: 'hote', name: 'Les Brumes', terms: [{mode: 'claude_api', model: 'claude-haiku-5-5'}], modes: ['claude_api'], missing: [], closed: false, requested_at: '2026-12-03T10:00:00Z', responded_at: null}], pending: status === 'requested' ? 1 : 0});
   vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
     calls.push({path, method: options?.method, body: options?.body ? JSON.parse(String(options.body)) : undefined});
     if (path.endsWith('/auth/me?optional=true')) return new Response('{"user":{"id":"user/test","username":"alice","role":"user"},"csrf_token":"csrf"}');

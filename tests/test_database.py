@@ -12,7 +12,7 @@ from rpg_hub.migrations import TABLES, hub_metadata, upgrade_database
 HEAD = '0010'
 CLAUDE_TABLES = {'claudepreference', 'claudeclient', 'claudegrant', 'claudetoken', 'claudecode', 'claudeplayerhelp'}
 UNIVERSE_TABLES = {'universecocreator', 'universeinvitation'}
-PROVIDER_TABLES = {'providercredential', 'providerconsent', 'gameaiconfig'}
+PROVIDER_TABLES = {'providercredential', 'providerconsent', 'campaignaiconfig'}
 
 
 def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(tmp_path):

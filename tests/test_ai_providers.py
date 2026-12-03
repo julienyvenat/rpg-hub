@@ -22,7 +22,8 @@ CLAUDE_KEY = 'sk-ant-api03-SECRET-claude-key-XyZ9'
 OPENROUTER_KEY = 'sk-or-v1-SECRET-openrouter-key-Ab12'
 NO_CREDIT_KEY = 'sk-ant-api03-SECRET-empty-credit-Q777'
 REFUSED_KEY = 'sk-or-v1-SECRET-revoked-key-R000'
-SECRETS = (CLAUDE_KEY, OPENROUTER_KEY, NO_CREDIT_KEY, REFUSED_KEY)
+EMPTY_ACCOUNT_KEY = 'sk-or-v1-SECRET-empty-account-E555'
+SECRETS = (CLAUDE_KEY, OPENROUTER_KEY, NO_CREDIT_KEY, REFUSED_KEY, EMPTY_ACCOUNT_KEY)
 
 
 def provider_api(request):
@@ -34,8 +35,13 @@ def provider_api(request):
             return httpx.Response(400, json={'type': 'error', 'error': {
                 'type': 'invalid_request_error', 'message': 'Your credit balance is too low to access the Anthropic API.'}})
         return httpx.Response(200, json={'content': []}) if key == CLAUDE_KEY else httpx.Response(401, json={})
+    if request.url.path == '/api/v1/credits':
+        used = 5 if key == EMPTY_ACCOUNT_KEY else 1
+        return httpx.Response(200, json={'data': {'total_credits': 5, 'total_usage': used}})
     if key == OPENROUTER_KEY:
         return httpx.Response(200, json={'data': {'limit': 10, 'limit_remaining': 7.5}})
+    if key == EMPTY_ACCOUNT_KEY:  # clé sans limite propre, compte à zéro
+        return httpx.Response(200, json={'data': {'limit': None, 'limit_remaining': None}})
     return httpx.Response(401, json={'error': {'message': 'User not found.'}})
 
 
@@ -80,6 +86,7 @@ class Recorder:
 
         class Wrapped:
             user = client.get('/api/v1/auth/me').json()['user']
+            app = recorder.app
 
             def __getattr__(self, method):
                 def call(path, **kwargs):
@@ -126,6 +133,8 @@ def test_member_saves_tests_and_deletes_a_key_never_shown_again(hub, caplog):
     assert tested['test_result'] == 'no_credit' and tested['last4'] == 'Q777' and tested['tested_at']
     alice.put('/api/v1/me/ai-providers/openrouter', json={'api_key': REFUSED_KEY, 'media': True})
     assert alice.post('/api/v1/me/ai-providers/openrouter/test').json()['test_result'] == 'refused'
+    alice.put('/api/v1/me/ai-providers/openrouter', json={'api_key': EMPTY_ACCOUNT_KEY})
+    assert alice.post('/api/v1/me/ai-providers/openrouter/test').json()['test_result'] == 'no_credit'
     alice.put('/api/v1/me/ai-providers/openrouter', json={'api_key': OPENROUTER_KEY})
     assert alice.post('/api/v1/me/ai-providers/openrouter/test').json()['test_result'] == 'valid'
     # Le membre ne voit que ses propres clés.
@@ -323,7 +332,8 @@ def test_openrouter_keys_imported_from_media(hub, master):
     assert mine == [{'kind': 'openrouter', 'last4': 'R000', 'media': True, 'updated_at': mine[0]['updated_at'],
                      'tested_at': None, 'test_result': None}]
     kept = bob.get('/api/v1/me/ai-providers').json()['items'][0]
-    assert kept['last4'] == 'Ab12' and kept['media'] is True  # la clé saisie dans le hub l'emporte
+    # La clé saisie dans le hub l'emporte, sans être cochée pour les médias à la place de l'ancienne (FIP-24).
+    assert kept['last4'] == 'Ab12' and kept['media'] is False
     with pytest.raises(Exception):
         app.state.providers.import_keys([{'user_id': alice.user['id'],
                                           'ciphertext': Fernet(Fernet.generate_key()).encrypt(b'other').decode()}])
@@ -355,3 +365,129 @@ def test_import_command_reads_the_media_export(tmp_path, master, monkeypatch, ca
             assert row.last4 == 'Ab12' and row.media is True
     finally:
         app.state.accounts.close()
+
+
+def accept_all(client, scope='game'):
+    for item in client.get('/api/v1/me/ai-requests').json()['items']:
+        if item['status'] == 'requested':
+            ident = item['id'].removeprefix('provider-consent/')
+            assert client.post('/api/v1/me/ai-requests/' + ident, json={'decision': 'accept', 'scope': scope}).status_code == 200
+
+
+def patch_state(client, session, state):
+    ident = session.removeprefix('session/')
+    with Session(client.app.state.accounts.engine) as db:
+        version = db.get(GameSession, session).version
+    return client.patch('/api/v1/sessions/' + ident, json={'expected_version': version, 'state': state})
+
+
+def test_no_ai_start_without_consent_by_any_route(hub):
+    """Revue B1 : « Démarrer la session » (PATCH) ne contourne pas l'accord du fournisseur principal."""
+    app, _ = hub
+    record = Recorder(app)
+    host, alice = record.client('hote'), record.client('alice')
+    game = launch(host)
+    seat(app, alice, game)
+    refused = patch_state(host, game['session_id'], 'running')
+    assert refused.status_code == 409 and refused.json()['error']['details'] == [{'code': 'ai_provider_pending'}]
+    assert host.post('/api/v1/games/' + game['session_id'].removeprefix('session/') + '/start').status_code == 409
+    host.put('/api/v1/me/ai-providers/claude_api', json={'api_key': CLAUDE_KEY})
+    accept_all(host)
+    assert patch_state(host, game['session_id'], 'running').status_code == 200
+
+
+def test_config_is_per_campaign_and_changes_between_sessions(hub):
+    """Revue B2 : la configuration vaut pour la campagne ; l'accord « toute la campagne » couvre la séance suivante,
+    l'accord « cette séance » est redemandé ; l'hôte change le fournisseur entre deux séances."""
+    app, secrets = hub
+    record = Recorder(app)
+    host, alice, bob = record.client('hote'), record.client('alice'), record.client('bob')
+    gm = service(app, secrets, 'gm-agents')
+    host.put('/api/v1/me/ai-providers/claude_api', json={'api_key': CLAUDE_KEY})
+    game = launch(host)
+    ident, first = game['session_id'].removeprefix('session/'), game['session_id']
+    seat(app, alice, game)
+    seat(app, bob, game)
+    accept_all(host, 'campaign')
+    assert host.post(f'/api/v1/games/{ident}/start').status_code == 200
+    assert patch_state(host, first, 'closed').status_code == 200
+    planned = host.post('/api/v1/campaigns/' + game['campaign_id'].removeprefix('campaign/') + '/sessions',
+                        json={'names': {'fr': 'Séance 2'}, 'scheduled_at': '2027-01-10T20:00:00+00:00'})
+    assert planned.status_code == 201, planned.text
+    second = planned.json()['id']
+    host_id = host.user['id']
+    assert gm(user_id=host_id, kind='claude_api', purpose='game', session_id=second).status_code == 200
+    assert patch_state(host, second, 'open').status_code == 200
+    # Entre deux séances, l'hôte confie le MJ IA à alice : son accord vaut pour cette séance seulement.
+    changed = host.put(f'/api/v1/games/{ident}/ai', json={'mode': 'openrouter', 'model': 'anthropic/claude-sonnet-5.5',
+                                                         'provider_id': alice.user['id']})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()['ai']['session_id'] == second and changed.json()['ai']['pending'] == ['alice']
+    alice.put('/api/v1/me/ai-providers/openrouter', json={'api_key': OPENROUTER_KEY})
+    accept_all(alice)
+    assert gm(user_id=alice.user['id'], kind='openrouter', purpose='game', session_id=second).status_code == 200
+    assert patch_state(host, second, 'running').status_code == 200
+    assert host.put(f'/api/v1/games/{ident}/ai', json={'mode': 'claude_subscription'}).status_code == 409  # en cours
+    assert patch_state(host, second, 'closed').status_code == 200
+    third = host.post('/api/v1/campaigns/' + game['campaign_id'].removeprefix('campaign/') + '/sessions',
+                      json={'names': {'fr': 'Séance 3'}, 'scheduled_at': '2027-01-17T20:00:00+00:00'}).json()['id']
+    # Nouvelle séance : l'accord limité à la séance précédente ne suffit pas, il est redemandé tout de suite.
+    assert gm(user_id=alice.user['id'], kind='openrouter', purpose='game', session_id=third).status_code == 403
+    assert alice.get('/api/v1/me/ai-requests').json()['pending'] == 1
+    assert patch_state(host, third, 'open').status_code == 200
+    assert patch_state(host, third, 'running').status_code == 409
+
+
+def test_consent_covers_the_accepted_mode_and_model_only(hub):
+    """Revue B3 : changer la façon ou le modèle d'un membre désigné redemande son accord."""
+    app, secrets = hub
+    record = Recorder(app)
+    host, alice = record.client('hote'), record.client('alice')
+    gm = service(app, secrets, 'gm-agents')
+    game = launch(host, mode='claude_subscription')
+    ident, session = game['session_id'].removeprefix('session/'), game['session_id']
+    seat(app, alice, game)
+    host.put('/api/v1/me/ai-providers/claude_subscription', json={})
+    host.put('/api/v1/me/ai-providers/claude_api', json={'api_key': CLAUDE_KEY})
+    accept_all(host, 'campaign')
+    assert host.get('/api/v1/games/' + ident).json()['ai']['ready'] is True
+    switched = host.put(f'/api/v1/games/{ident}/ai', json={'mode': 'claude_api', 'model': 'claude-haiku-5-5'}).json()['ai']
+    assert switched['provider']['consent'] == 'requested' and switched['ready'] is False
+    assert gm(user_id=host.user['id'], kind='claude_api', purpose='game', session_id=session).status_code == 403
+    accept_all(host)
+    assert gm(user_id=host.user['id'], kind='claude_api', purpose='game', session_id=session).status_code == 200
+    pricier = host.put(f'/api/v1/games/{ident}/ai', json={'mode': 'claude_api', 'model': 'claude-sonnet-5-5'}).json()['ai']
+    assert pricier['provider']['consent'] == 'requested'
+    assert gm(user_id=host.user['id'], kind='claude_api', purpose='game', session_id=session).status_code == 403
+    request = host.get('/api/v1/me/ai-requests').json()['items'][0]
+    assert request['terms'] == [{'mode': 'claude_api', 'model': 'claude-sonnet-5-5'}]
+
+
+def test_member_who_left_no_longer_provides_and_stale_requests_stay_closed(hub):
+    """Revue mineurs 2 et 5 : membre parti, demande d'une séance close."""
+    from rpg_hub.core.campaigns import Membership
+    app, secrets = hub
+    record = Recorder(app)
+    host, alice = record.client('hote'), record.client('alice')
+    gm = service(app, secrets, 'gm-agents')
+    game = launch(host)
+    ident, session = game['session_id'].removeprefix('session/'), game['session_id']
+    seat(app, alice, game)
+    alice.put('/api/v1/me/ai-providers/openrouter', json={'api_key': OPENROUTER_KEY})
+    assert host.put(f'/api/v1/games/{ident}/ai', json={'mode': 'openrouter', 'model': 'anthropic/claude-sonnet-5.5',
+                                                       'provider_id': alice.user['id']}).status_code == 200
+    accept_all(alice, 'campaign')
+    assert gm(user_id=alice.user['id'], kind='openrouter', purpose='game', session_id=session).status_code == 200
+    with Session(app.state.accounts.engine) as db:
+        member = db.get(Membership, (game['campaign_id'], alice.user['id'])); member.active = False
+        db.add(member); db.commit()
+    assert gm(user_id=alice.user['id'], kind='openrouter', purpose='game', session_id=session).status_code == 403
+    assert host.get('/api/v1/games/' + ident).json()['ai']['ready'] is False
+    stale = launch(host)
+    with Session(app.state.accounts.engine) as db:
+        row = db.get(GameSession, stale['session_id']); row.state = 'closed'; db.add(row); db.commit()
+    host.put('/api/v1/me/ai-providers/claude_api', json={'api_key': CLAUDE_KEY})
+    item = next(i for i in host.get('/api/v1/me/ai-requests').json()['items'] if i['session_id'] == stale['session_id'])
+    assert item['closed'] is True
+    assert host.post('/api/v1/me/ai-requests/' + item['id'].removeprefix('provider-consent/'),
+                     json={'decision': 'accept', 'scope': 'campaign'}).status_code == 409

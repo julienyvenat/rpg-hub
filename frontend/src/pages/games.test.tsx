@@ -95,7 +95,7 @@ it('joins through the link then picks a pregen and private audio on one screen',
 });
 it('shows who provides the AI GM, who has not answered, and designates a player between sessions (FIP-1, FIP-11)', async () => {
   history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111');
-  const ai = {mode: 'claude_api', model: 'claude-haiku-5-5', provider: {user_id: 'user/alice', username: 'alice', mode: 'claude_api', model: 'claude-haiku-5-5', consent: 'requested', ready: true}, fallback: [], pending: ['alice'], ready: false};
+  const ai = {mode: 'claude_api', model: 'claude-haiku-5-5', provider: {user_id: 'user/alice', username: 'alice', mode: 'claude_api', model: 'claude-haiku-5-5', consent: 'requested', ready: true}, fallback: [], pending: ['alice'], ready: false, session_id: 'session/11111111-1111-1111-1111-111111111111', editable: true, members: [{user_id: 'user/alice', username: 'alice'}, {user_id: 'user/bob', username: 'bob'}]};
   const calls = stub((path, options) => {
     if (path.endsWith('/games/ai-models')) return '{"items":{"claude_api":[{"id":"claude-haiku-5-5","name":"Claude Haiku 5.5","session_usd":"0.25"}],"openrouter":[],"claude_subscription":[]}}';
     if (path.endsWith('/ai') && options?.method === 'PUT') return lobby({ai, can_start: false});

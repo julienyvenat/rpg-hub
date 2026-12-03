@@ -9,7 +9,7 @@ const designee = (d: AiDesignee) => (d.username || '?')+' · '+aiModes[d.mode]+(
 /** Fournisseur du MJ IA (FIP-1, FIP-2, FIP-11) : qui fournit, son accord, qui n'a pas répondu ; changement entre deux séances. */
 function AiPanel({data, change}: {data: Lobby; change: (body: unknown) => Promise<void>}) {
   const {user} = useAuth(); const models = useResource<{items: Record<AiMode, AiModel[]>}>('/games/ai-models'); const ai = data.ai!;
-  const members = [{user_id: user?.id || '', username: (user?.username || '')+' (vous)'}, ...data.players.map(p => ({user_id: p.user_id, username: p.username}))];
+  const members = ai.members.map(m => m.user_id === user?.id ? {...m, username: m.username+' (vous)'} : m);
   const choice = (prefix: string, label: string, current?: AiDesignee, optional = false) => <fieldset className="settings" key={prefix}><legend>{label}</legend>
     <label>Membre<select name={prefix+'user'} defaultValue={current?.user_id ?? (optional ? '' : user?.id)}>{optional && <option value="">Aucun</option>}{members.map(m => <option key={m.user_id} value={m.user_id}>{m.username}</option>)}</select></label>
     <label>Façon<select name={prefix+'mode'} defaultValue={current?.mode ?? 'claude_api'}>{(Object.keys(aiModes) as AiMode[]).map(m => <option key={m} value={m}>{aiModes[m]}</option>)}</select></label>
@@ -19,7 +19,7 @@ function AiPanel({data, change}: {data: Lobby; change: (body: unknown) => Promis
   return <section className="panel"><h2>Fournisseur du MJ IA</h2><p>{designee(ai.provider)}</p>{ai.fallback.length > 0 && <ol>{ai.fallback.map(f => <li key={f.user_id+f.mode}>Relève : {designee(f)}</li>)}</ol>}
     {ai.pending.length > 0 && <p className="notice" role="status">En attente de l'accord de : {ai.pending.join(', ')}. La partie ne peut pas démarrer en MJ IA avant l'accord du fournisseur principal.</p>}
     {ai.provider.consent === 'refused' && <p className="notice error" role="alert">{ai.provider.username} a refusé : désignez un autre membre.</p>}
-    {data.state === 'open' && models.data && <details><summary>Changer le fournisseur ou la relève</summary><ActionForm label="Enregistrer et demander les accords" action={async f => {const main = read(f, 'p_'); const relays = ['r1_', 'r2_'].map(p => read(f, p)).filter(r => r.user_id); await change({mode: main.mode, model: main.model, provider_id: main.user_id, fallback: relays});}}>{choice('p_', 'Fournisseur principal', ai.provider)}{choice('r1_', 'Relève 1', ai.fallback[0], true)}{choice('r2_', 'Relève 2', ai.fallback[1], true)}</ActionForm></details>}</section>;
+    {ai.editable && models.data && <details><summary>Changer le fournisseur ou la relève</summary><ActionForm label="Enregistrer et demander les accords" action={async f => {const main = read(f, 'p_'); const relays = ['r1_', 'r2_'].map(p => read(f, p)).filter(r => r.user_id); await change({mode: main.mode, model: main.model, provider_id: main.user_id, fallback: relays});}}>{choice('p_', 'Fournisseur principal', ai.provider)}{choice('r1_', 'Relève 1', ai.fallback[0], true)}{choice('r2_', 'Relève 2', ai.fallback[1], true)}</ActionForm></details>}</section>;
 }
 /** Salon de l'hôte (P-3, OT-4) : invitation, code TV, statut des joueurs, état de la table et « Réessayer ». */
 export default function GameLobby() {

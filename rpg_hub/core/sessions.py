@@ -32,9 +32,10 @@ NEXT_STATE = {'planned': 'open', 'open': 'running', 'running': 'closed'}
 
 
 class Sessions:
-    def __init__(self, accounts, campaigns):
+    def __init__(self, accounts, campaigns, providers=None):
         self.accounts = accounts
         self.campaigns = campaigns
+        self.providers = providers
 
     def member(self, db, actor, ident, gm=False):
         game = db.get(GameSession, ident)
@@ -59,7 +60,9 @@ class Sessions:
             db.add(game)
             db.commit()
             db.refresh(game)
-            return game
+        if self.providers is not None:
+            self.providers.session_planned(game)
+        return game
 
     def list(self, actor, campaign_id, limit=50, offset=0):
         with Session(self.accounts.engine) as db:
@@ -83,6 +86,8 @@ class Sessions:
                 raise AccountError('invalid_transition', 409)
             if scheduled_at is not None and game.state != 'planned':
                 raise AccountError('schedule_locked', 409)
+            if state == 'running' and self.providers is not None:
+                self.providers.guard_start(db, game, self.campaigns.member(db, actor, game.campaign_id, True)[0])
             if state is not None:
                 game.state = state
             if names is not None:
