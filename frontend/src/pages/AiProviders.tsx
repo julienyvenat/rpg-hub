@@ -12,7 +12,7 @@ const tokens = (value: number) => value.toLocaleString('fr-FR');
 function Costs() {
   const {mutate} = useAuth(); const usage = useResource<AiUsage>('/me/ai-usage'); const [view, setView] = useState<AiUsage | null>(null); const data = view ?? usage.data;
   const unseen = data?.unseen ?? 0; const [marked, setMarked] = useState(false);
-  useEffect(() => {if (unseen > 0 && !marked) {setMarked(true); void mutate<AiUsage>('/me/ai-alerts/seen').catch(() => undefined);}}, [unseen, marked, mutate]);
+  useEffect(() => {if (unseen > 0 && !marked) {setMarked(true); void mutate<AiUsage>('/me/ai-alerts/seen').then(() => window.dispatchEvent(new Event('ai-alerts-seen'))).catch(() => undefined);}}, [unseen, marked, mutate]);
   if (!data) return <section className="panel"><h2>Mes plafonds et mes coûts</h2><Feedback error={usage.error} loading={!usage.error}/></section>;
   const amount = (value: string | null) => Number((value || '').replace(',', '.'));
   return <section className="panel"><h2>Mes plafonds et mes coûts</h2>

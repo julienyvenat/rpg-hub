@@ -547,12 +547,16 @@ class Providers:
     def reserve(self, db, user_id, kind, game, model, estimate):
         """FIP-15 : l'appel n'est envoyé que si son estimation tient sous le plafond de la séance et sous celui du mois."""
         limits, moment = self.limits_of(db, user_id), now()
-        if self.spent(db, user_id, session_id=game.id) + estimate > limits['session_usd']:
-            logger.info('AI provider call refused: session cap reached')
-            raise AccountError('provider_session_cap', 409)
-        if self.spent(db, user_id, since=month_start(moment)) + estimate > limits['month_usd']:
-            logger.info('AI provider call refused: month cap reached')
-            raise AccountError('provider_month_cap', 409)
+        start = month_start(moment)
+        for scope, period, spent, cap in (
+                ('session', game.id, self.spent(db, user_id, session_id=game.id), limits['session_usd']),
+                ('month', start.strftime('%Y-%m'), self.spent(db, user_id, since=start), limits['month_usd'])):
+            if spent + estimate > cap:
+                # Le membre est bloqué : il le sait, même si aucun appel rapproché n'a franchi les 80 % avant.
+                self.ensure_alert(db, user_id, scope, period, spent, cap)
+                db.commit()
+                logger.info('AI provider call refused: %s cap reached', scope)
+                raise AccountError(f'provider_{scope}_cap', 409)
         use = ProviderUse(user_id=user_id, campaign_id=game.campaign_id, session_id=game.id, kind=kind, model=model,
                           estimate_usd=estimate, amount_usd=estimate, created_at=moment)
         db.add(use)
@@ -581,13 +585,19 @@ class Providers:
                     ('session', use.session_id, self.spent(db, use.user_id, session_id=use.session_id),
                      limits['session_usd']),
                     ('month', start.strftime('%Y-%m'), self.spent(db, use.user_id, since=start), limits['month_usd'])):
-                if spent >= cap * ALERT_THRESHOLD / 100 and db.exec(select(ProviderAlert).where(
-                        ProviderAlert.user_id == use.user_id, ProviderAlert.scope == scope,
-                        ProviderAlert.period == period, ProviderAlert.threshold == ALERT_THRESHOLD)).first() is None:
-                    db.add(ProviderAlert(user_id=use.user_id, scope=scope, period=period, threshold=ALERT_THRESHOLD,
-                                         spent_usd=spent, cap_usd=cap, created_at=now()))
+                if spent >= cap * ALERT_THRESHOLD / 100:
+                    self.ensure_alert(db, use.user_id, scope, period, spent, cap)
             db.commit()
         return {'ok': True}
+
+    @staticmethod
+    def ensure_alert(db, user_id, scope, period, spent, cap):
+        """Une alerte par plafond et par période, pour le seul membre qui paie (FIP-16)."""
+        if db.exec(select(ProviderAlert).where(ProviderAlert.user_id == user_id, ProviderAlert.scope == scope,
+                                               ProviderAlert.period == period,
+                                               ProviderAlert.threshold == ALERT_THRESHOLD)).first() is None:
+            db.add(ProviderAlert(user_id=user_id, scope=scope, period=period, threshold=ALERT_THRESHOLD,
+                                 spent_usd=spent, cap_usd=cap, created_at=now()))
 
     def set_limits(self, user, session_usd, month_usd):
         with Session(self.accounts.engine) as db:

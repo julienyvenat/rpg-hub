@@ -64,6 +64,7 @@ it('shows the payer his caps, costs per game and session, and his 80 % alert', a
   expect(within(costs).getByRole('cell', {name: '4,20 $ (84 % du plafond)'})).toBeVisible();
   expect(within(costs).getByRole('cell', {name: /^120.000 \/ 9.000$/})).toBeVisible();
   expect(calls.some(c => c.path.endsWith('/me/ai-alerts/seen') && c.method === 'POST')).toBe(true);
+  await vi.waitFor(() => expect(screen.queryByLabelText('1 alerte de plafond')).toBeNull());  // badge relu aussitôt
   fireEvent.change(within(costs).getByLabelText('Plafond par séance ($)'), {target: {value: '2,5'}});
   fireEvent.change(within(costs).getByLabelText('Plafond par mois ($)'), {target: {value: '12'}});
   fireEvent.click(within(costs).getByRole('button', {name: 'Enregistrer mes plafonds'}));

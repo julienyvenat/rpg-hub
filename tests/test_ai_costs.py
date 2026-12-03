@@ -6,7 +6,7 @@ import logging
 
 from sqlmodel import Session, select
 
-from rpg_hub.core.providers import ProviderUse
+from rpg_hub.core.providers import ProviderUse, month_start
 
 from test_ai_providers import (CLAUDE_KEY, OPENROUTER_KEY, Recorder, hub, launch, master, seat,  # noqa: F401
                                service)
@@ -95,6 +95,8 @@ def test_caps_checked_before_each_call_and_alert_for_the_payer_only(hub, caplog)
     # Plafond de séance : 0,5 réservé + 0,6 > 1,0 ; refusé avant l'appel, rien n'est réservé.
     refused = reserve(0.6)
     assert refused.status_code == 409 and refused.json()['error']['details'][0]['code'] == 'provider_session_cap'
+    # Bloquée par son plafond, Alice le sait aussitôt, même sans appel rapproché au-delà des 80 %.
+    assert [(a['scope'], a['spent_usd']) for a in alice.get('/api/v1/me/ai-usage').json()['alerts']] == [('session', 0.5)]
     # Rapprochement : le coût réel remplace l'estimation.
     settled = gm('usage', reservation=first.json()['reservation'], **usage(0.3))
     assert settled.status_code == 200, settled.text
@@ -102,9 +104,8 @@ def test_caps_checked_before_each_call_and_alert_for_the_payer_only(hub, caplog)
     assert media('usage', reservation=first.json()['reservation'], **usage(0.3)).status_code == 403
     second = reserve(0.6)
     assert second.status_code == 200
-    assert alice.get('/api/v1/me/ai-usage').json()['alerts'] == []
     gm('usage', reservation=second.json()['reservation'], **usage(0.55, output_tokens=900))
-    # 0,85 $ sur 1 $ : alerte à 80 % pour Alice seule (FIP-16).
+    # 0,85 $ sur 1 $ : l'alerte de la séance (une seule par plafond et par séance) est pour Alice seule (FIP-16).
     mine = alice.get('/api/v1/me/ai-usage').json()
     assert [(a['scope'], a['threshold'], a['seen']) for a in mine['alerts']] == [('session', 80, False)]
     assert mine['unseen'] == 1 and alice.get('/api/v1/me/ai-requests').json()['alerts'] == 1
@@ -176,3 +177,33 @@ def test_selection_of_a_game_without_ai_choice_and_subscription(hub):
     selection = gm('selection', session_id=lent['session_id']).json()
     assert selection['mode'] == 'claude_subscription' and selection['chain'][0]['usable'] is True
     assert gm('selection', session_id='session/00000000-0000-0000-0000-000000000000').status_code == 404
+
+
+def test_concurrent_reservations_never_overrun_a_cap_and_months_are_counted_apart(hub):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import timedelta
+    from rpg_hub.core.accounts import now
+    app, secrets = hub
+    record = Recorder(app)
+    host = record.client('hote')
+    gm = services(app, secrets)
+    game = launch(host)
+    accept(host)
+    host.put('/api/v1/me/ai-limits', json={'session_usd': 1.0, 'month_usd': 2.0})
+
+    def reserve(_):
+        return gm('credential', user_id=host.user['id'], kind='claude_api', purpose='game',
+                  session_id=game['session_id'], model='claude-haiku-5-5', estimate_usd=0.3).status_code
+    with ThreadPoolExecutor(8) as pool:
+        codes = sorted(pool.map(reserve, range(8)))
+    assert codes == [200] * 3 + [409] * 5  # 3 × 0,3 sous 1 $, jamais un de plus, même en même temps
+    # Dépense du mois précédent : hors du plafond du mois en cours.
+    with Session(app.state.accounts.engine) as db:
+        for use in db.exec(select(ProviderUse)).all():
+            use.created_at = month_start(now()) - timedelta(days=3)
+            db.add(use)
+        db.commit()
+    host.put('/api/v1/me/ai-limits', json={'session_usd': 10, 'month_usd': 1.0})
+    usage_now = host.get('/api/v1/me/ai-usage').json()
+    assert usage_now['month']['spent_usd'] == 0
+    assert reserve(0) == 200 and reserve(0) == 200 and reserve(0) == 200 and reserve(0) == 409
