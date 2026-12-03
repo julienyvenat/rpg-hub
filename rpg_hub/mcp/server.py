@@ -11,6 +11,7 @@ from pydantic import Field, StrictInt, ValidationError
 from rpg_kit.secrets import read_token_file
 
 from rpg_hub.api.journal import LogInput
+from rpg_hub.api.limits import TableLimits
 from rpg_hub.api.memory import (Kind, MemoryAdd, MemoryCorrection, MemoryRecord, add_args, correction_args,
                                 record_args)
 from rpg_hub.api.projections import campaign_view, context_view, log_view, memory_overview_view, memory_view
@@ -25,7 +26,8 @@ TOOLS = {'get_campaign': {'ident', 'lang'}, 'get_session_context': {'ident', 'la
          'get_memory_overview': {'ident'},
          'search_memory': {'ident', 'kind', 'status', 'session', 'q', 'corrected', 'include_removed', 'limit', 'offset'},
          'get_memory_entry': {'ident'}, 'record_memory': {'ident', 'body'}, 'add_memory': {'ident', 'body'},
-         'correct_memory': {'ident', 'body'}, 'read_log': {'ident', 'limit', 'offset'}}
+         'correct_memory': {'ident', 'body'}, 'read_log': {'ident', 'limit', 'offset'},
+         'get_table_limits': {'ident', 'lang'}}
 CODES = {401: 'unauthorized', 403: 'forbidden', 404: 'not_found', 409: 'conflict',
          422: 'validation_error', 429: 'rate_limited', 503: 'service_unavailable'}
 
@@ -176,6 +178,13 @@ def create_mcp(app, *, transport='http'):
             data = app.state.campaigns.engagement(principal(ctx, 'hub:read'), 'campaign/'+str(ident), character_ref)
             return CharacterEngagement.model_validate(data).model_dump(mode='json')
         return await invoke(ctx, 'get_character_engagement', operation)
+
+    @server.tool(description='Limites de la table (garde-fous GF-3/GF-4) par UUID local de campagne : lignes (thème jamais présent) et voiles (présent mais jamais décrit) de tous les membres actifs, thèmes de la liste (id, label dans lang) et textes libres, regroupés sans nom ni compte ; une ligne l\'emporte sur un voile. hub:read ; service gm-agents alloué MJ uniquement. Ne jamais dire à la table qui a demandé quoi.')
+    async def get_table_limits(ident: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:
+        def operation():
+            data = app.state.limits.table(principal(ctx, 'hub:read'), 'campaign/'+str(ident), lang)
+            return TableLimits.model_validate(data).model_dump(mode='json')
+        return await invoke(ctx, 'get_table_limits', operation)
 
     @server.tool(description='Mémoire de campagne, lecture de démarrage (MJ seul) par UUID local de campagne : compteurs par type, pistes et promesses ouvertes, lieux ratés, PNJ (20 plus récents chacun) et dernier résumé de séance. hub:read ; MJ humain ou service alloué MJ ; joueur = not_found. Lire ensuite le détail avec search_memory plutôt que tout charger.')
     async def get_memory_overview(ident: UUID, ctx: Context) -> CallToolResult:

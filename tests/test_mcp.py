@@ -203,7 +203,7 @@ def test_stdio_real_protocol_unique_safe_logs_and_authenticated_append(setup, tm
                     tools = await session.list_tools()
                     assert {t.name for t in tools.tools} == {'get_campaign', 'get_session_context', 'append_log', 'get_character_engagement',
                             'get_memory_overview', 'search_memory', 'get_memory_entry', 'record_memory', 'add_memory', 'correct_memory',
-                            'read_log'}
+                            'read_log', 'get_table_limits'}
                     assert not (await session.call_tool('get_campaign', {'ident': campaign.id.split('/')[1]})).is_error
                     body = {'event_id': str(uuid4()), 'type': 'message', 'text': 'SECRET_SENTINEL'}
                     assert not (await session.call_tool('append_log', {'ident': game.id.split('/')[1], 'body': body})).is_error
