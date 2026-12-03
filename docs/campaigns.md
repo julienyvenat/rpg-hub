@@ -57,3 +57,15 @@ scénario principal (PS-17), et `player_assistance` (booléen, `true` par défau
 (CM-24). Ils sont gardés dans `gamelobby.settings` (migration 0006, `NULL` pour les salons existants) et
 envoyés à la table dans le corps de « prépare-toi » (`settings`). La table ne les applique qu'une fois ; l'hôte
 les modifie ensuite, pour tous ou par joueur, dans sa console sur la table.
+
+**Mes limites (garde-fous de table, GF-1 à GF-4).** Chaque joueur fixe en privé ses **lignes** (thème jamais présent
+dans l'histoire) et ses **voiles** (thème présent mais jamais décrit), à partir de la liste de thèmes de
+`rpg_hub/core/limits.py` (`GET /api/v1/limits/themes?lang=fr|en`, identifiants partagés avec les thèmes sensibles
+des scénarios de rpg-codex) ou en texte libre (200 caractères). `GET/PUT /api/v1/me/limits` garde les limites par
+défaut du profil ; `GET/PUT/DELETE /api/v1/me/campaigns/{id}/limits` les remplace pour une campagne (`source` :
+`profile` tant que le joueur ne les a pas changées pour elle, `DELETE` y revient). Ces routes n'acceptent que le
+cookie du joueur, jamais un jeton Bearer ni un service : personne d'autre, l'hôte compris, ne relit ses limites.
+Le MJ IA (service gm-agents alloué MJ) lit `GET /api/v1/campaigns/{id}/limits/table` ou l'outil MCP
+`get_table_limits` : les limites de tous les membres actifs, regroupées sans nom ni compte, une ligne l'emportant
+sur un voile du même thème. Table `playerlimits` (migration 0010) ; les journaux ne portent ni thème, ni texte, ni
+joueur.

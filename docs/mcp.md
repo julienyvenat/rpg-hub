@@ -21,6 +21,7 @@ l'origine hub configurée et loopback ; Origin navigateur accepte uniquement
 | get_campaign | ident UUID local, lang=en/fr | hub:read, membre actuel ou machine allouée ; projection identique GET campagne |
 | get_session_context | ident UUID local, lang=en/fr, limit=50, offset=0 | hub:read, droits actuels ; projection identique GET context, roster filtré avant pagination ; `scenario_ref` du lancement de la partie, repris par les séances suivantes de sa campagne (ou null), lu par la table et l'IA de mémoire |
 | read_log | ident UUID local, limit=1-200 (50), offset=0 | hub:read ; projection identique GET /journal (MJ ou service alloué MJ : tout ; joueur : public et ses entrées) ; lu par l'IA de mémoire pour une séance de MJ humain |
+| get_table_limits | ident UUID local, lang=en/fr (en) | hub:read ; **service gm-agents alloué MJ seulement** (hôte, joueur, autre service : refus) ; projection identique GET /limits/table : lignes et voiles (thèmes id + label) et textes libres de tous les membres actifs, regroupés sans nom ni compte (garde-fous GF-3) |
 | append_log | ident UUID local, body identique POST journal | hub:append, MJ humain ou machine gm-agents/table allouée MJ ; entrée identique REST |
 | get_character_engagement | ident UUID campagne, character_ref | hub:read, machine allouée MJ à la campagne uniquement ; projection identique GET character-engagement |
 
