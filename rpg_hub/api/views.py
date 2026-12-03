@@ -12,6 +12,12 @@ class Names(View):
     fr: str|None=None
 
 
+class Progression(View):
+    mode: Literal['xp','milestones']
+    absents_included: bool
+    hit_points: Literal['average','roll']
+
+
 class CampaignView(View):
     id: str
     owner_id: str
@@ -24,6 +30,7 @@ class CampaignView(View):
     gm_type: Literal['human','ai']
     version: int
     universe_version: str|None = None
+    progression: Progression
 
 
 class CampaignPage(View):

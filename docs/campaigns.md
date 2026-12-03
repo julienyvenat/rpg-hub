@@ -86,6 +86,16 @@ n'est refait que pour le même groupe (après que l'hôte a adapté le scénario
 après une arrivée ou un départ désignerait ce joueur ; un contrôle en panne peut toujours être refait. Limite connue :
 avec un seul joueur en plus de l'hôte, l'avertissement le désigne forcément.
 
+Progression (CDC XP et montée de niveau, lot 0, XP-1, XP-6, XP-9) : chaque campagne porte
+`progression = {mode: xp|milestones, absents_included: bool, hit_points: average|roll}`
+(défauts : XP, absents compris, moyenne ; migration 0016). L'hôte la choisit à la création
+(`POST /api/v1/campaigns` ou `POST /api/v1/games`, champ facultatif `progression`).
+`PUT /api/v1/campaigns/{uuid}/progression` (`mode`, `absents_included`, `hit_points`,
+`expected_version`) la modifie entre deux séances : MJ humain de la campagne (l'hôte l'est
+toujours), jeton utilisateur, 409 `conflict` sur version périmée, 409 `session_in_progress`
+tant qu'une séance est ouverte ou en cours. La projection de campagne (REST et MCP
+`get_campaign`) expose `progression` : rpg-characters la lit pour attribuer XP et jalons.
+
 ## Démo en deux clics (CDC « Parcours jusqu'à la première séance », lot 4)
 
 « Essayer une démo » sur l'accueil (`/demo`, en anglais `/demo/en`), puis un personnage prêt : la table s'ouvre et le MJ

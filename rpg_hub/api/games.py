@@ -47,6 +47,11 @@ def register_games(app, accounts, settings, Input, platform=None):
         provider_id: str | None = Field(default=None, pattern=r'^user/[0-9a-f-]{36}$')
         fallback: list[Relay] = Field(default_factory=list, max_length=4)
 
+    class Progression(Input):
+        mode: Literal['xp', 'milestones'] = 'xp'
+        absents_included: StrictBool = True
+        hit_points: Literal['average', 'roll'] = 'average'
+
     class Launch(Input):
         """Les 4 étapes : univers, scénario, MJ humain ou IA, joueurs."""
         universe_ref: str = Field(pattern=UNIVERSE, max_length=128)
@@ -63,6 +68,8 @@ def register_games(app, accounts, settings, Input, platform=None):
         player_assistance: StrictBool = True
         # Fournisseurs d'IA (lot 1) : sans ce choix, le MJ IA garde le fournisseur configuré dans gm-agents (préprod).
         ai: AiChoice | None = None
+        # Progression de la campagne (CDC XP et montée de niveau, XP-1).
+        progression: Progression | None = None
 
     class Join(Input):
         token: str = Field(min_length=16, max_length=128)
@@ -118,6 +125,7 @@ def register_games(app, accounts, settings, Input, platform=None):
             scenario=scenario, gm_type=body.gm_type, names={body.lang: name},
             expected_players=body.expected_players, lang=body.lang, request_id=request.state.request_id,
             universe_version=body.universe_version, ai=body.ai.model_dump() if body.ai else None,
+            progression=body.progression.model_dump() if body.progression else None,
             settings={'return_delay_minutes': body.return_delay_minutes, 'assistance_all': body.player_assistance})
         return links(games.lobby(actor, session_id))
 

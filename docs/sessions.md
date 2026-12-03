@@ -59,3 +59,8 @@ couverts par les tickets08 et07.
 Association et présence utilisent la même référence canonique
 `characters:character/<identifiant>`, validée par characters ; le préfixe
 service est conservé dans le roster et le contexte.
+
+`GET /api/v1/sessions/{uuid}/attendance` (XP et montée de niveau, XP-6) : fiches présentes
+au moins une fois à la séance (`character_refs`, triées), lues dans les lignes de présence,
+qui restent après la clôture. MJ humain de la campagne ou service alloué (`hub:read`) ;
+404 pour un joueur. rpg-characters en déduit les absents d'une attribution d'XP.

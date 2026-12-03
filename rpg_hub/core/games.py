@@ -75,11 +75,11 @@ class Games:
 
     # ---- hôte ----
     def create(self, actor, *, universe_ref, edition_id, scenario, gm_type, names, expected_players, lang, request_id,
-               universe_version='base', settings=None, ai=None):
+               universe_version='base', settings=None, ai=None, progression=None):
         if actor['token_use'] != 'user':
             raise AccountError('forbidden', 403)
         self.dependencies.universe(universe_ref, edition_id, actor, request_id)
-        campaign = self.campaigns.create(actor, names, universe_ref, edition_id, gm_type, universe_version)
+        campaign = self.campaigns.create(actor, names, universe_ref, edition_id, gm_type, universe_version, progression)
         game = self.sessions.plan(actor, campaign.id, names, now())
         game = self.sessions.update(actor, game.id, game.version, state='open')
         with Session(self.accounts.engine) as db:

@@ -61,12 +61,21 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
         en: str|None = Field(default=None,max_length=200)
         fr: str|None = Field(default=None,max_length=200)
 
+    class ProgressionInput(Input):
+        mode: Literal['xp','milestones']='xp'
+        absents_included: StrictBool=True
+        hit_points: Literal['average','roll']='average'
+
+    class ProgressionUpdate(ProgressionInput):
+        expected_version: StrictInt = Field(ge=1)
+
     class Create(Input):
         names: Names
         universe_ref: str = Field(max_length=128)
         edition_id: str = Field(max_length=128)
         gm_type: Literal['human','ai']='human'
         universe_version: str = Field(default='base',pattern=UNIVERSE_VERSION,max_length=128)
+        progression: ProgressionInput|None = None
 
     class Update(Input):
         names: Names
@@ -120,7 +129,7 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
         if not any(body.names.model_dump().values()):raise AccountError('invalid_names',422)
         dependencies.universe(body.universe_ref,body.edition_id,actor,request.state.request_id)
         return view(campaigns.create(actor,body.names.model_dump(),body.universe_ref,body.edition_id,body.gm_type,
-                                     body.universe_version),'en')
+                                     body.universe_version,body.progression.model_dump() if body.progression else None),'en')
 
     @app.get('/api/v1/campaigns/{ident}',response_model=CampaignView)
     def get(ident:UUID,lang:Literal['en','fr']='en',actor=Depends(scoped('hub:read'))):
@@ -130,6 +139,12 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
     def update(ident:UUID,body:Update,actor=Depends(scoped('hub:write',True))):
         if not any(body.names.model_dump().values()):raise AccountError('invalid_names',422)
         return view(campaigns.update(actor,'campaign/'+str(ident),body.names.model_dump(),body.gm_type,body.expected_version),'en')
+
+    @app.put('/api/v1/campaigns/{ident}/progression',response_model=CampaignView)
+    def progression(ident:UUID,body:ProgressionUpdate,actor=Depends(scoped('hub:write',True))):
+        """Progression XP ou jalons (XP-1, XP-6) : hôte ou MJ humain, entre deux séances."""
+        return view(campaigns.set_progression(actor,'campaign/'+str(ident),body.model_dump(exclude={'expected_version'}),
+                                              body.expected_version),'en')
 
     @app.get('/api/v1/campaigns/{ident}/model',response_model=ModelSelection)
     def get_model(ident:UUID,request:Request,actor=Depends(scoped('hub:read'))):

@@ -8,7 +8,9 @@ def campaign_view(campaign, lang):
             'content_lang': lang if campaign.names.get(lang) else 'en' if campaign.names.get('en') else None,
             'lang': lang, 'universe_ref': campaign.universe_ref, 'edition_id': campaign.edition_id,
             'gm_type': campaign.gm_type, 'version': campaign.version,
-            'universe_version': campaign.universe_version}
+            'universe_version': campaign.universe_version,
+            'progression': {'mode': campaign.progression_mode, 'absents_included': campaign.absents_included,
+                            'hit_points': campaign.hit_points_mode}}
 
 
 def session_view(game, lang, origin):
