@@ -247,12 +247,16 @@ class Providers:
         return member is not None and member.active and user is not None and user.active
 
     @staticmethod
-    def next_session(db, campaign_id):
-        """La séance pour laquelle on demande l'accord : la prochaine non close (ouverte ou planifiée)."""
+    def upcoming(db, campaign_id):
+        """Les séances à venir (ouvertes, puis planifiées par date)."""
         from .sessions import GameSession
         rows = db.exec(select(GameSession).where(GameSession.campaign_id == campaign_id,
                                                  GameSession.state.in_(['open', 'planned']))).all()
-        return min(rows, key=lambda g: (g.state != 'open', g.scheduled_at), default=None)
+        return sorted(rows, key=lambda g: (g.state != 'open', g.scheduled_at))
+
+    def next_session(self, db, campaign_id):
+        """La séance pour laquelle on demande l'accord : la prochaine non close (ouverte ou planifiée)."""
+        return next(iter(self.upcoming(db, campaign_id)), None)
 
     def configure(self, db, actor, campaign, *, mode, model, provider_id=None, fallback=()):
         """L'hôte choisit la façon, le modèle, le membre fournisseur (lui-même par défaut, FIP-11) et la relève ;
@@ -280,7 +284,9 @@ class Providers:
         config.fallback, config.updated_at = chain[1:], now()
         db.add(config)
         db.flush()
-        self.ensure_requests(db, config, self.next_session(db, campaign.id), actor['sub'])
+        # De nouveaux termes valent pour toutes les séances à venir ; sans séance à venir, une demande sans séance.
+        for game in self.upcoming(db, campaign.id) or [None]:
+            self.ensure_requests(db, config, game, actor['sub'])
         return config
 
     def ensure_requests(self, db, config, game, requested_by):
@@ -394,10 +400,15 @@ class Providers:
                               'name': names.get('fr') or names.get('en'),
                               'terms': [{'mode': t[0], 'model': t[1] or None} for t in row.terms or []],
                               'modes': modes, 'missing': [m for m in modes if not self.has_provider(db, user.id, m)],
-                              'closed': game is not None and game.state == 'closed',
+                              # Périmée : séance close, termes remplacés, ou demande sans séance alors qu'une existe.
+                              'closed': (game is not None and game.state == 'closed') or row.status == 'requested' and (
+                                  (config := db.get(CampaignAiConfig, row.campaign_id)) is None
+                                  or not self.same_terms(row, self.terms(config, user.id))
+                                  or game is None and self.next_session(db, row.campaign_id) is not None),
                               'requested_at': utc(row.requested_at),
                               'responded_at': utc(row.responded_at) if row.responded_at else None})
-            return {'items': items, 'pending': sum(1 for item in items if item['status'] == 'requested')}
+            return {'items': items,
+                    'pending': sum(1 for item in items if item['status'] == 'requested' and not item['closed'])}
 
     def respond(self, user, ident, decision, scope='game'):
         """Accepter (séance ou campagne, FIP-13), refuser, ou retirer son accord à tout moment (FIP-14)."""
@@ -415,6 +426,9 @@ class Providers:
                 game = db.get(GameSession, row.session_id) if row.session_id else None
                 if scope == 'game' and game is None or game is not None and game.state == 'closed':
                     raise AccountError('invalid_transition', 409)  # demande périmée ou sans séance
+                config = db.get(CampaignAiConfig, row.campaign_id)
+                if config is None or not self.same_terms(row, self.terms(config, user.id)):
+                    raise AccountError('invalid_transition', 409)  # termes remplacés depuis
                 if any(not self.has_provider(db, user.id, t[0]) for t in row.terms or []):
                     raise AccountError('provider_missing', 409)  # enregistrer d'abord la clé ou l'abonnement
                 row.status, row.scope = 'accepted', scope
@@ -442,7 +456,7 @@ class Providers:
             else:
                 game = db.get(GameSession, session_id) if session_id else None
                 config = db.get(CampaignAiConfig, game.campaign_id) if game else None
-                if (caller != 'service/gm-agents' or config is None or game.state == 'closed'
+                if (caller != 'service/gm-agents' or config is None or game.state not in ('open', 'running')
                         or not any(i['user_id'] == user_id and i['mode'] == kind for i in self.chain(config))
                         or not self.active_member(db, game.campaign_id, user_id)
                         or not self.consented(db, user_id, game.id, config)):

@@ -43,12 +43,13 @@ actif de la campagne) et jusqu'à 4 relèves ordonnées : `PUT /api/v1/games/{id
 `{mode, model, provider_id?, fallback: [{user_id, mode, model}]}`. Séance en cours : 409 `ai_config_locked`.
 
 Un accord porte sur des **termes** : la liste des [façon, modèle] pour lesquels le membre est désigné. Changer la façon
-ou le modèle d'un membre lui redemande son accord ; l'ancien ne sert plus. Chaque membre désigné sans accord valable pour
-la prochaine séance (ouverte, sinon planifiée) et ces termes reçoit une **demande** (FIP-12) ; planifier une nouvelle
+ou le modèle d'un membre lui redemande son accord pour toutes les séances à venir ; l'ancien ne sert plus. Chaque membre
+désigné sans accord valable pour une séance à venir (ouverte ou planifiée) et ces termes reçoit une **demande** (FIP-12) ; planifier une nouvelle
 séance redemande les accords limités à une séance. Badge « Fournisseurs d'IA » dans la navigation et liste sur la page. `GET /api/v1/me/ai-requests`, puis `POST /api/v1/me/ai-requests/{id}`
 `{decision: accept|refuse|withdraw, scope: game|campaign}` : accepter pour la partie ou toute la campagne (FIP-13),
 refuser, ou retirer son accord à tout moment (FIP-14). Accepter exige d'avoir enregistré la clé ou déclaré l'abonnement
-de la façon demandée (409 `provider_missing`) ; une demande d'une séance close ne s'accepte plus (409).
+de la façon demandée (409 `provider_missing`) ; une demande périmée (séance close, termes remplacés depuis, `closed: true`) ne s'accepte plus (409) et ne compte pas dans
+`pending`.
 
 Le salon de l'hôte (`GET /api/v1/games/{id}`) porte `ai: {mode, model, provider, fallback, pending, ready, session_id,
 editable, members}` pour la séance du salon (la prochaine si elle est close) : qui fournit, son accord, qui n'a pas
@@ -65,7 +66,7 @@ l'appel avec la même clé maître :
 
 - `purpose: media`, client `media` seulement : clé OpenRouter cochée pour les médias (FIP-24) ;
 - `purpose: game`, client `gm-agents` seulement (lot 3) : membre actif désigné dans la configuration de la campagne
-  avec cette façon, **accord accepté** sur ces termes pour la séance ou la campagne, séance non close (FIP-12). Sinon
+  avec cette façon, **accord accepté** sur ces termes pour la séance ou la campagne, séance ouverte ou en cours (FIP-12). Sinon
   403 ; clé absente : 404.
 
 ## Migration depuis rpg-media
