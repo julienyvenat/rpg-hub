@@ -185,6 +185,9 @@ def test_host_is_warned_anonymously_in_the_lobby_when_a_theme_crosses_a_line(tmp
         client.cookies.clear()
         test_games.login(client, 'alice')
         assert client.get(path).status_code == 404  # un joueur ne voit pas le contrôle de l'hôte
+        table = {'sub': 'service/table', 'token_use': 'service', 'scope': ['hub:read'], 'campaigns': {}}
+        with pytest.raises(AccountError):  # un service, même alloué MJ, n'obtient pas le contrôle de l'hôte
+            app.state.games.limits_check(table, game['session_id'], 'rid')
         client.cookies.clear()
         free = test_games.launch(client, test_games.login(client, 'hote'), scenario=None)
         assert client.get('/api/v1/games/'+free['session_id'].split('/')[1]+'/limits-check').json() == {
@@ -217,3 +220,23 @@ def test_launch_check_reaches_gm_agents_as_the_host_with_a_read_token(tmp_path):
     with pytest.raises(AccountError):
         app.state.dependencies.launch_check(campaign.id, 'codex:scenario/brumes', 'fr', actor, 'rid')
     next(fixture, None)
+
+
+def test_player_routes_take_the_cookie_only_and_csrf_guards_every_change(setup):
+    """Un jeton Bearer (même du joueur) ou un service n'ouvre jamais « Mes limites » ; Origin et CSRF obligatoires."""
+    app, (gm, alice, outsider), campaign = setup
+    app.state.issuer.rotate()
+    cid = campaign.id.split('/')[1]
+    app.state.limits.save(alice, [{'type': 'line', 'text': SECRET}])
+    with TestClient(app, base_url=ORIGIN) as client:
+        for path in ('/api/v1/me/limits', '/api/v1/me/campaigns/'+cid+'/limits'):
+            response = client.get(path, headers=token(app, 'alice'))
+            assert response.status_code == 401 and SECRET not in response.text
+            assert client.put(path, json={'items': []}, headers=token(app, 'alice')).status_code in (401, 403)
+        headers = browser(client, app, 'alice')
+        for path in ('/api/v1/me/limits', '/api/v1/me/campaigns/'+cid+'/limits'):
+            assert client.put(path, json={'items': []}).status_code == 403  # ni Origin ni CSRF
+            assert client.put(path, json={'items': []}, headers={'Origin': ORIGIN}).status_code == 403
+            assert client.put(path, json={'items': []}, headers={**headers, 'Origin': 'https://evil.test'}).status_code == 403
+        assert client.delete('/api/v1/me/campaigns/'+cid+'/limits', headers={'Origin': ORIGIN}).status_code == 403
+        assert app.state.limits.mine(alice)['items'][0]['text'] == SECRET

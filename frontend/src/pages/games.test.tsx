@@ -102,3 +102,17 @@ it('warns the host anonymously when a scenario theme crosses a player line, and 
   expect(await screen.findByText(/n'a pas pu être fait/)).toBeVisible();
   expect(calls.filter(c => c.path.endsWith('/limits-check')).length).toBe(2);
 });
+it('checks the limits again when a player joins the lobby, never reassures an empty lobby', async () => {
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111');
+  let players: unknown[] = []; let check = {status: 'checked', warnings: [] as unknown[], complete: true};
+  const calls = stub(path => path.endsWith('/limits-check') ? JSON.stringify(check) : path.includes('/games/1111') ? lobby({players}) : undefined);
+  render(<App/>);
+  expect(await screen.findByText(/dès que des joueurs auront rejoint/)).toBeVisible();
+  expect(screen.queryByText(/Aucun thème du scénario/)).toBeNull();
+  // Un joueur rejoint (le salon se relit, ici via « Réessayer ») : le contrôle est refait et l'avertissement apparaît.
+  players = [{user_id: 'user/bob', username: 'bob', status: 'joining', character_ref: null, private_audio: false}];
+  check = {status: 'checked', warnings: [{theme: 'torture', label: 'Torture'}], complete: true};
+  fireEvent.click(screen.getByRole('button', {name: 'Réessayer'}));
+  expect(await screen.findByText('Torture')).toBeVisible();
+  expect(calls.filter(c => c.path.endsWith('/limits-check')).length).toBe(2);
+});

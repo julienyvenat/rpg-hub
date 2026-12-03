@@ -23,7 +23,9 @@ export default function MyLimits() {
   const choose = (next: string) => {setScope(next); setSaved(null); setDraft(null);};
   const store = (next: Limits) => {setSaved(next); setDraft(null);};
   const setTheme = (theme: string, value: string) => setDraft([...items.filter(i => i.theme !== theme), ...(value ? [{type: value as Kind, theme}] : [])]);
-  const add = () => {const value = text.trim(); if (value && !items.some(i => i.text === value)) setDraft([...items, {type: kind, text: value}]); setText('');};
+  // Même comparaison que le serveur : espaces réduits, sans tenir compte des majuscules.
+  const same = (a: string, b: string) => a.split(/\s+/).join(' ').toLocaleLowerCase() === b.split(/\s+/).join(' ').toLocaleLowerCase();
+  const add = () => {const value = text.trim(); if (value && !items.some(i => i.text && same(i.text, value))) setDraft([...items, {type: kind, text: value}]); setText('');};
   const free = items.filter(i => i.text);
   return <><header className="page-heading"><p className="eyebrow">Votre profil</p><h1>Mes limites</h1><p>Une <strong>ligne</strong> : ce thème n'apparaît jamais dans l'histoire. Un <strong>voile</strong> : il peut exister, mais rien n'est décrit. Personne ne voit vos limites, pas même l'hôte ; le MJ IA les reçoit mêlées à celles des autres joueurs, sans nom, et ne dit jamais qui a demandé quoi.</p></header>
     <section className="panel"><label>Pour<select aria-label="Pour" value={scope} onChange={e => choose(e.target.value)}><option value="profile">Par défaut, pour chaque nouvelle campagne</option>{campaigns.data?.items.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>

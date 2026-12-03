@@ -145,6 +145,8 @@ class Games:
     def limits_check(self, actor, session_id, request_id):
         """Garde-fous GF-6 : l'hôte apprend quels thèmes du scénario heurtent la ligne d'un joueur, sans savoir de qui.
         Le contrôle est fait par gm-agents ; en panne, le salon le dit et le lancement continue."""
+        if actor['token_use'] != 'user':
+            raise AccountError('forbidden', 403)
         with Session(self.accounts.engine) as db:
             _, campaign, lobby = self.host(db, actor, session_id)
         if not lobby.scenario_ref:
@@ -158,7 +160,7 @@ class Games:
         lang = lobby.lang if lobby.lang in ('en', 'fr') else 'en'
         return {'status': status if status in ('checked', 'unavailable') else 'unavailable',
                 'warnings': [{'theme': t, 'label': THEMES[t][lang]} for t in THEMES if t in warnings],
-                # Sans dire s'il existe des limites en texte libre : seulement si le contrôle a pu tout vérifier.
+                # Le contrôle a pu tout vérifier (faux aussi quand le petit modèle de gm-agents est en panne).
                 'complete': status == 'checked' and free_text in ('none', 'checked')}
 
     def players(self, db, campaign, lobby):
