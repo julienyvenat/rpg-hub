@@ -1,0 +1,39 @@
+import {render, screen, fireEvent, within} from '@testing-library/react';
+import {afterEach, expect, it, vi} from 'vitest';
+import App from '../App';
+afterEach(() => {vi.unstubAllGlobals(); history.replaceState(null, '', '/');});
+const KEY = 'sk-ant-api03-very-secret-XyZ9';
+it('saves a key, shows only its last 4 characters, tests, deletes it and accepts a request', async () => {
+  let items: unknown[] = []; let status = 'requested';
+  const calls: {path: string; method?: string; body?: unknown}[] = [];
+  const request = () => ({items: [{id: 'provider-consent/11111111-1111-4111-8111-111111111111', status, scope: 'game', session_id: 'session/x', campaign_id: 'campaign/x', host: 'hote', name: 'Les Brumes', modes: ['claude_api'], missing: [], requested_at: '2026-12-03T10:00:00Z', responded_at: null}], pending: status === 'requested' ? 1 : 0});
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    calls.push({path, method: options?.method, body: options?.body ? JSON.parse(String(options.body)) : undefined});
+    if (path.endsWith('/auth/me?optional=true')) return new Response('{"user":{"id":"user/test","username":"alice","role":"user"},"csrf_token":"csrf"}');
+    if (path.endsWith('/ui/config')) return new Response(JSON.stringify({characters: 'https://characters.test', codex: 'https://codex.test', rules: 'https://rules.test'}));
+    if (path.includes('/me/ai-requests/')) {status = 'accepted'; return new Response(JSON.stringify(request()));}
+    if (path.endsWith('/me/ai-requests')) return new Response(JSON.stringify(request()));
+    const row = {kind: 'claude_api', last4: 'XyZ9', media: false, updated_at: '2026-12-03T10:00:00Z', tested_at: null, test_result: null};
+    if (path.endsWith('/me/ai-providers/claude_api') && options?.method === 'PUT') {items = [row]; return new Response(JSON.stringify(row));}
+    if (path.endsWith('/test')) return new Response(JSON.stringify({...row, tested_at: '2026-12-03T10:01:00Z', test_result: 'no_credit'}));
+    if (options?.method === 'DELETE') items = [];
+    return new Response(JSON.stringify({items, keys_enabled: true, models: {claude_api: [], openrouter: [], claude_subscription: []}}));
+  }));
+  history.replaceState(null, '', '/profile/ai');
+  render(<App/>);
+  expect(await screen.findByRole('heading', {name: "Mes fournisseurs d'IA"})).toBeVisible();
+  expect(await screen.findByLabelText("1 demande d'accord")).toBeVisible();
+  const claude = screen.getByRole('heading', {name: 'Clé Claude API'}).closest('section')!;
+  fireEvent.change(within(claude).getByLabelText('Nouvelle clé'), {target: {value: KEY}});
+  fireEvent.click(within(claude).getByRole('button', {name: 'Enregistrer la clé'}));
+  expect(await within(claude).findByLabelText('Fin de la clé Clé Claude API')).toHaveTextContent('••••XyZ9');
+  expect(calls.find(c => c.method === 'PUT')?.body).toEqual({api_key: KEY});
+  expect(document.body.innerHTML).not.toContain(KEY);
+  fireEvent.click(within(claude).getByRole('button', {name: 'Tester'}));
+  expect(await within(claude).findAllByText('Crédit épuisé')).not.toHaveLength(0);
+  fireEvent.click(within(claude).getByRole('button', {name: 'Supprimer'}));
+  expect(await within(claude).findByText('Aucune clé enregistrée.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: 'Accepter pour toute la campagne'}));
+  expect(await screen.findByRole('button', {name: 'Retirer mon accord'})).toBeVisible();
+  expect(calls.find(c => c.path.includes('/me/ai-requests/'))?.body).toEqual({decision: 'accept', scope: 'campaign'});
+});

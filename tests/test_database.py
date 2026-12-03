@@ -9,9 +9,10 @@ from rpg_hub.config import Settings
 from rpg_hub.core.accounts import User, database_engine
 from rpg_hub.migrations import TABLES, hub_metadata, upgrade_database
 
-HEAD = '0009'
+HEAD = '0010'
 CLAUDE_TABLES = {'claudepreference', 'claudeclient', 'claudegrant', 'claudetoken', 'claudecode', 'claudeplayerhelp'}
 UNIVERSE_TABLES = {'universecocreator', 'universeinvitation'}
+PROVIDER_TABLES = {'providercredential', 'providerconsent', 'gameaiconfig'}
 
 
 def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(tmp_path):
@@ -25,8 +26,9 @@ def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(
         # 0007 (table v1.2) : réglages de la partie choisis au lancement (colonne settings du salon).
         # 0008 : entrées de la mémoire de campagne (lot 0).
         # 0009 (« Créer un univers par chat ») : co-créateurs des univers et invitations.
+        # 0010 (fournisseurs d'IA, lots 0 et 1) : clés des membres, accords, configuration du MJ IA de la partie.
         assert set(inspect(engine).get_table_names()) == (TABLES | {'alembic_version', 'gamelobby', 'lobbyseat', 'memoryentry'}
-                                                          | CLAUDE_TABLES | UNIVERSE_TABLES)
+                                                          | CLAUDE_TABLES | UNIVERSE_TABLES | PROVIDER_TABLES)
         with engine.connect() as db:
             assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == HEAD
         assert 'universe_version' in {column['name'] for column in inspect(engine).get_columns('campaign')}

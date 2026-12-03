@@ -19,6 +19,7 @@ it('launches a game in 4 steps and lands in the host lobby', async () => {
   const calls = stub((path, options) => {
     if (path.endsWith('/games/universes')) return '{"items":[{"id":"codex:universe/demo","name":"Démo","edition_id":"dnd5e-srd-5.2.1"}]}';
     if (path.includes('/games/scenarios')) return '{"items":[{"id":"codex:scenario/crypte","name":"La crypte","summary":"Une nuit"}]}';
+    if (path.endsWith('/games/ai-models')) return '{"items":{"claude_api":[{"id":"claude-haiku-5-5","name":"Claude Haiku 5.5","session_usd":"0.25"}],"openrouter":[{"id":"anthropic/claude-sonnet-5.5","name":"Claude Sonnet 5.5 (OpenRouter)","session_usd":"4.50"}],"claude_subscription":[]}}';
     if (path.endsWith('/games') && options?.method === 'POST') return lobby();
     if (path.includes('/games/1111')) return lobby();
   });
@@ -30,10 +31,13 @@ it('launches a game in 4 steps and lands in the host lobby', async () => {
   // H-7 : réglages de la partie dès le lancement.
   fireEvent.change(screen.getByLabelText('Délai de retour au scénario (minutes de jeu)'), {target: {value: '20'}});
   fireEvent.click(screen.getByLabelText('Aide du joueur (Claude) activée pour tous'));
+  // FIP-1, FIP-5 : façon de faire tourner le MJ IA et modèle, avec le coût estimé d'une séance.
+  fireEvent.change(screen.getByLabelText('Le MJ IA tourne avec'), {target: {value: 'openrouter'}});
+  expect(await screen.findByRole('option', {name: /Claude Sonnet 5.5 \(OpenRouter\) · environ 4.50 \$ par séance/})).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', {name: 'Démarrer la partie'}));
   await screen.findByText("Salon de l'hôte");
   const body = JSON.parse(String(calls.find(c => c.path.endsWith('/games') && c.options?.method === 'POST')?.options?.body));
-  expect(body).toMatchObject({universe_ref: 'codex:universe/demo', edition_id: 'dnd5e-srd-5.2.1', scenario: {id: 'codex:scenario/crypte'}, gm_type: 'ai', expected_players: 2, universe_version: 'base', return_delay_minutes: 20, player_assistance: false});
+  expect(body).toMatchObject({universe_ref: 'codex:universe/demo', edition_id: 'dnd5e-srd-5.2.1', scenario: {id: 'codex:scenario/crypte'}, gm_type: 'ai', expected_players: 2, universe_version: 'base', return_delay_minutes: 20, player_assistance: false, ai: {mode: 'openrouter', model: 'anthropic/claude-sonnet-5.5'}});
   expect(screen.queryByLabelText('Univers de la campagne')).toBeNull();
 });
 it('continues the universe version of a previous campaign (MC-13)', async () => {
@@ -88,4 +92,24 @@ it('joins through the link then picks a pregen and private audio on one screen',
   fireEvent.click(screen.getByRole('button', {name: 'Je suis prêt'}));
   await waitFor(() => expect(calls.some(c => c.options?.method === 'PUT')).toBe(true));
   expect(JSON.parse(String(calls.find(c => c.options?.method === 'PUT')?.options?.body))).toEqual({character_ref: null, pregen: 'guerriere-naine', private_audio: true});
+});
+it('shows who provides the AI GM, who has not answered, and designates a player between sessions (FIP-1, FIP-11)', async () => {
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111');
+  const ai = {mode: 'claude_api', model: 'claude-haiku-5-5', provider: {user_id: 'user/alice', username: 'alice', mode: 'claude_api', model: 'claude-haiku-5-5', consent: 'requested', ready: true}, fallback: [], pending: ['alice'], ready: false};
+  const calls = stub((path, options) => {
+    if (path.endsWith('/games/ai-models')) return '{"items":{"claude_api":[{"id":"claude-haiku-5-5","name":"Claude Haiku 5.5","session_usd":"0.25"}],"openrouter":[],"claude_subscription":[]}}';
+    if (path.endsWith('/ai') && options?.method === 'PUT') return lobby({ai, can_start: false});
+    if (path.includes('/games/1111')) return lobby({ai, can_start: false});
+  });
+  render(<App/>);
+  expect(await screen.findByText(/En attente de l'accord de : alice/)).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Démarrer la partie'})).toBeDisabled();
+  fireEvent.click(await screen.findByText('Changer le fournisseur ou la relève'));
+  const selects = screen.getAllByLabelText('Membre');
+  fireEvent.change(selects[0], {target: {value: 'user/bob'}});
+  fireEvent.change(selects[1], {target: {value: 'user/alice'}});
+  fireEvent.click(screen.getByRole('button', {name: 'Enregistrer et demander les accords'}));
+  await waitFor(() => expect(calls.some(c => c.path.endsWith('/ai') && c.options?.method === 'PUT')).toBe(true));
+  const body = JSON.parse(String(calls.find(c => c.path.endsWith('/ai'))?.options?.body));
+  expect(body).toEqual({mode: 'claude_api', model: 'claude-haiku-5-5', provider_id: 'user/bob', fallback: [{user_id: 'user/alice', mode: 'claude_api', model: 'claude-haiku-5-5'}]});
 });

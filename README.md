@@ -54,6 +54,8 @@ compose_hub up -d --wait hub
 
 Les autres comptes : `rpg-hub create-user` (idem). Voir `docs/accounts.md` pour
 `HUB_TRUSTED_PROXIES` (IP client derrière Traefik) et `HUB_INVITATIONS_ENABLED`.
+`HUB_PROVIDER_KEY_FILE` : clé maître Fernet (fichier 0600 hors base) des clés d'IA des membres, partagée avec
+rpg-media ; voir `docs/ai-providers.md`.
 L'admin saisit le mot de passe au terminal privé. `identity-rotate` crée la
 première clé puis sert aux rotations explicites. PostgreSQL est sur un réseau
 interne sans port publié ; sauvegarder `hub_postgres` **et** `hub_data`.

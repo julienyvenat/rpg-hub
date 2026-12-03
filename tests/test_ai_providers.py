@@ -1,0 +1,357 @@
+"""Fournisseurs d'IA en production, lots 0 et 1 (CDC FIP, §13) : clés enregistrées une fois, chiffrées, jamais
+réaffichées ni journalisées ; « Tester » distingue valide, refusée et crédit épuisé ; une clé ne sert jamais sans accord
+accepté ; rôles membre, hôte et joueur ; reprise des clés OpenRouter de rpg-media."""
+import json
+import logging
+import os
+
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+import httpx
+import pytest
+from sqlmodel import Session
+
+from rpg_hub.api.app import create_app
+from rpg_hub.config import Settings
+from rpg_hub.core.providers import ProviderCredential
+from rpg_hub.core.sessions import GameSession
+
+from test_games import Dependencies, FakePlatform, ORIGIN, PASSWORD, UNIVERSE, login
+
+CLAUDE_KEY = 'sk-ant-api03-SECRET-claude-key-XyZ9'
+OPENROUTER_KEY = 'sk-or-v1-SECRET-openrouter-key-Ab12'
+NO_CREDIT_KEY = 'sk-ant-api03-SECRET-empty-credit-Q777'
+REFUSED_KEY = 'sk-or-v1-SECRET-revoked-key-R000'
+SECRETS = (CLAUDE_KEY, OPENROUTER_KEY, NO_CREDIT_KEY, REFUSED_KEY)
+
+
+def provider_api(request):
+    """Claude API et OpenRouter simulés : la clé décide du résultat."""
+    key = request.headers.get('x-api-key') or request.headers.get('authorization', '').removeprefix('Bearer ')
+    if request.url.host == 'api.anthropic.com':
+        assert json.loads(request.content)['max_tokens'] == 1  # appel minimal
+        if key == NO_CREDIT_KEY:
+            return httpx.Response(400, json={'type': 'error', 'error': {
+                'type': 'invalid_request_error', 'message': 'Your credit balance is too low to access the Anthropic API.'}})
+        return httpx.Response(200, json={'content': []}) if key == CLAUDE_KEY else httpx.Response(401, json={})
+    if key == OPENROUTER_KEY:
+        return httpx.Response(200, json={'data': {'limit': 10, 'limit_remaining': 7.5}})
+    return httpx.Response(401, json={'error': {'message': 'User not found.'}})
+
+
+@pytest.fixture
+def master(tmp_path):
+    folder = tmp_path / 'keys'
+    folder.mkdir(mode=0o700)
+    path = folder / 'master.key'
+    path.write_bytes(Fernet.generate_key())
+    os.chmod(path, 0o600)
+    return path
+
+
+@pytest.fixture
+def hub(tmp_path, master):
+    app = create_app(Settings(tmp_path, 'sqlite:///' + str(tmp_path / 'hub.sqlite'), origin=ORIGIN,
+                              provider_key_file=str(master)),
+                     dependencies=Dependencies(), platform=FakePlatform(),
+                     provider_transport=httpx.MockTransport(provider_api))
+    accounts = app.state.accounts
+    host = accounts.bootstrap('hote', PASSWORD)
+    for name in ('alice', 'bob', 'intrus'):
+        accounts.register(name, PASSWORD, accounts.invite(host.id))
+    app.state.issuer.rotate()
+    _, cookie = accounts.login('hote', PASSWORD, 'local')
+    secrets = {service: app.state.issuer.register_service(host.id, cookie, service, {'rpg-hub': ['hub:membership']}, {})
+               for service in ('gm-agents', 'media', 'table')}
+    yield app, secrets
+    accounts.close()
+
+
+class Recorder:
+    """Toutes les réponses du hub passent par ici : aucune ne doit contenir une clé en clair (§13)."""
+
+    def __init__(self, app):
+        self.app, self.bodies = app, []
+
+    def client(self, name):
+        client = TestClient(self.app, base_url=ORIGIN)
+        headers = login(client, name)
+        recorder = self
+
+        class Wrapped:
+            user = client.get('/api/v1/auth/me').json()['user']
+
+            def __getattr__(self, method):
+                def call(path, **kwargs):
+                    if method != 'get':
+                        kwargs['headers'] = {**headers, **kwargs.get('headers', {})}
+                    response = getattr(client, method)(path, **kwargs)
+                    recorder.bodies.append(response.text + json.dumps(dict(response.headers)))
+                    return response
+                return call
+        return Wrapped()
+
+    def assert_no_secret(self, caplog):
+        for secret in SECRETS:
+            assert not any(secret in body or secret[-12:] in body for body in self.bodies), secret
+            assert secret not in caplog.text
+
+
+def service(app, secrets, name):
+    token = app.state.issuer.service_token(name, secrets[name], 'rpg-hub', ['hub:membership'])['access_token']
+    client = TestClient(app, base_url=ORIGIN)
+
+    def fetch(**body):
+        return client.post('/api/v1/ai-providers/credential', json=body, headers={'Authorization': 'Bearer ' + token})
+    return fetch
+
+
+def test_member_saves_tests_and_deletes_a_key_never_shown_again(hub, caplog):
+    app, _ = hub
+    caplog.set_level(logging.DEBUG)
+    record = Recorder(app)
+    alice, bob = record.client('alice'), record.client('bob')
+    assert alice.get('/api/v1/me/ai-providers').json()['items'] == []
+    saved = alice.put('/api/v1/me/ai-providers/claude_api', json={'api_key': CLAUDE_KEY})
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {'kind': 'claude_api', 'last4': 'XyZ9', 'media': False, 'updated_at': saved.json()['updated_at'],
+                            'tested_at': None, 'test_result': None}
+    # Chiffrée au repos avec la clé maître hors base.
+    with Session(app.state.accounts.engine) as db:
+        row = db.get(ProviderCredential, (alice.user['id'], 'claude_api'))
+        assert CLAUDE_KEY not in row.ciphertext and app.state.providers.cipher.decrypt(row.ciphertext.encode()).decode() == CLAUDE_KEY
+    assert alice.post('/api/v1/me/ai-providers/claude_api/test').json()['test_result'] == 'valid'
+    alice.put('/api/v1/me/ai-providers/claude_api', json={'api_key': NO_CREDIT_KEY})
+    tested = alice.post('/api/v1/me/ai-providers/claude_api/test').json()
+    assert tested['test_result'] == 'no_credit' and tested['last4'] == 'Q777' and tested['tested_at']
+    alice.put('/api/v1/me/ai-providers/openrouter', json={'api_key': REFUSED_KEY, 'media': True})
+    assert alice.post('/api/v1/me/ai-providers/openrouter/test').json()['test_result'] == 'refused'
+    alice.put('/api/v1/me/ai-providers/openrouter', json={'api_key': OPENROUTER_KEY})
+    assert alice.post('/api/v1/me/ai-providers/openrouter/test').json()['test_result'] == 'valid'
+    # Le membre ne voit que ses propres clés.
+    assert bob.get('/api/v1/me/ai-providers').json()['items'] == []
+    assert bob.post('/api/v1/me/ai-providers/openrouter/test').status_code == 404
+    assert [i['kind'] for i in alice.get('/api/v1/me/ai-providers').json()['items']] == ['claude_api', 'openrouter']
+    # Une clé invalide n'est jamais renvoyée dans l'erreur de validation.
+    bad = alice.put('/api/v1/me/ai-providers/claude_api', json={'api_key': CLAUDE_KEY + ' x'})
+    assert bad.status_code == 422
+    assert alice.put('/api/v1/me/ai-providers/claude_subscription', json={'api_key': CLAUDE_KEY}).status_code == 422
+    assert alice.put('/api/v1/me/ai-providers/claude_api', json={'media': True}).status_code == 422  # médias : OpenRouter
+    # « Supprimer » : effacement immédiat et définitif.
+    assert alice.delete('/api/v1/me/ai-providers/openrouter').status_code == 200
+    with Session(app.state.accounts.engine) as db:
+        assert db.get(ProviderCredential, (alice.user['id'], 'openrouter')) is None
+    assert alice.delete('/api/v1/me/ai-providers/openrouter').status_code == 404
+    # Prêt de l'abonnement Claude (FIP-10) : une déclaration, sans clé.
+    lent = alice.put('/api/v1/me/ai-providers/claude_subscription', json={})
+    assert lent.status_code == 200 and lent.json()['last4'] is None
+    record.assert_no_secret(caplog)
+
+
+def test_keys_only_through_the_browser_session(hub):
+    app, _ = hub
+    with TestClient(app, base_url=ORIGIN) as client:
+        assert client.get('/api/v1/me/ai-providers').status_code == 401
+        h = login(client, 'alice')
+        assert client.put('/api/v1/me/ai-providers/claude_api', json={'api_key': CLAUDE_KEY}).status_code == 403  # CSRF
+        token = app.state.issuer.sign
+        alice = client.get('/api/v1/auth/me').json()['user']['id']
+        with Session(app.state.accounts.engine) as db:
+            bearer = token(db, subject=alice, use='user', audience='rpg-hub', scopes=['hub:read', 'hub:write'],
+                           roles=['user'], campaigns={})['access_token']
+        other = TestClient(app, base_url=ORIGIN)
+        assert other.get('/api/v1/me/ai-providers', headers={'Authorization': 'Bearer ' + bearer}).status_code == 403
+        assert client.put('/api/v1/me/ai-providers/claude_api', json={'api_key': CLAUDE_KEY},
+                          headers={**h, 'Authorization': 'Bearer ' + bearer}).status_code == 403
+
+
+def test_without_master_key_nothing_is_stored(tmp_path):
+    app = create_app(Settings(tmp_path, 'sqlite:///' + str(tmp_path / 'hub.sqlite'), origin=ORIGIN),
+                     dependencies=Dependencies(), platform=FakePlatform())
+    app.state.accounts.bootstrap('hote', PASSWORD)
+    try:
+        with TestClient(app, base_url=ORIGIN) as client:
+            h = login(client, 'hote')
+            assert client.get('/api/v1/me/ai-providers').json()['keys_enabled'] is False
+            refused = client.put('/api/v1/me/ai-providers/openrouter', json={'api_key': OPENROUTER_KEY}, headers=h)
+            assert refused.status_code == 503
+            assert client.put('/api/v1/me/ai-providers/claude_subscription', json={}, headers=h).status_code == 200
+    finally:
+        app.state.accounts.close()
+
+
+def test_media_gets_the_openrouter_ciphertext_only_when_chosen_for_media(hub):
+    app, secrets = hub
+    record = Recorder(app)
+    alice = record.client('alice')
+    alice.put('/api/v1/me/ai-providers/openrouter', json={'api_key': OPENROUTER_KEY})
+    alice.put('/api/v1/me/ai-providers/claude_api', json={'api_key': CLAUDE_KEY})
+    media, table = service(app, secrets, 'media'), service(app, secrets, 'table')
+    ask = {'user_id': alice.user['id'], 'kind': 'openrouter', 'purpose': 'media'}
+    assert media(**ask).status_code == 403  # FIP-24 : pas choisie pour les médias
+    alice.put('/api/v1/me/ai-providers/openrouter', json={'media': True})
+    answer = media(**ask)
+    assert answer.status_code == 200 and OPENROUTER_KEY not in answer.text
+    assert app.state.providers.cipher.decrypt(answer.json()['ciphertext'].encode()).decode() == OPENROUTER_KEY
+    assert media(**{**ask, 'kind': 'claude_api'}).status_code == 403
+    assert table(**ask).status_code == 403  # seul rpg-media
+    assert media(**{**ask, 'purpose': 'game'}).status_code == 403
+    with TestClient(app, base_url=ORIGIN) as anonymous:
+        assert anonymous.post('/api/v1/ai-providers/credential', json=ask).status_code == 401
+
+
+def launch(client, **ai):
+    body = {'universe_ref': UNIVERSE, 'edition_id': 'dnd5e-srd-5.2.1', 'gm_type': 'ai', 'expected_players': 2,
+            'ai': ai or {'mode': 'claude_api', 'model': 'claude-haiku-5-5'}}
+    response = client.post('/api/v1/games', json=body)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def seat(app, client, game):
+    token = game['join_url'].rsplit('/', 1)[1]
+    assert client.post('/api/v1/join', json={'token': token}).status_code == 200
+    ident = game['session_id'].removeprefix('session/')
+    seated = client.put(f'/api/v1/games/{ident}/seat', json={'pregen': 'guerriere-naine'})
+    assert seated.status_code == 200, seated.text
+
+
+def test_host_designates_members_who_must_accept_before_an_ai_start(hub, caplog):
+    app, secrets = hub
+    caplog.set_level(logging.DEBUG)
+    record = Recorder(app)
+    host, alice, bob, intrus = (record.client(n) for n in ('hote', 'alice', 'bob', 'intrus'))
+    gm = service(app, secrets, 'gm-agents')
+    assert host.get('/api/v1/games/ai-models').json()['items']['claude_api'][0]['session_usd']
+    bad = host.post('/api/v1/games', json={'universe_ref': UNIVERSE, 'edition_id': 'dnd5e-srd-5.2.1', 'gm_type': 'ai',
+                                           'ai': {'mode': 'claude_api', 'model': 'gpt-unknown'}})
+    assert bad.status_code == 422
+    game = launch(host)
+    ident, session = game['session_id'].removeprefix('session/'), game['session_id']
+    # FIP-11 : par défaut l'hôte fournit ; son accord est demandé comme pour tout membre.
+    assert game['ai']['provider']['username'] == 'hote' and game['ai']['provider']['consent'] == 'requested'
+    assert game['ai']['pending'] == ['hote'] and game['ai']['ready'] is False
+    seat(app, alice, game)
+    lobby = host.get('/api/v1/games/' + ident).json()
+    assert lobby['players'][0]['status'] == 'ready' and lobby['can_start'] is False
+    assert host.post(f'/api/v1/games/{ident}/start').status_code == 409  # pas d'accord du fournisseur principal
+    # Accepter sans clé enregistrée est refusé ; une clé n'est jamais utilisée sans accord accepté.
+    request = host.get('/api/v1/me/ai-requests').json()
+    assert request['pending'] == 1 and request['items'][0]['missing'] == ['claude_api']
+    consent = request['items'][0]['id'].removeprefix('provider-consent/')
+    assert host.post('/api/v1/me/ai-requests/' + consent, json={'decision': 'accept'}).status_code == 409
+    host.put('/api/v1/me/ai-providers/claude_api', json={'api_key': CLAUDE_KEY})
+    host_id = host.user['id']
+    assert gm(user_id=host_id, kind='claude_api', purpose='game', session_id=session).status_code == 403
+    assert host.post('/api/v1/me/ai-requests/' + consent, json={'decision': 'accept'}).json()['items'][0]['status'] == 'accepted'
+    assert gm(user_id=host_id, kind='claude_api', purpose='game', session_id=session).status_code == 200
+    # Entre deux séances (FIP-2), l'hôte désigne une joueuse avec OpenRouter, et lui-même en relève.
+    alice_id = alice.user['id']
+    assert host.put(f'/api/v1/games/{ident}/ai', json={'mode': 'openrouter', 'model': 'anthropic/claude-sonnet-5.5',
+                                                       'provider_id': intrus.user['id']}).status_code == 422  # non membre
+    changed = host.put(f'/api/v1/games/{ident}/ai', json={
+        'mode': 'openrouter', 'model': 'anthropic/claude-sonnet-5.5', 'provider_id': alice_id,
+        'fallback': [{'user_id': host_id, 'mode': 'claude_api', 'model': 'claude-haiku-5-5'}]})
+    assert changed.status_code == 200, changed.text
+    ai = changed.json()['ai']
+    assert (ai['provider']['username'], ai['provider']['consent']) == ('alice', 'requested')
+    assert ai['fallback'][0]['consent'] == 'accepted' and ai['pending'] == ['alice'] and changed.json()['can_start'] is False
+    # Rôles : un joueur ne configure rien et ne répond pas à la demande d'un autre.
+    assert alice.put(f'/api/v1/games/{ident}/ai', json={'mode': 'claude_subscription'}).status_code in (403, 404)
+    mine = alice.get('/api/v1/me/ai-requests').json()['items'][0]
+    assert mine['host'] == 'hote' and mine['modes'] == ['openrouter'] and 'cost' not in json.dumps(mine)
+    alice_consent = mine['id'].removeprefix('provider-consent/')
+    assert bob.post('/api/v1/me/ai-requests/' + alice_consent, json={'decision': 'accept'}).status_code == 404
+    assert alice.post('/api/v1/me/ai-requests/' + alice_consent, json={'decision': 'refuse'}).json()['items'][0]['status'] == 'refused'
+    assert gm(user_id=alice_id, kind='openrouter', purpose='game', session_id=session).status_code == 404  # aucune clé
+    alice.put('/api/v1/me/ai-providers/openrouter', json={'api_key': OPENROUTER_KEY})
+    assert gm(user_id=alice_id, kind='openrouter', purpose='game', session_id=session).status_code == 403  # refusé
+    # Elle change d'avis et accepte pour toute la campagne (FIP-13).
+    accepted = alice.post('/api/v1/me/ai-requests/' + alice_consent, json={'decision': 'accept', 'scope': 'campaign'})
+    assert accepted.json()['items'][0]['scope'] == 'campaign'
+    lobby = host.get('/api/v1/games/' + ident).json()
+    assert lobby['ai']['ready'] is True and lobby['ai']['pending'] == [] and lobby['can_start'] is True
+    assert gm(user_id=alice_id, kind='openrouter', purpose='game', session_id=session).status_code == 200
+    assert gm(user_id=alice_id, kind='claude_api', purpose='game', session_id=session).status_code == 404
+    assert service(app, secrets, 'media')(user_id=alice_id, kind='openrouter', purpose='game',
+                                           session_id=session).status_code == 403
+    started = host.post(f'/api/v1/games/{ident}/start')
+    assert started.status_code == 200 and started.json()['state'] == 'running'
+    # En partie, seule la relève change le fournisseur (FIP-2).
+    assert host.put(f'/api/v1/games/{ident}/ai', json={'mode': 'claude_subscription'}).status_code == 409
+    # Retrait à tout moment (FIP-14) : la clé ne sert plus.
+    assert alice.post('/api/v1/me/ai-requests/' + alice_consent, json={'decision': 'withdraw'}).json()['items'][0]['status'] == 'withdrawn'
+    assert gm(user_id=alice_id, kind='openrouter', purpose='game', session_id=session).status_code == 403
+    # Partie close : plus aucune clé, même acceptée.
+    with Session(app.state.accounts.engine) as db:
+        row = db.get(GameSession, session); row.state = 'closed'; db.add(row); db.commit()
+    assert gm(user_id=host_id, kind='claude_api', purpose='game', session_id=session).status_code == 403
+    record.assert_no_secret(caplog)
+
+
+def test_subscription_mode_and_games_without_ai_choice(hub):
+    app, _ = hub
+    record = Recorder(app)
+    host, alice = record.client('hote'), record.client('alice')
+    game = launch(host, mode='claude_subscription')
+    assert game['ai']['mode'] == 'claude_subscription' and game['ai']['model'] is None
+    consent = host.get('/api/v1/me/ai-requests').json()['items'][0]['id'].removeprefix('provider-consent/')
+    assert host.post('/api/v1/me/ai-requests/' + consent, json={'decision': 'accept'}).status_code == 409
+    host.put('/api/v1/me/ai-providers/claude_subscription', json={})
+    assert host.post('/api/v1/me/ai-requests/' + consent, json={'decision': 'accept'}).status_code == 200
+    seat(app, alice, game)
+    assert host.get('/api/v1/games/' + game['session_id'].removeprefix('session/')).json()['can_start'] is True
+    # Sans choix de fournisseur (préprod, parties existantes) : comportement d'avant, aucun accord à attendre.
+    plain = host.post('/api/v1/games', json={'universe_ref': UNIVERSE, 'edition_id': 'dnd5e-srd-5.2.1', 'gm_type': 'ai'})
+    assert plain.status_code == 201 and plain.json()['ai'] is None
+    human = host.post('/api/v1/games', json={'universe_ref': UNIVERSE, 'edition_id': 'dnd5e-srd-5.2.1',
+                                             'gm_type': 'human', 'ai': {'mode': 'claude_subscription'}})
+    assert human.json()['ai'] is None
+
+
+def test_openrouter_keys_imported_from_media(hub, master):
+    app, _ = hub
+    cipher = Fernet(master.read_bytes())
+    record = Recorder(app)
+    alice, bob = record.client('alice'), record.client('bob')
+    bob.put('/api/v1/me/ai-providers/openrouter', json={'api_key': OPENROUTER_KEY})
+    items = [{'user_id': alice.user['id'], 'ciphertext': cipher.encrypt(REFUSED_KEY.encode()).decode(), 'media': True},
+             {'user_id': bob.user['id'], 'ciphertext': cipher.encrypt(REFUSED_KEY.encode()).decode(), 'media': True},
+             {'user_id': 'user/00000000-0000-4000-8000-000000000000', 'ciphertext': cipher.encrypt(b'x' * 20).decode()}]
+    assert app.state.providers.import_keys(items) == {'imported': 1, 'kept': 1, 'unknown_user': 1}
+    mine = alice.get('/api/v1/me/ai-providers').json()['items']
+    assert mine == [{'kind': 'openrouter', 'last4': 'R000', 'media': True, 'updated_at': mine[0]['updated_at'],
+                     'tested_at': None, 'test_result': None}]
+    kept = bob.get('/api/v1/me/ai-providers').json()['items'][0]
+    assert kept['last4'] == 'Ab12' and kept['media'] is True  # la clé saisie dans le hub l'emporte
+    with pytest.raises(Exception):
+        app.state.providers.import_keys([{'user_id': alice.user['id'],
+                                          'ciphertext': Fernet(Fernet.generate_key()).encrypt(b'other').decode()}])
+
+
+def test_import_command_reads_the_media_export(tmp_path, master, monkeypatch, capsys):
+    """Format écrit par « rpg-media export-provider-keys » : {"items": [{user_id, ciphertext, media}]}."""
+    import sys
+    from rpg_hub.cli import main
+    data = tmp_path / 'data'
+    monkeypatch.setenv('HUB_DATA_DIR', str(data))
+    monkeypatch.setenv('HUB_ORIGIN', 'http://localhost:8000')
+    monkeypatch.setenv('HUB_DEVELOPMENT', 'true')
+    monkeypatch.setenv('HUB_PROVIDER_KEY_FILE', str(master))
+    app = create_app()
+    alice = app.state.accounts.bootstrap('alice', PASSWORD)
+    app.state.accounts.close()
+    export = tmp_path / 'export.json'
+    export.write_text(json.dumps({'items': [{'user_id': alice.id, 'media': True,
+                                             'ciphertext': Fernet(master.read_bytes()).encrypt(OPENROUTER_KEY.encode()).decode()}]}))
+    monkeypatch.setattr(sys, 'argv', ['rpg-hub', 'import-provider-keys', str(export)])
+    main()
+    output = capsys.readouterr().out
+    assert 'Imported: 1' in output and OPENROUTER_KEY not in output
+    app = create_app()
+    try:
+        with Session(app.state.accounts.engine) as db:
+            row = db.get(ProviderCredential, (alice.id, 'openrouter'))
+            assert row.last4 == 'Ab12' and row.media is True
+    finally:
+        app.state.accounts.close()
