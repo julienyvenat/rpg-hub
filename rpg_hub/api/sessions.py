@@ -25,7 +25,7 @@ def table_origin(settings):
 
 
 def register_sessions(app, accounts, settings, Input):
-    store = Sessions(accounts, app.state.campaigns)
+    store = Sessions(accounts, app.state.campaigns, app.state.providers)
     app.state.sessions = store
     scoped = app.state.hub_scoped
     origin = table_origin(settings)

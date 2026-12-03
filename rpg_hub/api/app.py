@@ -60,7 +60,7 @@ def user_view(user):
     return {"id":user.id,"username":user.username,"role":user.global_role}
 
 
-def create_app(settings=None,*,dependencies=None,platform=None):
+def create_app(settings=None,*,dependencies=None,platform=None,provider_transport=None):
     settings=settings or Settings.from_env()
     settings.data_dir.mkdir(parents=True,exist_ok=True)
     if settings.data_dir.is_symlink():
@@ -213,6 +213,8 @@ def create_app(settings=None,*,dependencies=None,platform=None):
     register_claude(app,accounts,settings,Input,mutation)
     from rpg_hub.api.choices import register_choices
     register_choices(app)
+    from .providers import register_providers
+    register_providers(app,accounts,settings,Input,mutation,transport=provider_transport)
     from .sessions import register_sessions
     register_sessions(app,accounts,settings,Input)
     from .games import register_games

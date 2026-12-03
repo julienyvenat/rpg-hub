@@ -19,6 +19,9 @@ class Settings:
     # comme adresses de retour des connecteurs Claude (enregistrement dynamique). La boucle locale est toujours admise.
     claude_resource: str = "https://gm-agents.jdr.yvenat.eu/claude/mcp"
     claude_redirect_hosts: tuple = ("claude.ai","claude.com")
+    # Fournisseurs d'IA (FIP-7) : fichier privé de la clé maître Fernet, hors base, partagé avec gm-agents et media.
+    # Absent : « Mes fournisseurs d'IA » s'affiche mais refuse d'enregistrer une clé.
+    provider_key_file: str|None = None
 
     def __post_init__(self):
         for item in self.trusted_proxies:
@@ -57,7 +60,8 @@ class Settings:
         return cls(data,os.environ.get("HUB_DATABASE_URL","sqlite:///"+str(data/"hub.sqlite")),
                    os.environ.get("HUB_ORIGIN","https://hub.jdr.yvenat.eu"),mode=="true",registration=="true",
                    parse_trusted_proxies(os.environ.get("HUB_TRUSTED_PROXIES","")),invitations=="true",
-                   os.environ.get("HUB_CLAUDE_RESOURCE",gateway),hosts)
+                   os.environ.get("HUB_CLAUDE_RESOURCE",gateway),hosts,
+                   provider_key_file=os.environ.get("HUB_PROVIDER_KEY_FILE") or None)
 
     def uvicorn_proxy_options(self):
         """Uvicorn keyword options: forwarded headers honoured only from trusted proxies."""

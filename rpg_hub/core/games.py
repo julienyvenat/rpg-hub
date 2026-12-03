@@ -53,13 +53,13 @@ def player_status(member, participant, current):
 
 
 class Games:
-    def __init__(self, accounts, campaigns, sessions, platform, dependencies):
+    def __init__(self, accounts, campaigns, sessions, platform, dependencies, providers=None):
         self.accounts, self.campaigns, self.sessions = accounts, campaigns, sessions
-        self.platform, self.dependencies = platform, dependencies
+        self.platform, self.dependencies, self.providers = platform, dependencies, providers
 
     # ---- hôte ----
     def create(self, actor, *, universe_ref, edition_id, scenario, gm_type, names, expected_players, lang, request_id,
-               universe_version='base', settings=None):
+               universe_version='base', settings=None, ai=None):
         if actor['token_use'] != 'user':
             raise AccountError('forbidden', 403)
         self.dependencies.universe(universe_ref, edition_id, actor, request_id)
@@ -73,6 +73,11 @@ class Games:
                              scenario_name=scenario['name'] if scenario else None,
                              expected_players=expected_players, join_token=secrets.token_urlsafe(24), lang=lang,
                              settings=settings, created_at=now()))
+            db.flush()
+            if gm_type == 'ai' and ai is not None:
+                # FIP-1, FIP-11 : façon et modèle choisis par l'hôte, fournisseur par défaut l'hôte lui-même ; son accord
+                # est demandé comme pour tout membre désigné (FIP-12).
+                self.providers.configure(db, actor, db.get(Campaign, campaign.id), mode=ai['mode'], model=ai.get('model'))
             db.commit()
         # Salle et code TV dès le salon ; un échec ici est affiché, l'hôte réessaie.
         self.prepare(actor, game.id, request_id)
@@ -137,9 +142,21 @@ class Games:
                 raise AccountError('invalid_transition', 409)
             if not any(p['status'] == 'ready' for p in self.players(db, campaign, lobby)):
                 raise AccountError('no_ready_player', 409)
+        # Sans accord du fournisseur principal, la séance refuse de passer en cours (Providers.guard_start).
         if game.state == 'open':
             self.sessions.update(actor, session_id, game.version, state='running')
         return self.prepare(actor, session_id, request_id)
+
+    def configure_ai(self, actor, session_id, **choice):
+        """FIP-2 : l'hôte change la façon, le modèle, le fournisseur ou la relève entre deux séances, depuis le salon ;
+        la configuration vaut pour toutes les séances de la campagne."""
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            _, campaign, _ = self.host(db, actor, session_id)
+            if campaign.gm_type != 'ai':
+                raise AccountError('invalid_ai_config', 422)
+            self.providers.configure(db, actor, campaign, **choice)
+            db.commit()
 
     def players(self, db, campaign, lobby):
         current = now()
@@ -163,14 +180,17 @@ class Games:
             game, campaign, lobby = self.host(db, actor, session_id)
             players = self.players(db, campaign, lobby)
             table = lobby.table or {}
+            # Sans configuration (parties d'avant les fournisseurs, préprod), le fournisseur reste celui de gm-agents.
+            ai = self.providers.game_view(db, game, campaign) if self.providers is not None and campaign.gm_type == 'ai' else None
             return {'session_id': game.id, 'campaign_id': campaign.id, 'name': game.names.get(lobby.lang) or
                     game.names.get('en') or game.names.get('fr'), 'state': game.state, 'version': game.version,
                     'gm_type': campaign.gm_type, 'universe_ref': campaign.universe_ref,
                     'scenario': {'id': lobby.scenario_ref, 'name': lobby.scenario_name} if lobby.scenario_ref else None,
                     'expected_players': lobby.expected_players, 'join_token': lobby.join_token,
                     'settings': lobby.settings or None,
-                    'players': players, 'table': table,
-                    'can_start': game.state in ('open', 'running') and any(p['status'] == 'ready' for p in players)}
+                    'players': players, 'table': table, 'ai': ai,
+                    'can_start': game.state in ('open', 'running') and any(p['status'] == 'ready' for p in players)
+                                 and (game.state == 'running' or ai is None or ai['ready'])}
 
     # ---- joueur ----
     def join(self, actor, token):

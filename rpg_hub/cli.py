@@ -124,7 +124,25 @@ def main():
     svc.add_argument("--rotate",action="store_true",help="seule façon de renouveler le secret d'un client existant (remplace le fichier --secret-file)")
     migrate=commands.add_parser("db-upgrade",help="appliquer les migrations versionnées sans démarrer le serveur")
     migrate.add_argument("--baseline-existing",action="store_true",help="adopter explicitement l'ancien schéma identique, après sauvegarde")
+    keys=commands.add_parser("import-provider-keys",help="reprendre les clés OpenRouter exportées par rpg-media (déjà rechiffrées avec HUB_PROVIDER_KEY_FILE)")
+    keys.add_argument("file",help="fichier JSON écrit par « rpg-media export-provider-keys »")
     args=parser.parse_args()
+    if args.command=="import-provider-keys":
+        from rpg_hub.api.app import create_app
+        from rpg_hub.core.accounts import AccountError
+        app=create_app()
+        try:
+            items=json.loads(Path(args.file).read_text())["items"]
+            report=app.state.providers.import_keys(items)
+        except AccountError:
+            raise SystemExit("Import failed: HUB_PROVIDER_KEY_FILE is missing or unusable") from None
+        except Exception as error:
+            # Jamais le contenu du fichier : seulement le type d'erreur (InvalidToken = autre clé maître).
+            raise SystemExit("Import failed: "+type(error).__name__) from None
+        finally:
+            app.state.accounts.close()
+        print("Imported: {imported}, kept (key already in hub): {kept}, unknown user: {unknown_user}".format(**report))
+        return
     if args.command=="db-upgrade":
         from rpg_hub.core.accounts import database_engine
         from rpg_hub.migrations import upgrade_database
