@@ -157,7 +157,8 @@ def test_no_route_or_log_associates_a_limit_with_a_player_by_role(setup, caplog)
 
 def test_host_is_warned_anonymously_in_the_lobby_when_a_theme_crosses_a_line(tmp_path):
     """§13 : un scénario avec un thème sur la ligne d'un joueur déclenche l'avertissement anonyme au lancement ; le
-    hub relaie le contrôle de gm-agents au seul hôte, avec le thème seul, et ne bloque jamais le lancement."""
+    hub relaie le contrôle de gm-agents au seul hôte, avec le thème seul, ne le refait que pour le même groupe, et ne
+    bloque jamais le lancement."""
     import test_games
     hub = test_games.hub.__wrapped__(tmp_path)
     app, platform = next(hub)
@@ -174,20 +175,44 @@ def test_host_is_warned_anonymously_in_the_lobby_when_a_theme_crosses_a_line(tmp
 
     app.state.games.dependencies = checker = Checker()
     with TestClient(app, base_url=ORIGIN) as client:
-        game = test_games.launch(client, test_games.login(client, 'hote'))
+        hh = test_games.login(client, 'hote')
+        game = test_games.launch(client, hh)
         path = '/api/v1/games/'+game['session_id'].split('/')[1]+'/limits-check'
-        warned = client.get(path)
-        assert warned.status_code == 200 and warned.json() == {
-            'status': 'checked', 'warnings': [{'theme': 'torture', 'label': 'Torture'}], 'complete': True}
-        assert calls == [(game['campaign_id'], 'codex:scenario/brumes', 'fr', calls[0][3])]
+        token = game['join_url'].rsplit('/', 1)[1]
+
+        def join(username):
+            player = TestClient(app, base_url=ORIGIN)
+            assert player.post('/api/v1/join', json={'token': token},
+                               headers=test_games.login(player, username)).status_code == 200
+
+        # Rien n'est contrôlé sans que l'hôte le demande, ni sans joueur ; lire le verdict ne relance rien.
+        assert client.get(path).json() == {'status': 'waiting', 'warnings': [], 'complete': False}
+        assert client.post(path, headers=hh).status_code == 409 and calls == []
+        assert client.post(path).status_code == 403  # cookie sans Origin ni CSRF
+        join('alice')
         checker.result = RuntimeError('gm-agents down')
-        assert client.get(path).json() == {'status': 'unavailable', 'warnings': [], 'complete': False}
+        assert client.post(path, headers=hh).json() == {'status': 'unavailable', 'warnings': [], 'complete': False,
+                                                         'stale': False}
+        checker.result = Checker.result  # en panne, le contrôle peut être refait
+        warned = {'status': 'checked', 'warnings': [{'theme': 'torture', 'label': 'Torture'}], 'complete': True,
+                  'stale': False}
+        assert client.post(path, headers=hh).json() == warned and client.get(path).json() == warned
+        assert calls[-1] == (game['campaign_id'], 'codex:scenario/brumes', 'fr', calls[0][3]) and len(calls) == 2
+        # Même groupe (après une adaptation du scénario) : le contrôle est refait.
+        checker.result = {'status': 'checked', 'warnings': [], 'free_text': 'none'}
+        assert client.post(path, headers=hh).json()['warnings'] == [] and len(calls) == 3
+        # Un joueur arrive : refaire le contrôle le désignerait. Le verdict est gardé, marqué ancien, sans appel.
+        checker.result = {'status': 'checked', 'warnings': [{'theme': 'gore'}], 'free_text': 'none'}
+        join('bob')
+        stale = {'status': 'checked', 'warnings': [], 'complete': True, 'stale': True}
+        assert client.post(path, headers=hh).json() == stale and client.get(path).json() == stale and len(calls) == 3
         client.cookies.clear()
-        test_games.login(client, 'alice')
-        assert client.get(path).status_code == 404  # un joueur ne voit pas le contrôle de l'hôte
+        ah = test_games.login(client, 'alice')
+        assert client.get(path).status_code == 404  # un joueur ne voit ni ne lance le contrôle de l'hôte
+        assert client.post(path, headers=ah).status_code == 404
         table = {'sub': 'service/table', 'token_use': 'service', 'scope': ['hub:read'], 'campaigns': {}}
         with pytest.raises(AccountError):  # un service, même alloué MJ, n'obtient pas le contrôle de l'hôte
-            app.state.games.limits_check(table, game['session_id'], 'rid')
+            app.state.games.run_limits_check(table, game['session_id'], 'rid')
         client.cookies.clear()
         free = test_games.launch(client, test_games.login(client, 'hote'), scenario=None)
         assert client.get('/api/v1/games/'+free['session_id'].split('/')[1]+'/limits-check').json() == {

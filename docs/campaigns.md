@@ -70,11 +70,15 @@ Le MJ IA (service gm-agents alloué MJ) lit `GET /api/v1/campaigns/{id}/limits/t
 sur un voile du même thème. Table `playerlimits` (migration 0010) ; les journaux ne portent ni thème, ni texte, ni
 joueur.
 
-**Avertissement au lancement (GF-6, GF-7).** Dans le salon « Lancer une partie », l'hôte lit
-`GET /api/v1/games/{id}/limits-check` : le hub demande à gm-agents (`POST /api/v1/campaigns/{id}/launch-check`, jeton
+**Avertissement au lancement (GF-6, GF-7).** Dans le salon « Lancer une partie », l'hôte lance le contrôle
+(`POST /api/v1/games/{id}/limits-check`, au plus tard au démarrage de la partie) et en relit le verdict
+(`GET`, qui ne relance rien). Le hub demande à gm-agents (`POST /api/v1/campaigns/{id}/launch-check`, jeton
 utilisateur frais `gm-agents:read`) quels thèmes sensibles du scénario, encore traités normalement, heurtent la ligne
-d'un joueur, y compris une ligne en texte libre jugée par un petit modèle. Réponse : `status` (`checked`,
-`unavailable`, `no_scenario`), `warnings` (thème et libellé seulement : « Un joueur a une ligne sur ce thème ») et
-`complete` (le contrôle a tout vérifié). Jamais un nom, un compte ou un texte libre ; gm-agents en panne ou trop lent
-(15 s) : `unavailable`, et la partie peut quand même commencer. L'hôte adapte le scénario dans le Studio (voile ou
-retrait du thème) ou en choisit un autre, puis « Vérifier de nouveau ».
+d'un membre actif de la campagne, y compris une ligne en texte libre jugée par un petit modèle. Réponse : `status`
+(`waiting`, `checked`, `unavailable`, `no_scenario`), `warnings` (thème et libellé seulement : « Un joueur a une ligne
+sur ce thème »), `complete` (le contrôle a tout vérifié) et `stale` (le groupe a changé depuis). Jamais un nom, un
+compte ou un texte libre ; gm-agents en panne ou trop lent (15 s) : `unavailable`, et la partie peut quand même
+commencer. Le verdict est gardé dans `gamelobby.limits_check` (migration 0010) avec l'empreinte du groupe contrôlé : il
+n'est refait que pour le même groupe (après que l'hôte a adapté le scénario dans le Studio), car un contrôle refait
+après une arrivée ou un départ désignerait ce joueur ; un contrôle en panne peut toujours être refait. Limite connue :
+avec un seul joueur en plus de l'hôte, l'avertissement le désigne forcément.
