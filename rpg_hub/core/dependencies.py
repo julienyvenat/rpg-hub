@@ -80,14 +80,14 @@ class Dependencies:
             raise AccountError('dependency_unavailable',503) from None
 
     def launch_check(self,campaign_id,scenario_ref,lang,actor,request_id):
-        """Garde-fous GF-6 : contrôle des limites de la table au lancement, demandé à gm-agents au nom de l'hôte (jeton de
-        lecture frais). Seuls les thèmes reviennent, jamais un joueur ni un texte libre."""
+        """Garde-fous GF-6 : contrôle des limites de la table au lancement, demandé à gm-agents au nom de l'hôte (jeton frais
+        `gm-agents:launch_check`, que /auth/token n'émet jamais : seul le hub, qui garde le verdict, peut le demander). Seuls les thèmes reviennent, jamais un joueur ni un texte libre."""
         with Session(self.issuer.accounts.engine) as session:
             self.issuer.accounts.transaction(session)
             user=session.get(User,actor['sub'])
             if actor['token_use']!='user' or user is None or not user.active:
                 raise AccountError('forbidden',403)
-            token=self.issuer.sign(session,subject=user.id,use='user',audience='rpg-gm-agents',scopes=['gm-agents:read'],
+            token=self.issuer.sign(session,subject=user.id,use='user',audience='rpg-gm-agents',scopes=['gm-agents:launch_check'],
                 roles=[user.global_role],campaigns=self.issuer.membership(session,user))['access_token']
         try:
             # Le petit modèle oui/non peut prendre quelques secondes ; au-delà, le salon affiche « indisponible ».

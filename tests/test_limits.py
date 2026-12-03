@@ -232,7 +232,7 @@ def test_launch_check_reaches_gm_agents_as_the_host_with_a_read_token(tmp_path):
         seen.append(request)
         claims = verify_token(request.headers['Authorization'].removeprefix('Bearer '), app.state.issuer.jwks(),
                               issuer=ORIGIN, audience='rpg-gm-agents')
-        assert claims['sub'] == user.id and claims['scope'] == ['gm-agents:read']
+        assert claims['sub'] == user.id and claims['scope'] == ['gm-agents:launch_check']
         assert request.method == 'POST' and request.url.path == '/api/v1/campaigns/'+campaign.id.split('/')[1]+'/launch-check'
         assert request.content and b'codex:scenario/brumes' in request.content
         return httpx.Response(200, json={'status': 'checked', 'warnings': [{'theme': 'gore'}], 'free_text': 'none'})
@@ -265,3 +265,16 @@ def test_player_routes_take_the_cookie_only_and_csrf_guards_every_change(setup):
             assert client.put(path, json={'items': []}, headers={**headers, 'Origin': 'https://evil.test'}).status_code == 403
         assert client.delete('/api/v1/me/campaigns/'+cid+'/limits', headers={'Origin': ORIGIN}).status_code == 403
         assert app.state.limits.mine(alice)['items'][0]['text'] == SECRET
+
+
+def test_a_host_never_gets_the_launch_check_scope_from_the_browser_flow(setup):
+    """Le contrôle de gm-agents n'est ouvert qu'au jeton signé par le hub (verdict gardé par groupe) : /auth/token ne
+    l'émet jamais, même au MJ de la campagne, sinon l'hôte le relancerait après chaque arrivée."""
+    from rpg_hub.identity.claims import verify_token
+    app, (gm, alice, outsider), campaign = setup
+    app.state.issuer.rotate()
+    _, cookie = app.state.accounts.login('admin', PASSWORD, 'scope-test')
+    token = app.state.issuer.user_token(cookie, 'rpg-gm-agents')['access_token']
+    claims = verify_token(token, app.state.issuer.jwks(), issuer=ORIGIN, audience='rpg-gm-agents')
+    assert campaign.id in claims['campaigns'] and 'gm-agents:read' in claims['scope']
+    assert 'gm-agents:launch_check' not in claims['scope']

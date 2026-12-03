@@ -73,7 +73,7 @@ joueur.
 **Avertissement au lancement (GF-6, GF-7).** Dans le salon « Lancer une partie », l'hôte lance le contrôle
 (`POST /api/v1/games/{id}/limits-check`, au plus tard au démarrage de la partie) et en relit le verdict
 (`GET`, qui ne relance rien). Le hub demande à gm-agents (`POST /api/v1/campaigns/{id}/launch-check`, jeton
-utilisateur frais `gm-agents:read`) quels thèmes sensibles du scénario, encore traités normalement, heurtent la ligne
+utilisateur frais `gm-agents:launch_check`, que `/auth/token` n'émet jamais) quels thèmes sensibles du scénario, encore traités normalement, heurtent la ligne
 d'un membre actif de la campagne, y compris une ligne en texte libre jugée par un petit modèle. Réponse : `status`
 (`waiting`, `checked`, `unavailable`, `no_scenario`), `warnings` (thème et libellé seulement : « Un joueur a une ligne
 sur ce thème »), `complete` (le contrôle a tout vérifié) et `stale` (le groupe a changé depuis). Jamais un nom, un
