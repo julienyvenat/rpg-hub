@@ -77,8 +77,8 @@ le hub refuse si la dépense de la séance ou du mois, réservations en cours co
 renvoie l'usage du fournisseur (jetons) et le coût calculé, qui remplace l'estimation (rapprochement). Un appel jamais
 rapproché (gm-agents arrêté en plein appel) reste compté à son estimation : on se trompe du côté du membre.
 
-À **80 %** d'un plafond (séance ou mois), ou dès qu'un appel est refusé par ce plafond, une alerte est posée pour le seul
-membre qui paie (FIP-16), une fois par plafond et par période : badge « ! » sur « Fournisseurs d'IA » dans la navigation (`alerts` de `GET /api/v1/me/ai-requests`) et
+À **80 %** d'un plafond (séance ou mois) une alerte est posée pour le seul membre qui paie (FIP-16), et une seconde
+(« plafond atteint », seuil 100) dès qu'un appel est refusé par ce plafond ; chacune une fois par plafond et par période : badge « ! » sur « Fournisseurs d'IA » dans la navigation (`alerts` de `GET /api/v1/me/ai-requests`) et
 message sur la page. Personne d'autre ne voit un montant : ni l'hôte, ni les joueurs, ni le salon (FIP-23).
 
 ## Services : texte chiffré seulement

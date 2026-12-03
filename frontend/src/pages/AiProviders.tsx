@@ -17,7 +17,7 @@ function Costs() {
   const amount = (value: string | null) => Number((value || '').replace(',', '.'));
   return <section className="panel"><h2>Mes plafonds et mes coûts</h2>
     <p>Vos plafonds valent pour toutes les parties qui utilisent vos clés. Chaque appel du MJ IA est vérifié avant d'être envoyé ; une alerte vous prévient à 80 %. Vous seul voyez ces montants (coût estimé, en dollars).</p>
-    {data.alerts.filter(a => !a.seen).map(a => <p className="notice error" role="alert" key={a.id}>{a.threshold} % de votre plafond {a.scope === 'session' ? 'de séance'+(a.name ? ' (« '+a.name+' »)' : '') : 'du mois '+a.period} atteint : {usd(a.spent_usd)} sur {usd(a.cap_usd)}.</p>)}
+    {data.alerts.filter(a => !a.seen).map(a => <p className="notice error" role="alert" key={a.id}>{a.threshold >= 100 ? 'Plafond' : a.threshold+' % de votre plafond'} {a.scope === 'session' ? 'de séance'+(a.name ? ' (« '+a.name+' »)' : '') : 'du mois '+a.period} atteint{a.threshold >= 100 ? ' : un appel du MJ IA a été refusé ('+usd(a.spent_usd)+' déjà dépensés sur '+usd(a.cap_usd)+').' : ' : '+usd(a.spent_usd)+' sur '+usd(a.cap_usd)+'.'}</p>)}
     <ActionForm label="Enregistrer mes plafonds" action={async f => setView(await mutate<AiUsage>('/me/ai-limits', {session_usd: amount(field(f, 'session_usd')), month_usd: amount(field(f, 'month_usd'))}, 'PUT'))}>
       <label>Plafond par séance ($)<input name="session_usd" inputMode="decimal" required defaultValue={String(data.limits.session_usd)}/></label>
       <label>Plafond par mois ($)<input name="month_usd" inputMode="decimal" required defaultValue={String(data.limits.month_usd)}/></label>

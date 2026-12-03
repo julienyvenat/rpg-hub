@@ -95,8 +95,9 @@ def test_caps_checked_before_each_call_and_alert_for_the_payer_only(hub, caplog)
     # Plafond de séance : 0,5 réservé + 0,6 > 1,0 ; refusé avant l'appel, rien n'est réservé.
     refused = reserve(0.6)
     assert refused.status_code == 409 and refused.json()['error']['details'][0]['code'] == 'provider_session_cap'
-    # Bloquée par son plafond, Alice le sait aussitôt, même sans appel rapproché au-delà des 80 %.
-    assert [(a['scope'], a['spent_usd']) for a in alice.get('/api/v1/me/ai-usage').json()['alerts']] == [('session', 0.5)]
+    # Bloquée par son plafond, Alice le sait aussitôt (« plafond atteint », 100), même sans avoir franchi les 80 %.
+    assert [(a['scope'], a['threshold'], a['spent_usd']) for a in alice.get('/api/v1/me/ai-usage').json()['alerts']] == [
+        ('session', 100, 0.5)]
     # Rapprochement : le coût réel remplace l'estimation.
     settled = gm('usage', reservation=first.json()['reservation'], **usage(0.3))
     assert settled.status_code == 200, settled.text
@@ -107,8 +108,9 @@ def test_caps_checked_before_each_call_and_alert_for_the_payer_only(hub, caplog)
     gm('usage', reservation=second.json()['reservation'], **usage(0.55, output_tokens=900))
     # 0,85 $ sur 1 $ : l'alerte de la séance (une seule par plafond et par séance) est pour Alice seule (FIP-16).
     mine = alice.get('/api/v1/me/ai-usage').json()
-    assert [(a['scope'], a['threshold'], a['seen']) for a in mine['alerts']] == [('session', 80, False)]
-    assert mine['unseen'] == 1 and alice.get('/api/v1/me/ai-requests').json()['alerts'] == 1
+    assert [(a['scope'], a['threshold'], a['seen']) for a in mine['alerts']] == [('session', 80, False),
+                                                                                  ('session', 100, False)]
+    assert mine['unseen'] == 2 and alice.get('/api/v1/me/ai-requests').json()['alerts'] == 2
     (played,) = mine['games']
     assert played['campaign_id'] == game['campaign_id'] and round(played['spent_usd'], 4) == 0.85
     (sitting,) = played['sessions']
@@ -156,7 +158,7 @@ def test_month_cap_applies_to_every_game_using_the_key(hub):
     refused = reserve(games[1], 0.1)
     assert refused.status_code == 409 and refused.json()['error']['details'][0]['code'] == 'provider_month_cap'
     alerts = host.get('/api/v1/me/ai-usage').json()['alerts']
-    assert [(a['scope'], a['threshold']) for a in alerts] == [('month', 80)]
+    assert [(a['scope'], a['threshold']) for a in alerts] == [('month', 100), ('month', 80)]
     assert len(host.get('/api/v1/me/ai-usage').json()['games']) == 2
 
 
