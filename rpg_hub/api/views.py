@@ -97,6 +97,7 @@ class SessionContext(View):
     gm_type: Literal['human','ai']
     viewer_role: Literal['gm','player']
     scenario_ref: str | None = None  # scénario choisi au lancement de la partie (déjà visible dans le salon)
+    demo: bool = False  # partie de démo du hub : seule partie que le faux fournisseur de gm-agents joue en production
     participants: list[PresenceView]
     total: int
     limit: int

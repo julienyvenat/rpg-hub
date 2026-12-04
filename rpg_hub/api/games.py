@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from pydantic import Field, StrictBool, StrictInt
 
 from rpg_hub.core.accounts import AccountError
+from rpg_hub.core.demo import Demo
 from rpg_hub.core.games import Games
 from rpg_hub.core.platform import Platform
 from rpg_hub.core.references import CHARACTER_PATTERN
@@ -25,6 +26,7 @@ def register_games(app, accounts, settings, Input, platform=None):
     games = Games(accounts, app.state.campaigns, app.state.sessions, platform, app.state.dependencies,
                   app.state.providers)
     app.state.games, app.state.platform = games, platform
+    demo = Demo(accounts, games, platform)
 
     class Scenario(Input):
         id: str = Field(pattern=SCENARIO, max_length=160)
@@ -167,3 +169,17 @@ def register_games(app, accounts, settings, Input, platform=None):
         view['table_url'] = (platform.origins['table'] + '/sessions/' + view['session_id'].removeprefix('session/')
                              if view['state'] == 'running' else None)
         return view
+
+    # ---- démo en deux clics (CDC Parcours, lot 4) ----
+    class DemoStart(Input):
+        character: str = Field(pattern=r'^[a-z0-9]+(?:-[a-z0-9]+)*$', max_length=64)
+        lang: Literal['fr', 'en'] = 'fr'
+
+    @app.get('/api/v1/demo')
+    def demo_page(request: Request, lang: Literal['fr', 'en'] = 'fr', actor=Depends(scoped('hub:read'))):
+        return demo.page(actor, lang, request.state.request_id)
+
+    @app.post('/api/v1/demo', status_code=201)
+    def demo_start(body: DemoStart, request: Request, actor=Depends(scoped('hub:write', True))):
+        session_id = demo.start(actor, body.character, body.lang, request.state.request_id)
+        return with_table({'session_id': session_id, 'state': 'running'})
