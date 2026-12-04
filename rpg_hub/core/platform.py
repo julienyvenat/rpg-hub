@@ -77,7 +77,8 @@ class Platform:
             session.commit()
 
     # ---- transport ----
-    def call(self, service, method, path, user_id, request_id, *, body=None, params=None, anonymous=False):
+    def call(self, service, method, path, user_id, request_id, *, body=None, params=None, anonymous=False, accept=()):
+        """`accept` : statuts d'erreur attendus, rendus comme `None` au lieu d'une erreur (fiche déjà là, univers absent)."""
         headers = {'X-Request-ID': request_id, 'Accept': 'application/json'}
         if not anonymous:
             headers['Authorization'] = 'Bearer ' + self.token(user_id, service)
@@ -91,6 +92,8 @@ class Platform:
                         raw.extend(chunk)
                         if len(raw) > 1024 * 1024:
                             raise ValueError()
+                    if response.status_code in accept:
+                        return None
                     if response.status_code in (404, 409, 422, 403):
                         raise AccountError('dependency_refused', 409)
                     if response.status_code >= 300:
@@ -140,6 +143,33 @@ class Platform:
     def preparation(self, user_id, session_id, request_id):
         return self.call('table', 'GET', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/prepare',
                          user_id, request_id)
+
+    # ---- démo (CDC Parcours, lot 4) ----
+    def demo_package(self, user_id, request_id):
+        return self.call('codex', 'GET', '/api/v1/demo', user_id, request_id)
+
+    def seed_demo(self, user_id, slug, package, request_id):
+        """Univers de démo du MJ de la démo et ses fiches, depuis le paquet du codex (idempotent, comme `preprod seed`)."""
+        universe = 'universe/' + slug
+        if self.call('codex', 'GET', '/api/v1/universes/' + slug, user_id, request_id, accept=(404,)) is None:
+            self.call('codex', 'POST', '/api/v1/universes', user_id, request_id, body={
+                'id': universe, 'owner_sub': user_id, 'edition_id': package['universe']['edition_id'],
+                'name': package['universe']['name'], 'description': package['universe']['description']})
+        for entity in package['entities']:
+            self.call('codex', 'POST', f'/api/v1/universes/{slug}/entities', user_id, request_id, accept=(409,),
+                      body={'universe_id': universe, 'visibility': 'gm', 'data': {}, **entity})
+
+    def create_demo_pregen(self, user_id, campaign, character, request_id):
+        """Personnage prêt de la démo : fiche niveau 1 calculée par characters depuis le profil du paquet, initialisée."""
+        from uuid import uuid4
+        created = self.call('characters', 'POST', '/api/v1/characters/pregen', user_id, request_id, body={
+            'name': character['name'], 'universe_ref': campaign.universe_ref, 'campaign_ref': campaign.id,
+            'edition_id': campaign.edition_id, 'expected_version': 0, 'operation_id': str(uuid4()),
+            'build': character['build']})
+        self.call('characters', 'POST', '/api/v1/characters/' + created['id'].split('/')[-1] + '/state', user_id,
+                  request_id, body={'kind': 'initialize', 'expected_version': created['version'],
+                                    'operation_id': str(uuid4())})
+        return 'characters:' + created['id']
 
     # ---- characters ----
     def characters(self, user_id, request_id):
