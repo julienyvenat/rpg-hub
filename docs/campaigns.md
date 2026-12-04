@@ -57,3 +57,22 @@ scénario principal (PS-17), et `player_assistance` (booléen, `true` par défau
 (CM-24). Ils sont gardés dans `gamelobby.settings` (migration 0006, `NULL` pour les salons existants) et
 envoyés à la table dans le corps de « prépare-toi » (`settings`). La table ne les applique qu'une fois ; l'hôte
 les modifie ensuite, pour tous ou par joueur, dans sa console sur la table.
+
+## Démo en deux clics (CDC « Parcours jusqu'à la première séance », lot 4)
+
+« Essayer une démo » sur l'accueil (`/demo`, en anglais `/demo/en`), puis un personnage prêt : la table s'ouvre et le MJ
+IA joue « Le Phare des Brumes » sans clé (PRS-6, PRS-7). `GET /api/v1/demo?lang=fr|en` (`hub:read`) rend le scénario et
+les personnages prêts du paquet de démo du codex (`GET /api/v1/demo` du codex). `POST /api/v1/demo`
+`{character, lang}` (`hub:write`, CSRF) rend `{session_id, state, table_url}` (201) :
+
+- l'hôte est le compte système `@demo` (« MJ de la démo », créé au premier usage, nom refusé à l'inscription, mot de
+  passe aléatoire jamais gardé) : la table exige un MJ du hub comme hôte d'une partie MJ IA, et le débutant n'est que
+  joueur, si bien qu'aucune donnée de ses vraies campagnes n'entre dans la démo ;
+- l'univers `demo-<empreinte du contenu>` appartient à `@demo`, semé depuis le paquet (une fois par version du contenu,
+  comme `preprod seed`) ; chaque partie a sa campagne et sa version d'univers ;
+- la fiche du joueur est créée par characters (`POST /api/v1/characters/pregen`, profil du paquet), puis la séance passe
+  en cours et la table est préparée ;
+- une démo pas encore close où le joueur est assis est reprise au lieu d'en créer une autre.
+
+Le contexte de séance porte `demo` (`true` pour les seules campagnes de `@demo`). gm-agents le lit avec son jeton machine
+et ne sert le faux fournisseur, en production, qu'à ces parties (exception à FIP-4).

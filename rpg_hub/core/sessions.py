@@ -153,4 +153,7 @@ class Sessions:
             if lobby is None:  # séance suivante d'une partie : même campagne, même scénario
                 lobby = db.exec(select(GameLobby).where(GameLobby.campaign_id == campaign.id)
                                 .order_by(GameLobby.created_at.desc())).first()
-            return game, campaign, role, lobby.scenario_ref if lobby else None, participants, total
+            from .demo import DEMO_HOST  # demo importe games, qui importe sessions
+            owner = db.get(User, campaign.owner_id)
+            demo = owner is not None and owner.username == DEMO_HOST  # partie de démo : faux fournisseur permis (PRS-7)
+            return game, campaign, role, lobby.scenario_ref if lobby else None, demo, participants, total
