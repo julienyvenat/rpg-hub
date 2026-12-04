@@ -9,10 +9,11 @@ from rpg_hub.config import Settings
 from rpg_hub.core.accounts import User, database_engine
 from rpg_hub.migrations import TABLES, hub_metadata, upgrade_database
 
-HEAD = '0011'
+HEAD = '0012'
 CLAUDE_TABLES = {'claudepreference', 'claudeclient', 'claudegrant', 'claudetoken', 'claudecode', 'claudeplayerhelp'}
 UNIVERSE_TABLES = {'universecocreator', 'universeinvitation'}
-PROVIDER_TABLES = {'providercredential', 'providerconsent', 'campaignaiconfig'}
+PROVIDER_TABLES = {'providercredential', 'providerconsent', 'campaignaiconfig', 'providerlimit', 'provideruse',
+                   'provideralert'}
 ONBOARDING_TABLES = {'hostonboarding'}
 
 
@@ -28,7 +29,8 @@ def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(
         # 0008 : entrées de la mémoire de campagne (lot 0).
         # 0009 (« Créer un univers par chat ») : co-créateurs des univers et invitations.
         # 0010 (fournisseurs d'IA, lots 0 et 1) : clés des membres, accords, configuration du MJ IA de la partie.
-        # 0011 (parcours jusqu'à la première séance, lot 3) : progression de l'assistant de l'hôte.
+        # 0011 (fournisseurs d'IA, lot 2) : plafonds des membres, consommation de leurs clés, alertes à 80 %.
+        # 0012 (parcours jusqu'à la première séance, lot 3) : progression de l'assistant de l'hôte.
         assert set(inspect(engine).get_table_names()) == (TABLES | {'alembic_version', 'gamelobby', 'lobbyseat', 'memoryentry'}
                                                           | CLAUDE_TABLES | UNIVERSE_TABLES | PROVIDER_TABLES
                                                           | ONBOARDING_TABLES)

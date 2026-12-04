@@ -1,17 +1,22 @@
-"""Fournisseurs d'IA en production, lots 0 et 1 (FIP-1 à FIP-14).
+"""Fournisseurs d'IA en production, lots 0 à 2 (FIP-1 à FIP-16).
 
 Chaque membre enregistre une fois ses clés (Claude API, OpenRouter) ou déclare prêter son abonnement Claude. Une clé est
 chiffrée (Fernet) avec la clé maître hors base (HUB_PROVIDER_KEY_FILE) et n'est jamais renvoyée en clair : le navigateur
 n'en voit que les 4 derniers caractères, et seuls rpg-gm-agents et rpg-media, qui partagent la clé maître, reçoivent le
 texte chiffré pour le déchiffrer au moment de l'appel (FIP-7). L'hôte désigne le membre fournisseur d'une partie et son
 ordre de relève ; une clé ou un abonnement ne sert qu'après l'accord de son propriétaire, pour la partie ou la campagne.
+
+Lot 2 : chaque membre fixe ses plafonds par séance et par mois (FIP-15), valables pour toutes les parties qui utilisent sa
+clé. gm-agents réserve l'estimation de chaque appel avant de l'envoyer (refus si un plafond serait dépassé), puis la
+remplace par le coût calculé sur l'usage renvoyé par le fournisseur ; à 80 % d'un plafond, une alerte va au seul membre
+qui paie (FIP-16). Les montants ne sont visibles que par lui (FIP-23).
 """
 from datetime import datetime
 import logging
 from uuid import uuid4
 
 import httpx
-from sqlalchemy import Column, JSON
+from sqlalchemy import Column, JSON, UniqueConstraint, func
 from sqlmodel import Field, Session, SQLModel, select
 
 from .accounts import AccountError, User, now, utc
@@ -33,6 +38,10 @@ MODELS = {
 }
 TEST_MODEL = 'claude-haiku-5-5'
 MAX_FALLBACK = 4
+# FIP-15 : plafonds proposés par défaut, en dollars (la monnaie des factures Claude API et OpenRouter).
+DEFAULT_LIMITS = {'session_usd': 5.0, 'month_usd': 20.0}
+ALERT_THRESHOLD = 80  # FIP-16 : alerte à 80 % de chaque plafond
+BLOCKED_THRESHOLD = 100  # plafond atteint : un appel du MJ IA a été refusé
 
 
 class ProviderCredential(SQLModel, table=True):
@@ -74,6 +83,52 @@ class CampaignAiConfig(SQLModel, table=True):
     # [{"user_id", "mode", "model"}] dans l'ordre de relève choisi par l'hôte.
     fallback: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     updated_at: datetime
+
+
+class ProviderLimit(SQLModel, table=True):
+    """Plafonds personnels d'un membre (FIP-15) ; sans ligne, les valeurs par défaut."""
+    user_id: str = Field(foreign_key='user.id', primary_key=True)
+    session_usd: float
+    month_usd: float
+    updated_at: datetime
+
+
+class ProviderUse(SQLModel, table=True):
+    """Consommation : un appel du MJ IA avec la clé d'un membre. Réservé à son estimation avant l'appel, puis rapproché
+    du coût calculé sur l'usage renvoyé par le fournisseur. Un appel jamais rapproché reste compté à son estimation."""
+    id: str = Field(default_factory=lambda: 'provider-use/' + str(uuid4()), primary_key=True)
+    user_id: str = Field(foreign_key='user.id', index=True)
+    campaign_id: str = Field(foreign_key='campaign.id', index=True)
+    session_id: str = Field(foreign_key='gamesession.id', index=True)
+    kind: str
+    model: str | None = None
+    status: str = 'reserved'  # reserved | settled
+    estimate_usd: float
+    amount_usd: float  # ce qui compte pour les plafonds : l'estimation, puis le coût rapproché
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    created_at: datetime = Field(index=True)
+    settled_at: datetime | None = None
+
+
+class ProviderAlert(SQLModel, table=True):
+    """Alerte à 80 % d'un plafond (FIP-16), une par plafond et par période (séance ou mois), pour le seul membre qui paie."""
+    __table_args__ = (UniqueConstraint('user_id', 'scope', 'period', 'threshold'),)
+    id: str = Field(default_factory=lambda: 'provider-alert/' + str(uuid4()), primary_key=True)
+    user_id: str = Field(foreign_key='user.id', index=True)
+    scope: str  # session | month
+    period: str  # identifiant de la séance, ou AAAA-MM
+    threshold: int
+    spent_usd: float
+    cap_usd: float
+    created_at: datetime
+    seen_at: datetime | None = None
+
+
+def month_start(moment):
+    return moment.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
 
 def load_cipher(path):
@@ -408,7 +463,8 @@ class Providers:
                               'requested_at': utc(row.requested_at),
                               'responded_at': utc(row.responded_at) if row.responded_at else None})
             return {'items': items,
-                    'pending': sum(1 for item in items if item['status'] == 'requested' and not item['closed'])}
+                    'pending': sum(1 for item in items if item['status'] == 'requested' and not item['closed']),
+                    'alerts': self.unseen_alerts(db, user.id)}
 
     def respond(self, user, ident, decision, scope='game'):
         """Accepter (séance ou campagne, FIP-13), refuser, ou retirer son accord à tout moment (FIP-14)."""
@@ -440,12 +496,17 @@ class Providers:
         return self.requests(user)
 
     # ---- Services (rpg-media, rpg-gm-agents) ----
-    def credential(self, caller, user_id, kind, purpose, session_id=None):
-        """Le texte chiffré d'une clé, pour le seul service qui en a l'usage et le droit ; jamais la clé en clair."""
+    def credential(self, caller, user_id, kind, purpose, session_id=None, *, model=None, estimate_usd=None):
+        """Le texte chiffré d'une clé, pour le seul service qui en a l'usage et le droit ; jamais la clé en clair.
+        Pour une partie, l'estimation de l'appel est réservée sous les plafonds du membre (FIP-15) avant tout envoi."""
         from .sessions import GameSession
         if kind not in KEY_KINDS:
             raise AccountError('not_found', 404)
+        if purpose == 'game' and estimate_usd is None:
+            raise AccountError('validation_error', 422)  # pas d'appel sans vérification des plafonds
         with Session(self.accounts.engine) as db:
+            if purpose == 'game':
+                self.accounts.transaction(db)  # réservations sérialisées : deux appels ne dépassent pas ensemble
             owner = db.get(User, user_id)
             row = db.get(ProviderCredential, (user_id, kind))
             if owner is None or not owner.active or row is None or not row.ciphertext:
@@ -453,15 +514,185 @@ class Providers:
             if purpose == 'media':
                 if caller != 'service/media' or kind != 'openrouter' or not row.media:
                     raise AccountError('forbidden', 403)
-            else:
-                game = db.get(GameSession, session_id) if session_id else None
-                config = db.get(CampaignAiConfig, game.campaign_id) if game else None
-                if (caller != 'service/gm-agents' or config is None or game.state not in ('open', 'running')
-                        or not any(i['user_id'] == user_id and i['mode'] == kind for i in self.chain(config))
-                        or not self.active_member(db, game.campaign_id, user_id)
-                        or not self.consented(db, user_id, game.id, config)):
-                    raise AccountError('forbidden', 403)  # FIP-12 : jamais sans accord accepté
-            return {'user_id': user_id, 'kind': kind, 'ciphertext': row.ciphertext, 'last4': row.last4}
+                return {'user_id': user_id, 'kind': kind, 'ciphertext': row.ciphertext, 'last4': row.last4}
+            game = db.get(GameSession, session_id) if session_id else None
+            config = db.get(CampaignAiConfig, game.campaign_id) if game else None
+            if (caller != 'service/gm-agents' or config is None or game.state not in ('open', 'running')
+                    or not any(i['user_id'] == user_id and i['mode'] == kind for i in self.chain(config))
+                    or not self.active_member(db, game.campaign_id, user_id)
+                    or not self.consented(db, user_id, game.id, config)):
+                raise AccountError('forbidden', 403)  # FIP-12 : jamais sans accord accepté
+            use = self.reserve(db, user_id, kind, game, model, estimate_usd)
+            result = {'user_id': user_id, 'kind': kind, 'ciphertext': row.ciphertext, 'last4': row.last4,
+                      'reservation': use.id}
+            db.commit()
+            return result
+
+    # ---- Plafonds et consommation (lot 2) ----
+    @staticmethod
+    def limits_of(db, user_id):
+        row = db.get(ProviderLimit, user_id)
+        if row is None:
+            return {**DEFAULT_LIMITS, 'default': True}
+        return {'session_usd': row.session_usd, 'month_usd': row.month_usd, 'default': False}
+
+    @staticmethod
+    def spent(db, user_id, *, session_id=None, since=None):
+        query = select(func.coalesce(func.sum(ProviderUse.amount_usd), 0.0)).where(ProviderUse.user_id == user_id)
+        if session_id is not None:
+            query = query.where(ProviderUse.session_id == session_id)
+        if since is not None:
+            query = query.where(ProviderUse.created_at >= since)
+        return float(db.exec(query).one())
+
+    def reserve(self, db, user_id, kind, game, model, estimate):
+        """FIP-15 : l'appel n'est envoyé que si son estimation tient sous le plafond de la séance et sous celui du mois."""
+        limits, moment = self.limits_of(db, user_id), now()
+        start = month_start(moment)
+        for scope, period, spent, cap in (
+                ('session', game.id, self.spent(db, user_id, session_id=game.id), limits['session_usd']),
+                ('month', start.strftime('%Y-%m'), self.spent(db, user_id, since=start), limits['month_usd'])):
+            if spent + estimate > cap:
+                # Le membre est bloqué : alerte « plafond atteint » (100), distincte de celle des 80 %.
+                self.ensure_alert(db, user_id, scope, period, spent, cap, BLOCKED_THRESHOLD)
+                db.commit()
+                logger.info('AI provider call refused: %s cap reached', scope)
+                raise AccountError(f'provider_{scope}_cap', 409)
+        use = ProviderUse(user_id=user_id, campaign_id=game.campaign_id, session_id=game.id, kind=kind, model=model,
+                          estimate_usd=estimate, amount_usd=estimate, created_at=moment)
+        db.add(use)
+        return use
+
+    def settle(self, caller, ident, usage):
+        """Rapprochement après l'appel : le coût calculé sur l'usage renvoyé par le fournisseur remplace l'estimation,
+        puis l'alerte à 80 % de chaque plafond est posée pour le seul membre qui paie (FIP-16)."""
+        if caller != 'service/gm-agents':
+            raise AccountError('forbidden', 403)
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            use = db.get(ProviderUse, ident)
+            if use is None:
+                raise AccountError('not_found', 404)
+            if use.status != 'reserved':
+                raise AccountError('invalid_transition', 409)
+            use.status, use.settled_at, use.amount_usd = 'settled', now(), usage['cost_usd']
+            for name in ('input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens'):
+                setattr(use, name, usage[name])
+            db.add(use)
+            db.flush()
+            limits = self.limits_of(db, use.user_id)
+            start = month_start(utc(use.created_at))
+            for scope, period, spent, cap in (
+                    ('session', use.session_id, self.spent(db, use.user_id, session_id=use.session_id),
+                     limits['session_usd']),
+                    ('month', start.strftime('%Y-%m'), self.spent(db, use.user_id, since=start), limits['month_usd'])):
+                if spent >= cap * ALERT_THRESHOLD / 100:
+                    self.ensure_alert(db, use.user_id, scope, period, spent, cap)
+            db.commit()
+        return {'ok': True}
+
+    @staticmethod
+    def ensure_alert(db, user_id, scope, period, spent, cap, threshold=ALERT_THRESHOLD):
+        """Une alerte par plafond, par période et par seuil, pour le seul membre qui paie (FIP-16)."""
+        if db.exec(select(ProviderAlert).where(ProviderAlert.user_id == user_id, ProviderAlert.scope == scope,
+                                               ProviderAlert.period == period,
+                                               ProviderAlert.threshold == threshold)).first() is None:
+            db.add(ProviderAlert(user_id=user_id, scope=scope, period=period, threshold=threshold,
+                                 spent_usd=spent, cap_usd=cap, created_at=now()))
+
+    def set_limits(self, user, session_usd, month_usd):
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            row = db.get(ProviderLimit, user.id) or ProviderLimit(user_id=user.id, session_usd=session_usd,
+                                                                  month_usd=month_usd, updated_at=now())
+            row.session_usd, row.month_usd, row.updated_at = session_usd, month_usd, now()
+            db.add(row)
+            db.commit()
+        return self.usage(user)
+
+    def alerts_seen(self, user):
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            for row in db.exec(select(ProviderAlert).where(ProviderAlert.user_id == user.id,
+                                                           ProviderAlert.seen_at == None)).all():  # noqa: E711
+                row.seen_at = now()
+                db.add(row)
+            db.commit()
+        return self.usage(user)
+
+    @staticmethod
+    def unseen_alerts(db, user_id):
+        return int(db.exec(select(func.count()).select_from(ProviderAlert).where(
+            ProviderAlert.user_id == user_id, ProviderAlert.seen_at == None)).one())  # noqa: E711
+
+    def usage(self, user):
+        """FIP-16 : le suivi des coûts du membre qui paie, par partie et par séance (jetons, coût estimé) ; à lui seul."""
+        from .campaigns import Campaign
+        from .sessions import GameSession
+        tokens = ('input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens')
+        with Session(self.accounts.engine) as db:
+            limits, start = self.limits_of(db, user.id), month_start(now())
+            rows = db.exec(select(ProviderUse.campaign_id, ProviderUse.session_id, func.count(),
+                                  func.sum(ProviderUse.amount_usd), func.min(ProviderUse.created_at),
+                                  *(func.sum(getattr(ProviderUse, t)) for t in tokens))
+                           .where(ProviderUse.user_id == user.id)
+                           .group_by(ProviderUse.campaign_id, ProviderUse.session_id)).all()
+            games = {}
+            for campaign_id, session_id, calls, amount, first, *counts in rows:
+                campaign, game = db.get(Campaign, campaign_id), db.get(GameSession, session_id)
+                entry = games.setdefault(campaign_id, {
+                    'campaign_id': campaign_id, 'name': self.name(campaign), 'spent_usd': 0.0, 'sessions': [],
+                    **dict.fromkeys(tokens, 0)})
+                spent = float(amount or 0.0)
+                sitting = {'session_id': session_id, 'name': self.name(game), 'state': game.state if game else None,
+                           'first_call_at': utc(first), 'calls': calls, 'spent_usd': spent,
+                           'percent': 100 * spent / limits['session_usd'],
+                           **{t: int(c or 0) for t, c in zip(tokens, counts)}}
+                entry['sessions'].append(sitting)
+                entry['spent_usd'] += spent
+                for t in tokens:
+                    entry[t] += sitting[t]
+            for entry in games.values():
+                entry['sessions'].sort(key=lambda g: g['first_call_at'], reverse=True)
+            alerts = db.exec(select(ProviderAlert).where(ProviderAlert.user_id == user.id)
+                             .order_by(ProviderAlert.created_at.desc())).all()
+            month = self.spent(db, user.id, since=start)
+            return {'currency': 'USD', 'limits': limits, 'defaults': DEFAULT_LIMITS,
+                    'month': {'period': start.strftime('%Y-%m'), 'spent_usd': month,
+                              'percent': 100 * month / limits['month_usd']},
+                    'games': sorted(games.values(), key=lambda g: max(s['first_call_at'] for s in g['sessions']),
+                                    reverse=True),
+                    'alerts': [{'id': a.id, 'scope': a.scope, 'period': a.period, 'threshold': a.threshold,
+                                'name': self.name(db.get(GameSession, a.period)) if a.scope == 'session' else None,
+                                'spent_usd': a.spent_usd, 'cap_usd': a.cap_usd, 'created_at': utc(a.created_at),
+                                'seen': a.seen_at is not None} for a in alerts],
+                    'unseen': sum(1 for a in alerts if a.seen_at is None)}
+
+    @staticmethod
+    def name(row):
+        names = row.names if row is not None else {}
+        return names.get('fr') or names.get('en')
+
+    def selection(self, caller, session_id):
+        """Lot 3 : la façon, le modèle et la chaîne de fournisseurs d'une séance pour gm-agents, avec ce qui est
+        utilisable maintenant (membre actif, clé ou abonnement présent, accord accepté) ; ni clé ni montant."""
+        from .sessions import GameSession
+        if caller != 'service/gm-agents':
+            raise AccountError('forbidden', 403)
+        with Session(self.accounts.engine) as db:
+            game = db.get(GameSession, session_id)
+            if game is None:
+                raise AccountError('not_found', 404)
+            config = db.get(CampaignAiConfig, game.campaign_id)
+            out = {'session_id': game.id, 'campaign_id': game.campaign_id, 'configured': config is not None}
+            if config is None:
+                return out
+            return {**out, 'state': game.state, 'mode': config.mode, 'model': config.model,
+                    'chain': [{**item, 'usable': game.state in ('open', 'running')
+                               and self.active_member(db, game.campaign_id, item['user_id'])
+                               and self.has_provider(db, item['user_id'], item['mode'])
+                               and self.consented(db, item['user_id'], game.id, config)}
+                              for item in self.chain(config)]}
 
     def import_keys(self, items):
         """Migration de rpg-media (FIP-9) : clés OpenRouter déjà rechiffrées avec la clé maître du hub."""

@@ -17,7 +17,8 @@ def test_spa_routes_assets_headers_and_api_boundary(tmp_path, monkeypatch):
     app = create_app(Settings(tmp_path/'data', 'sqlite:///'+str(tmp_path/'hub.sqlite')))
     with TestClient(app) as client:
         for path in ('/', '/login', '/register', '/dashboard', '/prepare', '/campaigns/'+str(uuid4()),
-                     '/sessions/'+str(uuid4())+'/lobby', '/sessions/'+str(uuid4())+'/journal'):
+                     '/sessions/'+str(uuid4())+'/lobby', '/sessions/'+str(uuid4())+'/journal',
+                     '/comment-jouer', '/how-to-play'):
             response = client.get(path)
             assert response.status_code == 200 and '<div id="root">' in response.text
             assert response.headers['Cache-Control'] == 'no-store'

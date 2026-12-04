@@ -1,6 +1,6 @@
 # Assistant « Préparer ta première partie » (parcours, lot 3)
 
-CDC « Parcours jusqu'à la première séance et démo de recette », lot 3 (PRS-1 à PRS-5). Migration **0011**, appliquée au
+CDC « Parcours jusqu'à la première séance et démo de recette », lot 3 (PRS-1 à PRS-5). Migration **0012**, appliquée au
 démarrage. Le hub ne change aucun contrat d'un autre service : l'assistant réutilise « Lancer une partie »
 (`docs/campaigns.md`), les invitations par lien du salon et les fournisseurs d'IA (`docs/ai-providers.md`).
 

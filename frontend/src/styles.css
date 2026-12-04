@@ -75,3 +75,5 @@ legend {color: var(--da-gold); padding: 0 .4rem;}
 .progress-bar progress {width: 8rem; height: .6rem; accent-color: var(--da-gold);}
 .progress-bar li.ok progress {accent-color: var(--da-move);}
 .progress-bar li.ok span::before {content: '✓ '; color: var(--da-move);}
+.how-to-play {max-width: 42rem; margin-inline: auto;}
+.how-to-play section + section {margin-top: .4rem;}
