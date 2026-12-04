@@ -212,7 +212,8 @@ def test_player_screens_at_390px_are_readable_with_44px_targets_and_4_5_contrast
                             db.commit()
 
             # Rejoindre : le joueur suit le lien, se connecte, choisit son personnage.
-            player = browser.new_context(viewport={'width': 390, 'height': 844}, base_url=origin).new_page()
+            player = browser.new_context(viewport={'width': 390, 'height': 844}, base_url=origin,
+                                         locale='fr-FR').new_page()
             player.goto('/join/' + token)
             player.get_by_role('heading', name='Retrouvez votre table.').wait_for()
             audit(player, 'rejoindre-connexion')
@@ -222,7 +223,8 @@ def test_player_screens_at_390px_are_readable_with_44px_targets_and_4_5_contrast
             player.get_by_text('Rejoindre la partie').wait_for()
             player.get_by_text('Prêt-à-jouer : Brunhild').wait_for()
             audit(player, 'rejoindre')
-            tall(player, 'Créer un nouveau personnage →', 'rejoindre')
+            tall(player, 'Décris ton personnage en une phrase', 'rejoindre')
+            tall(player, 'Créer un nouveau personnage pas à pas →', 'rejoindre')
             player.get_by_text('Prêt-à-jouer : Elarion').click()
             player.get_by_role('button', name='Je suis prêt').click()
             player.get_by_role('button', name='Mettre à jour').wait_for()
