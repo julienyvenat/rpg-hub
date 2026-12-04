@@ -151,7 +151,9 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
     @app.post("/api/v1/auth/register",dependencies=[Depends(origin)],status_code=201)
     def register(body:Registration,request:Request):
         accounts.throttle("register",body.username,ip(request))
-        return user_view(accounts.register(body.username,body.password,body.invitation))
+        user=accounts.register(body.username,body.password,body.invitation)
+        app.state.onboarding.start(user.id)  # parcours : l'assistant « Préparer ta première partie » s'ouvre à la première connexion
+        return user_view(user)
 
     @app.post("/api/v1/auth/login",dependencies=[Depends(origin)])
     def login(body:Credentials,request:Request,response:Response):
@@ -219,6 +221,8 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
     register_sessions(app,accounts,settings,Input)
     from .games import register_games
     register_games(app,accounts,settings,Input,platform)
+    from .onboarding import register_onboarding
+    register_onboarding(app,accounts,settings,Input)
     from .universes import register_universes
     register_universes(app,accounts,settings,Input,mutation)
     from .journal import register_journal

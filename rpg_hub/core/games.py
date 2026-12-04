@@ -12,6 +12,7 @@ from sqlmodel import Field, Session, SQLModel, select
 
 from .accounts import AccountError, User, now, utc
 from .campaigns import Campaign, Membership
+from .onboarding import game_progress
 from .sessions import GameSession, SessionParticipant
 
 PRESENCE = timedelta(seconds=90)
@@ -182,15 +183,17 @@ class Games:
             table = lobby.table or {}
             # Sans configuration (parties d'avant les fournisseurs, préprod), le fournisseur reste celui de gm-agents.
             ai = self.providers.game_view(db, game, campaign) if self.providers is not None and campaign.gm_type == 'ai' else None
+            can_start = game.state in ('open', 'running') and any(p['status'] == 'ready' for p in players) \
+                and (game.state == 'running' or ai is None or ai['ready'])
             return {'session_id': game.id, 'campaign_id': campaign.id, 'name': game.names.get(lobby.lang) or
                     game.names.get('en') or game.names.get('fr'), 'state': game.state, 'version': game.version,
                     'gm_type': campaign.gm_type, 'universe_ref': campaign.universe_ref,
                     'scenario': {'id': lobby.scenario_ref, 'name': lobby.scenario_name} if lobby.scenario_ref else None,
                     'expected_players': lobby.expected_players, 'join_token': lobby.join_token,
                     'settings': lobby.settings or None,
-                    'players': players, 'table': table, 'ai': ai,
-                    'can_start': game.state in ('open', 'running') and any(p['status'] == 'ready' for p in players)
-                                 and (game.state == 'running' or ai is None or ai['ready'])}
+                    'players': players, 'table': table, 'ai': ai, 'can_start': can_start,
+                    # Barre de progression de l'assistant de l'hôte (parcours, PRS-5).
+                    'progress': game_progress(players, lobby.expected_players, ai, can_start)}
 
     # ---- joueur ----
     def join(self, actor, token):
@@ -232,6 +235,9 @@ class Games:
     def player_view(self, actor, session_id, request_id):
         from .pregens import catalogue
         game, campaign, lobby, seat, member, status = self.seat_context(actor, session_id)
+        with Session(self.accounts.engine) as db:
+            ai = self.providers.game_view(db, game, campaign) if self.providers is not None and campaign.gm_type == 'ai' else None
+            progress = game_progress(self.players(db, campaign, lobby), lobby.expected_players, ai, False)
         try:
             owned = [c for c in self.platform.characters(actor['sub'], request_id)
                      if c.get('owner_sub') == actor['sub'] and c.get('edition_id') == campaign.edition_id
@@ -247,6 +253,8 @@ class Games:
                 'scenario': {'id': lobby.scenario_ref, 'name': lobby.scenario_name} if lobby.scenario_ref else None,
                 'status': status, 'character_ref': member.character_ref, 'private_audio': seat.private_audio,
                 'characters': characters, 'characters_unavailable': unavailable, 'pregens': catalogue(),
+                # PRS-5 : la part de chacun dans la barre de progression (le joueur n'a pas le pouvoir de lancer).
+                'progress': {key: progress[key] for key in ('accounts', 'characters', 'provider', 'all_ready')},
                 'create_url': self.platform.origins['characters'] + '/'}
 
     def seat(self, actor, session_id, *, character_ref=None, pregen=None, private_audio=False, request_id):
