@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation} from 'react-router-dom';
 import {AuthProvider, useAuth} from './context/AuthContext';
 import {useResource} from './hooks/useResource';
@@ -20,7 +20,7 @@ import HowToPlay from './pages/HowToPlay';
 import type {AiRequests, Links} from './types';
 function Protected() { const auth = useAuth(); return auth.user ? <Outlet/> : <Navigate to="/login" replace/>; }
 // Notification des demandes d'accord (FIP-12) : le nombre de demandes en attente, relu à chaque page et chaque minute.
-function AiLink() { const requests = useResource<AiRequests>('/me/ai-requests', 60000); const pending = requests.data?.pending ?? 0; return <Link to="/profile/ai">Fournisseurs d'IA{pending > 0 && <span className="badge" aria-label={pending+' demande'+(pending > 1 ? 's' : '')+" d'accord"}>{pending}</span>}</Link>; }
+function AiLink() { const requests = useResource<AiRequests>('/me/ai-requests', 60000); const {reload} = requests; useEffect(() => {window.addEventListener('ai-alerts-seen', reload); return () => window.removeEventListener('ai-alerts-seen', reload);}, [reload]); const pending = requests.data?.pending ?? 0; const alerts = requests.data?.alerts ?? 0; return <Link to="/profile/ai">Fournisseurs d'IA{pending > 0 && <span className="badge" aria-label={pending+' demande'+(pending > 1 ? 's' : '')+" d'accord"}>{pending}</span>}{alerts > 0 && <span className="badge" aria-label={alerts+' alerte'+(alerts > 1 ? 's' : '')+' de plafond'}>!</span>}</Link>; }
 function Layout() {
   const auth = useAuth(); const location = useLocation(); const links = useResource<Links>('/ui/config'); const [error, setError] = useState('');
   if (auth.loading) return <main><Feedback loading/></main>;

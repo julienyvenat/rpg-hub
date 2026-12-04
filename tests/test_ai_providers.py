@@ -109,6 +109,8 @@ def service(app, secrets, name):
     client = TestClient(app, base_url=ORIGIN)
 
     def fetch(**body):
+        if body.get('purpose') == 'game':
+            body.setdefault('estimate_usd', 0.01)  # lot 2 : chaque appel d'une partie réserve son estimation
         return client.post('/api/v1/ai-providers/credential', json=body, headers={'Authorization': 'Bearer ' + token})
     return fetch
 

@@ -1,6 +1,6 @@
-# Fournisseurs d'IA en production (lots 0 et 1)
+# Fournisseurs d'IA en production (lots 0 à 3)
 
-CDC « Fournisseurs d'IA en production » (FIP-1 à FIP-14, FIP-24). En production, la plateforme ne fournit aucune IA :
+CDC « Fournisseurs d'IA en production » (FIP-1 à FIP-16, FIP-23, FIP-24). En production, la plateforme ne fournit aucune IA :
 le MJ IA d'une partie tourne avec la clé ou l'abonnement d'un membre qui a donné son accord.
 
 ## « Mes fournisseurs d'IA » (lot 0)
@@ -58,16 +58,49 @@ séance en cours : `POST /start` et `PATCH /api/v1/sessions/{id} {state: running
 `ai_provider_pending`). Une partie MJ IA créée sans `ai` (préprod,
 parties d'avant) garde le fournisseur configuré dans gm-agents.
 
+## Plafonds et coûts (lot 2)
+
+Chaque membre fixe sur la même page ses **plafonds par séance et par mois** (FIP-15), valables pour toutes les parties qui
+utilisent ses clés ; sans réglage : 5 $ par séance, 20 $ par mois. Les montants sont en dollars, la monnaie des factures
+Claude API et OpenRouter, et ce sont des **coûts estimés** (tarifs publics × usage renvoyé par le fournisseur), pas une
+facture.
+
+| Route (navigateur connecté, cookie ; écritures avec Origin et CSRF ; jeton bearer refusé) | Effet |
+|---|---|
+| `GET /api/v1/me/ai-usage` | plafonds, dépense du mois, coûts par partie et par séance (appels, jetons, coût estimé), alertes |
+| `PUT /api/v1/me/ai-limits` `{session_usd, month_usd}` | change les plafonds (> 0, ≤ 100 000) |
+| `POST /api/v1/me/ai-alerts/seen` | marque les alertes comme vues (la page le fait à l'ouverture) |
+
+**Avant chaque appel** du MJ IA avec la clé d'un membre, gm-agents réserve l'estimation de l'appel (pire cas avec marge) :
+le hub refuse si la dépense de la séance ou du mois, réservations en cours comprises, la dépasserait (409, détail
+`provider_session_cap` ou `provider_month_cap`) ; rien n'est alors envoyé au fournisseur. **Après l'appel**, gm-agents
+renvoie l'usage du fournisseur (jetons) et le coût calculé, qui remplace l'estimation (rapprochement). Un appel jamais
+rapproché (gm-agents arrêté en plein appel) reste compté à son estimation : on se trompe du côté du membre.
+
+À **80 %** d'un plafond (séance ou mois) une alerte est posée pour le seul membre qui paie (FIP-16), et une seconde
+(« plafond atteint », seuil 100) dès qu'un appel est refusé par ce plafond ; chacune une fois par plafond et par période : badge « ! » sur « Fournisseurs d'IA » dans la navigation (`alerts` de `GET /api/v1/me/ai-requests`) et
+message sur la page. Personne d'autre ne voit un montant : ni l'hôte, ni les joueurs, ni le salon (FIP-23).
+
 ## Services : texte chiffré seulement
 
-`POST /api/v1/ai-providers/credential` `{user_id, kind, purpose, session_id?}`, jeton machine `hub:membership`, sans
-en-tête Origin. Renvoie `{user_id, kind, ciphertext, last4}`, le **texte chiffré** que l'appelant déchiffre au moment de
-l'appel avec la même clé maître :
+Toutes ces routes demandent un jeton machine `hub:membership`, sans en-tête Origin.
+
+`POST /api/v1/ai-providers/credential` `{user_id, kind, purpose, session_id?, model?, estimate_usd?}` renvoie
+`{user_id, kind, ciphertext, last4}`, le **texte chiffré** que l'appelant déchiffre au moment de l'appel avec la même clé
+maître :
 
 - `purpose: media`, client `media` seulement : clé OpenRouter cochée pour les médias (FIP-24) ;
 - `purpose: game`, client `gm-agents` seulement (lot 3) : membre actif désigné dans la configuration de la campagne
   avec cette façon, **accord accepté** sur ces termes pour la séance ou la campagne, séance ouverte ou en cours (FIP-12). Sinon
-  403 ; clé absente : 404.
+  403 ; clé absente : 404. `estimate_usd` est obligatoire (422 sans) : l'estimation est réservée sous les plafonds du
+  membre et la réponse porte `reservation`, à rapprocher ensuite.
+
+`POST /api/v1/ai-providers/usage` `{reservation, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+cost_usd}` (gm-agents) rapproche une réservation, une seule fois (409 ensuite).
+
+`POST /api/v1/ai-providers/selection` `{session_id}` (gm-agents) : `{session_id, campaign_id, configured}` et, si l'hôte a
+choisi un fournisseur, `{state, mode, model, chain: [{user_id, mode, model, usable}]}` : le fournisseur principal puis la
+relève, chacun avec `usable` (membre actif, clé ou abonnement présent, accord accepté pour cette séance). Ni clé ni montant.
 
 ## Migration depuis rpg-media
 
@@ -78,5 +111,6 @@ l'appel avec la même clé maître :
 ## Tests
 
 `tests/test_ai_providers.py` (clé jamais renvoyée ni journalisée, « Tester », rôles membre/hôte/joueur, accords, texte
-chiffré pour les services, import) et `tests/test_ai_providers_browser.py` (parcours à 390 px : enregistrer une clé, créer
+chiffré pour les services, import), `tests/test_ai_costs.py` (plafonds vérifiés avant l'appel, rapprochement, alerte à
+80 % pour le seul payeur, plafond du mois sur toutes les parties, aucun montant pour l'hôte et les joueurs, sélection) et `tests/test_ai_providers_browser.py` (parcours à 390 px : enregistrer une clé, créer
 une partie, accepter la demande).
