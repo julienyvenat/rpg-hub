@@ -6,6 +6,7 @@ point unique « prépare-toi » (OT-1) : à la création (salle et code TV, avan
 """
 from datetime import datetime, timedelta
 import secrets
+from urllib.parse import urlencode
 
 from sqlalchemy import Column, JSON
 from sqlmodel import Field, Session, SQLModel, select
@@ -51,6 +52,12 @@ def player_status(member, participant, current):
             and utc(participant.last_seen) > current - PRESENCE:
         return 'ready'
     return 'absent'
+
+
+def creation_urls(characters, campaign_id, session_id):
+    """rpg-characters préremplit la campagne et revient sur /games/<uuid>/seat?character=<ref> après la création."""
+    back = urlencode({'campaign_ref': campaign_id, 'return_to': '/games/' + session_id.split('/')[-1] + '/seat'})
+    return {'create_url': characters + '/characters/new?' + back, 'describe_url': characters + '/characters/describe?' + back}
 
 
 class Games:
@@ -255,7 +262,8 @@ class Games:
                 'characters': characters, 'characters_unavailable': unavailable, 'pregens': catalogue(),
                 # PRS-5 : la part de chacun dans la barre de progression (le joueur n'a pas le pouvoir de lancer).
                 'progress': {key: progress[key] for key in ('accounts', 'characters', 'provider', 'all_ready')},
-                'create_url': self.platform.origins['characters'] + '/'}
+                # PRS-10 : création guidée ou en une phrase dans rpg-characters, qui revient sur cette place.
+                **creation_urls(self.platform.origins['characters'], campaign.id, game.id)}
 
     def seat(self, actor, session_id, *, character_ref=None, pregen=None, private_audio=False, request_id):
         """R-1 : un seul envoi — perso (existant compatible ou prêt-à-jouer) et audio privé (COM-5)."""
