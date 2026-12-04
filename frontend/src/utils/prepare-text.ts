@@ -14,7 +14,7 @@ export const prepareText = makeText({
   providerBack: "Une fois ton fournisseur enregistré, reviens à cette page : ta progression est gardée.", providerCost: 'environ {usd} $ par séance',
   players: 'Nombre de joueurs attendus', createGame: 'Créer la partie et les invitations', creating: 'Création…',
   invitesTitle: 'Invite tes joueurs', inviteLink: "Lien d'invitation", copy: 'Copier le lien', copied: 'Lien copié',
-  inviteHelp: "Chaque invité ouvre le lien, crée son compte, puis son personnage avec la création guidée.", qrAlt: "QR code du lien d'invitation",
+  inviteHelp: "Chaque invité ouvre le lien, crée son compte, puis son personnage : en une phrase, avec la création guidée, ou un personnage prêt.", qrAlt: "QR code du lien d'invitation",
   progressTitle: 'Où en est la préparation', accounts: '{n} joueur sur {total} a son compte', accountsMany: '{n} joueurs sur {total} ont leur compte',
   characters: '{n} joueur sur {total} a son personnage', charactersMany: '{n} joueurs sur {total} ont leur personnage',
   provider: 'Fournisseur du MJ IA : accord donné', providerPending: "Fournisseur du MJ IA : en attente de l'accord", noPlayer: "Personne n'a encore rejoint. Partage le lien ou le QR code.",
@@ -22,6 +22,8 @@ export const prepareText = makeText({
   launching: 'Lancement…', waiting: 'En attente des joueurs…', status_ready: 'Prêt', status_joining: 'Choisit son personnage…', status_absent: 'Absent',
   resume: 'Reprendre « Préparer ta première partie »', begin: 'Préparer ma première partie', resumeHelp: "Tu as commencé à préparer une partie : reprends où tu t'étais arrêté.", beginHelp: 'Un assistant en quatre étapes : univers, MJ, invitations et personnages.',
   yourPart: 'Ta part', yourCharacter: 'Ton personnage est prêt', yourCharacterTodo: "Il te reste à choisir ou créer ton personnage", yourAccount: 'Ton compte est créé',
+  sentenceTitle: 'Pas encore de personnage ?', sentence: 'Décris ton personnage en une phrase', sentenceHelp: "L'IA le crée selon les règles ; tu le vérifies et tu peux tout modifier avant de revenir ici.",
+  guided: 'Créer un nouveau personnage pas à pas', created: '{name} est créé : vérifie la sélection puis confirme.',
 }, {
   title: 'Prepare your first game', eyebrow: 'Step {n} of 4 · {step}', language: 'Français', leave: 'Leave for later',
   leaveHelp: 'Your progress is saved: you can pick it up again from your dashboard.', back: '← Previous step', next: 'Continue',
@@ -37,7 +39,7 @@ export const prepareText = makeText({
   providerBack: 'Once your provider is saved, come back to this page: your progress is kept.', providerCost: 'about ${usd} per session',
   players: 'Expected number of players', createGame: 'Create the game and the invitations', creating: 'Creating…',
   invitesTitle: 'Invite your players', inviteLink: 'Invitation link', copy: 'Copy the link', copied: 'Link copied',
-  inviteHelp: 'Each guest opens the link, creates their account, then their character with the guided creation.', qrAlt: 'Invitation link QR code',
+  inviteHelp: 'Each guest opens the link, creates their account, then their character: in one sentence, with the guided creation, or a ready-made one.', qrAlt: 'Invitation link QR code',
   progressTitle: 'Preparation progress', accounts: '{n} of {total} players has an account', accountsMany: '{n} of {total} players have an account',
   characters: '{n} of {total} players has their character', charactersMany: '{n} of {total} players have their character',
   provider: 'AI GM provider: agreement given', providerPending: 'AI GM provider: waiting for agreement', noPlayer: 'Nobody has joined yet. Share the link or the QR code.',
@@ -45,4 +47,6 @@ export const prepareText = makeText({
   launching: 'Starting…', waiting: 'Waiting for players…', status_ready: 'Ready', status_joining: 'Choosing a character…', status_absent: 'Absent',
   resume: 'Resume "Prepare your first game"', begin: 'Prepare my first game', resumeHelp: 'You started preparing a game: pick up where you left off.', beginHelp: 'A four-step assistant: universe, GM, invitations and characters.',
   yourPart: 'Your part', yourCharacter: 'Your character is ready', yourCharacterTodo: 'You still have to choose or create your character', yourAccount: 'Your account is created',
+  sentenceTitle: 'No character yet?', sentence: 'Describe your character in one sentence', sentenceHelp: 'The AI builds it with the rules; you review it and can change anything before coming back here.',
+  guided: 'Create a new character step by step', created: '{name} is created: check the selection, then confirm.',
 });

@@ -38,8 +38,16 @@ lot (ou hors inscription) le démarre avec « Préparer ma première partie ».
 ## Invitations et barre de progression (PRS-4, PRS-5)
 
 La partie est créée à la fin de l'étape « MJ » : le lien et le QR d'invitation sont ceux du salon (`join_url`, `qr_url`).
-L'invité crée son compte, suit le lien, puis choisit ou crée son personnage sur l'écran « Rejoindre » (création guidée
-existante). Emplacement réservé dans l'assistant et sur cet écran pour la création en une phrase (lot 6).
+L'invité crée son compte, suit le lien, puis choisit ou crée son personnage sur l'écran « Rejoindre ».
+
+**Création en une phrase (PRS-10, lot 6).** `GET /api/v1/games/{id}/seat` porte `describe_url` (« Décris ton personnage
+en une phrase », `/characters/describe` de rpg-characters, qui s'appuie sur rpg-gm-agents) et `create_url` (création
+guidée, `/characters/new`), toutes deux avec `campaign_ref` et `return_to=/games/<uuid>/seat` ; le navigateur ajoute
+`lang`. Le joueur vérifie et modifie la proposition dans l'assistant de rpg-characters, crée la fiche, puis revient sur
+`/games/<uuid>/seat?character=<ref>` : son nouveau personnage est présélectionné, il confirme avec « Je suis prêt ». Si
+la campagne n'est pas encore connue de rpg-characters, la fiche est privée et le hub la rattache au moment du choix.
+Le bouton « une phrase » n'apparaît que tant que le joueur n'a pas de personnage ; pour en changer ensuite, le lien de
+création guidée mène aussi à « Décrire mon personnage ».
 
 `GET /api/v1/games/{id}` (salon de l'hôte, donc aussi `onboarding.game`) porte `progress` :
 

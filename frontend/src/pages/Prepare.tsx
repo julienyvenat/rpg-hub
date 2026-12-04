@@ -44,14 +44,13 @@ function GmStep({data, t, save, create}: {data: Onboarding; t: Text; save: Save;
           {chosen && chosen !== 'claude_subscription' && <label>{t('providerModel')}<select name="ai_model" defaultValue={data.ai?.model ?? ''}>{(models.data?.items?.[chosen] ?? []).map(m => <option key={m.id} value={m.id}>{m.name} · {t('providerCost', {usd: m.session_usd})}</option>)}</select></label>}</>}</fieldset>}
     </ActionForm></section>;
 }
-/** PRS-4 et PRS-5 : lien d'invitation, barre de progression, « Lancer la partie ». Emplacement : création en une phrase (lot 6). */
+/** PRS-4 et PRS-5 : lien d'invitation, barre de progression, « Lancer la partie ». L'invité crée son personnage depuis sa place (PRS-10). */
 function InvitesStep({data, t, launch}: {data: Onboarding; t: Text; launch: (anyway: boolean) => Promise<void>}) {
   const game = data.game!; const progress = game.progress; const [copied, setCopied] = useState(false);
   const present = progress.present ?? 0; const lit = progress.all_ready && !!progress.can_launch;
   return <section className="panel"><h2>{t('invitesTitle')}</h2><img className="qr" src={game.qr_url} alt={t('qrAlt')} width={180} height={180}/>
     <label>{t('inviteLink')}<input readOnly value={game.join_url} onFocus={e => e.currentTarget.select()}/></label>
     <button type="button" className="secondary" onClick={() => {void navigator.clipboard?.writeText(game.join_url).then(() => setCopied(true));}}>{copied ? t('copied') : t('copy')}</button><p>{t('inviteHelp')}</p>
-    {/* Emplacement réservé : « Décris ton personnage en une phrase » (lot 6, PRS-10), pour les invités et l'hôte. */}
     <h3>{t('progressTitle')}</h3><ProgressBar progress={progress}/>
     {!game.players.length && <p>{t('noPlayer')}</p>}{game.players.map(p => <div className="member" key={p.user_id}><span>{p.username}</span><span className={'badge status-'+p.status}>{t(('status_'+p.status) as 'status_ready')}</span></div>)}
     <ActionForm label={t('launch')} disabled={!lit} action={() => launch(false)}>{!lit && <small>{t('waiting')}</small>}</ActionForm>
