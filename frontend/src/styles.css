@@ -70,3 +70,5 @@ button.choice[aria-pressed="true"], button.choice:hover:enabled {border-color: v
 .status-absent {color: var(--da-danger);}
 fieldset {border: 1px solid var(--da-line); border-radius: .6rem; margin: 0 0 1rem; padding: .5rem 1rem;}
 legend {color: var(--da-gold); padding: 0 .4rem;}
+.how-to-play {max-width: 42rem; margin-inline: auto;}
+.how-to-play section + section {margin-top: .4rem;}
