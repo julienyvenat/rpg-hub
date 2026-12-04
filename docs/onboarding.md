@@ -46,6 +46,8 @@ guidée, `/characters/new`), toutes deux avec `campaign_ref` et `return_to=/game
 `lang`. Le joueur vérifie et modifie la proposition dans l'assistant de rpg-characters, crée la fiche, puis revient sur
 `/games/<uuid>/seat?character=<ref>` : son nouveau personnage est présélectionné, il confirme avec « Je suis prêt ». Si
 la campagne n'est pas encore connue de rpg-characters, la fiche est privée et le hub la rattache au moment du choix.
+Le bouton « une phrase » n'apparaît que tant que le joueur n'a pas de personnage ; pour en changer ensuite, le lien de
+création guidée mène aussi à « Décrire mon personnage ».
 
 `GET /api/v1/games/{id}` (salon de l'hôte, donc aussi `onboarding.game`) porte `progress` :
 

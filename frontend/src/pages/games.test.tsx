@@ -112,6 +112,7 @@ it('offers the one-sentence creation and preselects the character created there 
   fireEvent.click(screen.getByRole('button', {name: 'Je suis prêt'}));
   await waitFor(() => expect(calls.some(c => c.options?.method === 'PUT')).toBe(true));
   expect(JSON.parse(String(calls.find(c => c.options?.method === 'PUT')?.options?.body))).toEqual({character_ref: 'characters:character/n', pregen: null, private_audio: false});
+  await waitFor(() => expect(location.search).toBe(''));
 });
 it('shows who provides the AI GM, who has not answered, and designates a player between sessions (FIP-1, FIP-11)', async () => {
   history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111');
