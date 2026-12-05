@@ -57,7 +57,10 @@ def captured(monkeypatch):
 def journaux(client, **params):
     response = client.get('/healthz/journaux', params=params, headers={'X-Sante-Token': TOKEN})
     assert response.status_code == 200, response.text
-    return response.json()
+    assert response.headers['content-type'] == 'application/json'
+    body = json.loads(response.text)
+    assert all(isinstance(line['seq'], int) for line in body['lines'])
+    return body
 
 
 def test_health_body_shape_version_and_started_at(make):
@@ -171,7 +174,7 @@ def test_ring_counts_lost_lines_and_stays_bounded():
     ring = observability.LogRing(3)
     for index in range(5):
         ring.append('{"n": %d}' % index)
-    page = ring.read(0, 1000)
+    page = json.loads(ring.read(0, 1000))
     assert [line['seq'] for line in page['lines']] == [3, 4, 5] and page['lost'] == 2 and page['next'] == 5
-    assert ring.read(1, 2) == {'instance': ring.instance, 'next': 4, 'lost': 1, 'lines': [{'n': 2, 'seq': 3}, {'n': 3, 'seq': 4}]}
-    assert ring.read(5, 10)['lost'] == 0 and ring.read(5, 10)['next'] == 5
+    assert json.loads(ring.read(1, 2)) == {'instance': ring.instance, 'next': 4, 'lost': 1, 'lines': [{'n': 2, 'seq': 3}, {'n': 3, 'seq': 4}]}
+    assert json.loads(ring.read(5, 10)) == {'instance': ring.instance, 'next': 5, 'lost': 0, 'lines': []}

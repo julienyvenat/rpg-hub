@@ -85,13 +85,14 @@ class LogRing:
             self._seq += 1
             self._lines.append((self._seq, line))
 
-    def read(self, after: int, limit: int) -> dict:
+    def read(self, after: int, limit: int) -> str:
+        """JSON body of a page, built by splicing the stored lines: nothing is decoded nor re-encoded."""
         with self._lock:
             oldest = self._lines[0][0] if self._lines else self._seq + 1
             picked = [item for item in self._lines if item[0] > after][:limit]
-        lines = [{**json.loads(line), "seq": seq} for seq, line in picked]  # décodé seulement à la lecture
-        return {"instance": self.instance, "next": picked[-1][0] if picked else after,
-                "lost": max(0, oldest - after - 1), "lines": lines}
+        lines = ",".join('{"seq":%d,%s' % (seq, line[1:]) for seq, line in picked)
+        return '{"instance":%s,"next":%d,"lost":%d,"lines":[%s]}' % (
+            json.dumps(self.instance), picked[-1][0] if picked else after, max(0, oldest - after - 1), lines)
 
 
 RING = LogRing()

@@ -199,7 +199,7 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
             raise RequestValidationError([]) from None
         if after<0 or not 1<=limit<=5000:
             raise RequestValidationError([])
-        return RING.read(after,limit)
+        return Response(content=RING.read(after,limit),media_type="application/json")
 
     @app.post("/api/v1/auth/register",dependencies=[Depends(origin)],status_code=201)
     def register(body:Registration,request:Request):
