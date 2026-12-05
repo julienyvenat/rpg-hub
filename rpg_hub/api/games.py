@@ -80,6 +80,8 @@ def register_games(app, accounts, settings, Input, platform=None):
                              if view['state'] == 'running' else None)
         return view
 
+    app.state.game_links = links
+
     @app.get('/api/v1/games/ai-models')
     def ai_models(actor=Depends(scoped('hub:read'))):
         from rpg_hub.core.providers import MODELS
