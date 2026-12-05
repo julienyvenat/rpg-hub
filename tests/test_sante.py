@@ -1,0 +1,177 @@
+"""Page santé, lot 1 : /healthz enrichi, métriques sous jeton, journaux relevables (SA-5, SA-8 à SA-11)."""
+import io
+import json
+import logging
+import re
+from uuid import UUID, uuid4
+
+from fastapi.testclient import TestClient
+import pytest
+
+from rpg_hub.api.app import create_app
+from rpg_hub.config import Settings
+from rpg_hub.core import observability
+from rpg_hub.core.observability import JsonFormatter
+
+ORIGIN = 'https://hub.test'
+TOKEN = 'jeton-sante-de-test-0123456789'
+SENTINEL = 'SENTINEL-SANTE-0123456789'
+
+
+@pytest.fixture
+def make(tmp_path, monkeypatch):
+    apps = []
+
+    def build(token=TOKEN, version='3f2c1ab'):
+        for name, value in (('RPG_SANTE_TOKEN', token), ('RPG_VERSION', version)):
+            if value is None:
+                monkeypatch.delenv(name, raising=False)
+            else:
+                monkeypatch.setenv(name, value)
+        app = create_app(Settings(tmp_path, 'sqlite:///' + str(tmp_path / 'hub.sqlite'), origin=ORIGIN))
+        apps.append(app)
+        return TestClient(app, base_url=ORIGIN)
+    yield build
+    for app in apps:
+        app.state.accounts.close()
+
+
+@pytest.fixture
+def captured(monkeypatch):
+    # Comme en production : un gestionnaire JSON sur la racine (configure_logging) alimente l'anneau.
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+    root = logging.getLogger()
+    level = root.level
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    # Le client de test partage le processus : ses propres lignes httpx2 ne viennent pas du service.
+    client_log = logging.getLogger('httpx2')
+    monkeypatch.setattr(client_log, 'disabled', True)
+    yield stream
+    root.removeHandler(handler)
+    root.setLevel(level)
+
+
+def journaux(client, **params):
+    response = client.get('/healthz/journaux', params=params, headers={'X-Sante-Token': TOKEN})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_health_body_shape_version_and_started_at(make):
+    body = make().get('/healthz').json()
+    assert set(body) == {'status', 'service', 'version', 'started_at', 'dependencies'}
+    assert body['status'] == 'ok' and body['service'] == 'rpg-hub' and body['version'] == '3f2c1ab'
+    assert re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z', body['started_at'])
+    database = body['dependencies']['database']
+    assert set(body['dependencies']) == {'database'} and database['status'] == 'ok'
+    assert isinstance(database['latency_ms'], int) and database['latency_ms'] >= 0
+
+
+@pytest.mark.parametrize('version', [None, ''])
+def test_version_is_null_without_env(make, version):
+    assert make(version=version).get('/healthz').json()['version'] is None
+
+
+def test_database_down_degrades_without_error_text_and_is_cached(make, monkeypatch):
+    client = make()
+    engine = client.app.state.accounts.engine
+    calls = []
+
+    def broken():
+        calls.append(1)
+        raise RuntimeError('connexion refusée ' + SENTINEL)
+    monkeypatch.setattr(engine, 'connect', broken)
+    first = client.get('/healthz')
+    second = client.get('/healthz')
+    assert first.status_code == second.status_code == 200 and len(calls) == 1
+    body = first.json()
+    assert body['status'] == 'degraded' and body['dependencies']['database']['status'] == 'down'
+    assert set(body['dependencies']['database']) == {'status', 'latency_ms'}
+    assert SENTINEL not in first.text and 'RuntimeError' not in first.text and second.json() == body
+
+
+def test_health_check_is_kept_ten_seconds(make, monkeypatch):
+    client = make()
+    clock = [1000.0]
+    import rpg_hub.api.app as module
+    monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
+    engine = client.app.state.accounts.engine
+    connect, calls = engine.connect, []
+    monkeypatch.setattr(engine, 'connect', lambda: calls.append(1) or connect())
+    client.get('/healthz')
+    clock[0] += 9.5
+    client.get('/healthz')
+    assert len(calls) == 1
+    clock[0] += 1
+    client.get('/healthz')
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize('server, sent', [(TOKEN, None), (TOKEN, 'mauvais-jeton'), ('', ''), ('', 'x'), (None, '')])
+def test_no_metrics_nor_logs_without_the_right_token(make, server, sent):
+    client = make(token=server)
+    headers = {} if sent is None else {'X-Sante-Token': sent}
+    assert 'metrics' not in client.get('/healthz', headers=headers).json()
+    refused = client.get('/healthz/journaux', headers=headers)
+    unknown = client.get('/healthz/inconnu', headers=headers)
+    assert refused.status_code == 404 and refused.json()['error'] == unknown.json()['error']
+    assert '/healthz/journaux' not in client.get('/api/openapi.json').json()['paths']
+
+
+def test_metrics_with_the_token_are_empty_for_the_hub(make):
+    body = make().get('/healthz', headers={'X-Sante-Token': TOKEN}).json()
+    # Le hub n'expose aucune mesure propre : ni clé, ni montant, ni nom, ni texte saisi.
+    assert body['metrics'] == {}
+    assert not re.search(r'cost|eur|price|key|name|text', json.dumps(body['metrics']))
+
+
+def test_logs_return_the_request_line_after_and_exclude_healthz(make, captured):
+    client = make()
+    start = journaux(client)
+    instance = start['instance']
+    assert UUID(instance) and start['lost'] >= 0
+    rid = str(uuid4())
+    client.get('/healthz', headers={'X-Request-ID': str(uuid4())})
+    assert client.get('/api/v1/auth/me', headers={'X-Request-ID': rid}).status_code == 401
+    page = journaux(client, after=start['next'])
+    assert page['instance'] == instance and page['lost'] == 0
+    request = [line for line in page['lines'] if line.get('request_id') == rid]
+    assert len(request) == 1 and request[0]['event'] == 'http_request' and request[0]['status'] == 401
+    seqs = [line['seq'] for line in page['lines']]
+    assert seqs == sorted(seqs) and seqs[0] > start['next'] and page['next'] == seqs[-1]
+    # Aucune ligne des accès à /healthz ni au relevé lui-même.
+    assert all(line.get('request_id') != rid or line['status'] == 401 for line in page['lines'])
+    assert len([line for line in page['lines'] if line['event'] == 'http_request']) == 1
+    empty = journaux(client, after=page['next'])
+    assert empty['lines'] == [] and empty['next'] == page['next']
+    assert len(journaux(client, after=start['next'], limit=1)['lines']) == 1
+
+
+def test_logs_are_filtered_before_the_ring(make, captured):
+    client = make()
+    start = journaux(client)['next']
+    client.get('/api/v1/auth/me', headers={'Authorization': 'Bearer ' + SENTINEL, 'X-Request-ID': str(uuid4())})
+    logging.getLogger('rpg.hub').info('x', extra={'event': 'http_request', 'via': 'Bearer ' + SENTINEL})
+    page = journaux(client, after=start)
+    assert page['lines'] and SENTINEL not in json.dumps(page)
+    # La sortie standard des journaux reste inchangée : pas de numéro de ligne ajouté.
+    assert all('seq' not in json.loads(row) for row in captured.getvalue().splitlines())
+
+
+@pytest.mark.parametrize('params', [{'limit': 0}, {'limit': 5001}, {'limit': 'x'}, {'after': 'x'}, {'after': -1}])
+def test_logs_invalid_parameters_are_422(make, params):
+    response = make().get('/healthz/journaux', params=params, headers={'X-Sante-Token': TOKEN})
+    assert response.status_code == 422 and response.json()['error']['code'] == 'validation_error'
+
+
+def test_ring_counts_lost_lines_and_stays_bounded():
+    ring = observability.LogRing(3)
+    for index in range(5):
+        ring.append('{"n": %d}' % index)
+    page = ring.read(0, 1000)
+    assert [line['seq'] for line in page['lines']] == [3, 4, 5] and page['lost'] == 2 and page['next'] == 5
+    assert ring.read(1, 2) == {'instance': ring.instance, 'next': 4, 'lost': 1, 'lines': [{'n': 2, 'seq': 3}, {'n': 3, 'seq': 4}]}
+    assert ring.read(5, 10)['lost'] == 0 and ring.read(5, 10)['next'] == 5

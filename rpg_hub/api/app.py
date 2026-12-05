@@ -1,6 +1,9 @@
 from contextlib import asynccontextmanager
+import hmac
 import logging
+import os
 import re
+import threading
 import time
 import unicodedata
 from uuid import UUID, uuid4
@@ -10,13 +13,14 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import text
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.routing import Match
 
 from rpg_hub.config import Settings
 from rpg_hub.core.accounts import AccountError, Accounts, csrf
-from rpg_hub.core.observability import CONTEXT, LOGGER, begin, propagate_request_id
+from rpg_hub.core.observability import CONTEXT, LOGGER, RING, STARTED_AT, begin, propagate_request_id
 
 HTTP_CODES={400:"bad_request",401:"unauthorized",403:"forbidden",404:"not_found",
             409:"conflict",422:"validation_error",429:"rate_limited",500:"internal_error",503:"service_unavailable"}
@@ -116,7 +120,7 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
             response.headers["X-Request-ID"]=ident
             if request.url.path!="/.well-known/jwks.json":
                 response.headers["Cache-Control"]="no-store"
-            LOGGER.info("http_request",extra={"event":"http_request","request_id":ident,
+            LOGGER.info("http_request",extra={"event":"http_request","request_id":ident,"health_probe":request.url.path.startswith("/healthz"),
                 "method":request.method,"status":response.status_code,"duration_ms":round((time.monotonic()-start)*1000,2)})
         finally:
             CONTEXT.reset(context_token)
@@ -150,9 +154,52 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
     def ip(request):
         return request.client.host if request.client else "unknown"
 
+    # Page santé, lot 1 : réglages lus à la création ; jeton vide = ni métriques ni journaux.
+    version=os.environ.get("RPG_VERSION") or None
+    sante_token=os.environ.get("RPG_SANTE_TOKEN","")
+    checked={"at":None,"database":None}
+    check_lock=threading.Lock()
+
+    def sante_allowed(request):
+        sent=request.headers.get("X-Sante-Token","")
+        return bool(sante_token) and hmac.compare_digest(sent.encode(),sante_token.encode())
+
+    def database_status():
+        # Gardé 10 s : des sondes rapprochées ne touchent la base qu'une fois. Aucun texte d'exception rendu.
+        with check_lock:
+            if checked["at"] is None or time.monotonic()-checked["at"]>=10:
+                start=time.monotonic()
+                try:
+                    with accounts.engine.connect() as connection:
+                        connection.execute(text("SELECT 1"))
+                    status="ok"
+                except Exception:
+                    status="down"
+                checked["database"]={"status":status,"latency_ms":int((time.monotonic()-start)*1000)}
+                checked["at"]=time.monotonic()
+            return dict(checked["database"])
+
     @app.get("/healthz")
-    def health():
-        return {"status":"ok","service":"rpg-hub"}
+    def health(request:Request):
+        dependencies={"database":database_status()}
+        body={"status":"ok" if all(item["status"]=="ok" for item in dependencies.values()) else "degraded",
+              "service":"rpg-hub","version":version,"started_at":STARTED_AT,"dependencies":dependencies}
+        if sante_allowed(request):
+            body["metrics"]={}
+        return body
+
+    @app.get("/healthz/journaux",include_in_schema=False)
+    def health_logs(request:Request):
+        if not sante_allowed(request):
+            raise HTTPException(404)
+        try:
+            after=int(request.query_params.get("after","0"))
+            limit=int(request.query_params.get("limit","1000"))
+        except ValueError:
+            raise RequestValidationError([]) from None
+        if after<0 or not 1<=limit<=5000:
+            raise RequestValidationError([])
+        return RING.read(after,limit)
 
     @app.post("/api/v1/auth/register",dependencies=[Depends(origin)],status_code=201)
     def register(body:Registration,request:Request):

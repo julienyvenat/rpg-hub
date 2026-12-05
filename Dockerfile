@@ -33,5 +33,7 @@ COPY --from=frontend /build/dist/ /app/frontend/
 USER rpg
 EXPOSE 8000
 VOLUME ["/var/hub"]
+ARG RPG_VERSION=
+ENV RPG_VERSION=$RPG_VERSION
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=4)"]
 CMD ["rpg-hub", "serve", "--host", "0.0.0.0", "--port", "8000"]
