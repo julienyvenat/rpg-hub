@@ -16,6 +16,7 @@ from starlette.routing import Match
 
 from rpg_hub.config import Settings
 from rpg_hub.core.accounts import AccountError, Accounts, csrf
+from rpg_hub.core.observability import CONTEXT, LOGGER, begin, propagate_request_id
 
 HTTP_CODES={400:"bad_request",401:"unauthorized",403:"forbidden",404:"not_found",
             409:"conflict",422:"validation_error",429:"rate_limited",500:"internal_error",503:"service_unavailable"}
@@ -62,6 +63,7 @@ def user_view(user):
 
 def create_app(settings=None,*,dependencies=None,platform=None,provider_transport=None):
     settings=settings or Settings.from_env()
+    propagate_request_id()
     settings.data_dir.mkdir(parents=True,exist_ok=True)
     if settings.data_dir.is_symlink():
         raise ValueError("Invalid hub data directory")
@@ -104,16 +106,20 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
         except ValueError:
             ident=str(uuid4())
         request.state.request_id=ident
+        context_token=begin(ident)
         start=time.monotonic()
         try:
-            response=error(request,'validation_error',422) if invalid_query(request) else await call_next(request)
-        except Exception:
-            response=error(request,"internal_error",500)
-        response.headers["X-Request-ID"]=ident
-        if request.url.path!="/.well-known/jwks.json":
-            response.headers["Cache-Control"]="no-store"
-        logging.getLogger("rpg.hub").info("http_request",extra={"event":"http_request","request_id":ident,
-            "method":request.method,"status":response.status_code,"duration_ms":round((time.monotonic()-start)*1000,2)})
+            try:
+                response=error(request,'validation_error',422) if invalid_query(request) else await call_next(request)
+            except Exception:
+                response=error(request,"internal_error",500)
+            response.headers["X-Request-ID"]=ident
+            if request.url.path!="/.well-known/jwks.json":
+                response.headers["Cache-Control"]="no-store"
+            LOGGER.info("http_request",extra={"event":"http_request","request_id":ident,
+                "method":request.method,"status":response.status_code,"duration_ms":round((time.monotonic()-start)*1000,2)})
+        finally:
+            CONTEXT.reset(context_token)
         return response
 
     @app.exception_handler(AccountError)

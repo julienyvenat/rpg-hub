@@ -7,6 +7,7 @@ from sqlmodel import Field, Session, SQLModel, select
 
 from .accounts import AccountError, BrowserSession, User, now, utc
 from .campaigns import Membership
+from .observability import bind
 from .references import character_reference
 
 
@@ -41,6 +42,7 @@ class Sessions:
         game = db.get(GameSession, ident)
         if game is None:
             raise AccountError('not_found', 404)
+        bind(session_id=game.id)
         campaign, role = self.campaigns.member(db, actor, game.campaign_id, gm)
         return game, campaign, role
 

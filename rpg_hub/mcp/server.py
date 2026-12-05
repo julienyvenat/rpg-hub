@@ -18,7 +18,7 @@ from rpg_hub.api.views import (CampaignView, CharacterEngagement, SessionContext
                                MemoryRecorded, MemoryView)
 from rpg_hub.core.references import CHARACTER_PATTERN
 from rpg_hub.core.accounts import AccountError
-from rpg_hub.core.observability import LOGGER
+from rpg_hub.core.observability import CONTEXT, LOGGER, begin, current_request_id
 
 TOOLS = {'get_campaign': {'ident', 'lang'}, 'get_session_context': {'ident', 'lang', 'limit', 'offset'},
          'append_log': {'ident', 'body'}, 'get_character_engagement': {'ident', 'character_ref'},
@@ -54,7 +54,7 @@ async def normalize_tool_errors(ctx, call_next):
     if ctx.method != 'tools/call':
         return await call_next(ctx)
     started = perf_counter()
-    ident = request_id(ctx.request) or str(uuid4())
+    ident = current_request_id() or request_id(ctx.request) or str(uuid4())
     params = ctx.params or {}
     if not isinstance(params, dict):
         return await call_next(ctx)
@@ -119,7 +119,9 @@ def create_mcp(app, *, transport='http'):
         return actor
 
     async def invoke(ctx, tool, operation):
-        ident = request_id(current_request(ctx)) or str(uuid4())
+        ident = current_request_id()
+        # stdio (ou tâche hors de la requête HTTP) : chaque invocation d'outil ouvre son propre contexte d'action.
+        context_token = None if ident else begin(ident := request_id(current_request(ctx)) or str(uuid4()))
         started = perf_counter()
         code = 'ok'
         try:
@@ -135,6 +137,8 @@ def create_mcp(app, *, transport='http'):
             return failure(code, ident)
         finally:
             event(tool, ident, code, started)
+            if context_token is not None:
+                CONTEXT.reset(context_token)
 
     @server.tool(description='Lire une campagne par UUID local pour préparer le tour. hub:read, membre actif ou machine allouée ; noms FR/EN et références uniquement, mêmes données que GET REST.')
     async def get_campaign(ident: UUID, ctx: Context, lang: Literal['en', 'fr'] = 'en') -> CallToolResult:

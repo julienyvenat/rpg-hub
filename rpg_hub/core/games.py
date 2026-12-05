@@ -13,6 +13,7 @@ from sqlmodel import Field, Session, SQLModel, select
 
 from .accounts import AccountError, User, now, utc
 from .campaigns import Campaign, Membership
+from .observability import bind
 from .onboarding import game_progress
 from .sessions import GameSession, SessionParticipant
 
@@ -226,6 +227,7 @@ class Games:
             if db.get(LobbySeat, (lobby.session_id, user.id)) is None:
                 db.add(LobbySeat(session_id=lobby.session_id, user_id=user.id, joined_at=now()))
             db.commit()
+            bind(session_id=lobby.session_id)
             return lobby.session_id
 
     def seat_context(self, actor, session_id):
