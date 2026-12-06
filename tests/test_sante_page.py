@@ -287,6 +287,6 @@ def test_the_table_service_token_never_opens_the_admin_page(hub, collector):
     for route in ADMIN_ROUTES:
         assert client.get(route, headers=headers).status_code == 403
     assert client.put('/api/v1/admin/health/notice', headers=headers,
-                      json={'text': 'x', 'ends_at': iso(datetime.now(timezone.utc) + timedelta(hours=1))}).status_code in (401, 403)
-    assert client.delete('/api/v1/admin/health/notice', headers=headers).status_code in (401, 403)
+                      json={'text': 'x', 'ends_at': iso(datetime.now(timezone.utc) + timedelta(hours=1))}).status_code == 401
+    assert client.delete('/api/v1/admin/health/notice', headers=headers).status_code == 401  # pas de session navigateur
     assert collector.calls == []
