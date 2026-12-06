@@ -1,7 +1,7 @@
 import {render, screen, fireEvent, waitFor} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import App from '../App';
-afterEach(() => {vi.unstubAllGlobals(); history.replaceState(null, '', '/'); localStorage.clear();});
+afterEach(() => {vi.useRealTimers(); vi.unstubAllGlobals(); history.replaceState(null, '', '/'); localStorage.clear();});
 const REQUEST = 'b7c1a7e2-5f43-4a43-9a62-4e3a1f0b7c11';
 const measure = {ts: '2026-12-06T10:00:00.000Z', ok: true, latency_ms: 12, version: '3f2c1ab', started_at: '2026-12-06T08:00:00.000Z', dependencies: {database: {status: 'ok', latency_ms: 1}},
   metrics: {connections: {active_sessions: 1, connections: 3, latency_ms_p50: 40, latency_ms_max: 90, sessions: [{session_id: 'session/6f1c', connections: 3, latency_ms_p50: 40}]}}};
@@ -64,6 +64,24 @@ it('shows « état inconnu » when the status cannot be read, never a green ligh
   stub('user', new Response('{}', {status: 503}));
   history.replaceState(null, '', '/profile/claude');
   const {container} = render(<App/>);
+  expect(await screen.findByText('État de la plateforme inconnu pour le moment.')).toBeVisible();
+  expect(container.querySelector('.health-green')).toBeNull();
+});
+it('turns a green light into « état inconnu » when a later reading fails', async () => {
+  localStorage.setItem('hub-lang', 'fr');
+  vi.useFakeTimers({shouldAdvanceTime: true});
+  let failing = false;
+  const green = {level: 'green', message: {fr: 'Tout fonctionne normalement.', en: 'Everything is working normally.'}, notice: null, computed_at: null};
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path.endsWith('/auth/me?optional=true')) return new Response(JSON.stringify({user: {id: 'user/test', username: 'alice', role: 'user'}, csrf_token: 'csrf'}));
+    if (path.endsWith('/health/status')) return failing ? new Response('{}', {status: 503}) : new Response(JSON.stringify(green));
+    return new Response(JSON.stringify({items: [], total: 0, enabled: false, connections: []}));
+  }));
+  history.replaceState(null, '', '/profile/claude');
+  const {container} = render(<App/>);
+  await waitFor(() => expect(container.querySelector('.health-green')).not.toBeNull());
+  failing = true;
+  await vi.advanceTimersByTimeAsync(61000);
   expect(await screen.findByText('État de la plateforme inconnu pour le moment.')).toBeVisible();
   expect(container.querySelector('.health-green')).toBeNull();
 });

@@ -243,3 +243,50 @@ def test_manual_notice_is_shown_to_members_until_its_end_date(hub, collector):
     # Mutation sans jeton CSRF refusée.
     assert client.put('/api/v1/admin/health/notice', headers={'Origin': ORIGIN},
                       json={'text': 'x', 'ends_at': iso(datetime.now(timezone.utc) + timedelta(hours=1))}).status_code == 403
+
+
+def test_admin_overview_stays_under_two_seconds_with_a_really_slow_collector(tmp_path, monkeypatch):
+    # Vrai socket : le délai d'attente de httpx joue vraiment (MockTransport l'ignore).
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    class Slow(BaseHTTPRequestHandler):
+        def do_GET(self):
+            time.sleep(3)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Slow)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv('HUB_SANTE_URL', f'http://127.0.0.1:{server.server_address[1]}')
+    monkeypatch.setenv('HUB_SANTE_API_TOKEN', API_TOKEN)
+    app = create_app(Settings(tmp_path, 'sqlite:///' + str(tmp_path / 'hub.sqlite'), origin=ORIGIN))
+    app.state.accounts.bootstrap('admin', PASSWORD)
+    try:
+        with TestClient(app, base_url=ORIGIN) as client:
+            login(client, 'admin')
+            started = time.monotonic()
+            response = client.get('/api/v1/admin/health/overview')
+            assert time.monotonic() - started < 2
+            assert response.status_code == 200 and response.json()['collector'] == 'unavailable'
+    finally:
+        server.shutdown()
+        app.state.accounts.close()
+
+
+def test_the_table_service_token_never_opens_the_admin_page(hub, collector):
+    app, client = hub
+    _, cookie = app.state.accounts.login('admin', PASSWORD, 'test')
+    secret = app.state.issuer.register_service(app.state.accounts.authenticate(cookie)[0].id, cookie, 'table',
+                                               {'rpg-hub': ['hub:read']}, {}, False)
+    token = app.state.issuer.service_token('table', secret, 'rpg-hub', ['hub:read'])['access_token']
+    headers = {'Authorization': 'Bearer ' + token, 'Origin': ORIGIN}
+    for route in ADMIN_ROUTES:
+        assert client.get(route, headers=headers).status_code == 403
+    assert client.put('/api/v1/admin/health/notice', headers=headers,
+                      json={'text': 'x', 'ends_at': iso(datetime.now(timezone.utc) + timedelta(hours=1))}).status_code in (401, 403)
+    assert client.delete('/api/v1/admin/health/notice', headers=headers).status_code in (401, 403)
+    assert collector.calls == []
