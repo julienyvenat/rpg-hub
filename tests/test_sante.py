@@ -124,11 +124,28 @@ def test_no_metrics_nor_logs_without_the_right_token(make, server, sent):
     assert '/healthz/journaux' not in client.get('/api/openapi.json').json()['paths']
 
 
-def test_metrics_with_the_token_are_empty_for_the_hub(make):
-    body = make().get('/healthz', headers={'X-Sante-Token': TOKEN}).json()
-    # Le hub n'expose aucune mesure propre : ni clé, ni montant, ni nom, ni texte saisi.
-    assert body['metrics'] == {}
-    assert not re.search(r'cost|eur|price|key|name|text', json.dumps(body['metrics']))
+def test_metrics_with_the_token_list_only_running_sessions(make):
+    """Lot 4 : parties en cours (identifiant et nom), citées dans les alertes urgentes ; ni clé, ni montant."""
+    from datetime import datetime, timezone
+    from sqlmodel import Session
+    from rpg_hub.core.sessions import GameSession
+    client = make()
+    assert client.get('/healthz', headers={'X-Sante-Token': TOKEN}).json()['metrics'] == {'sessions': []}
+    with client.app.state.accounts.engine.connect() as connection, Session(bind=connection) as db:
+        connection.exec_driver_sql('PRAGMA foreign_keys=OFF')  # parties seules, sans campagne ni compte
+        for state, names in (('running', {'fr': 'Le Phare des Brumes', 'en': 'The Misty Lighthouse'}),
+                             ('running', {'fr': None, 'en': 'x' * 200}), ('open', {'fr': 'Pas encore'}),
+                             ('closed', {'fr': 'Finie'})):
+            db.add(GameSession(id=f'session/{state}-{len(names)}-{names.get("fr")}', campaign_id='campaign/1',
+                               names=names, state=state, scheduled_at=datetime(2026, 12, 6, 20, tzinfo=timezone.utc)))
+        db.commit()
+        connection.commit()
+    body = client.get('/healthz', headers={'X-Sante-Token': TOKEN}).json()
+    assert sorted(body['metrics']['sessions'], key=lambda s: s['name']) == [
+        {'session_id': 'session/running-2-Le Phare des Brumes', 'name': 'Le Phare des Brumes'},
+        {'session_id': 'session/running-2-None', 'name': 'x' * 100}]
+    assert not re.search(r'cost|eur|price|key|text', json.dumps(body['metrics']))
+    assert 'metrics' not in client.get('/healthz').json()
 
 
 def test_logs_return_the_request_line_after_and_exclude_healthz(make, captured):
