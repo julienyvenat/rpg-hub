@@ -75,7 +75,8 @@ def test_postgres_session_versions_and_journal_sequences_visibility_and_replay(p
     app.state.campaigns.remove(gm, campaign.id, alice['sub'])
     with pytest.raises(AccountError): app.state.journal.list(alice, game.id)
     with TestClient(app, base_url=ORIGIN) as client:
-        assert client.get('/healthz').json() == {'status': 'ok', 'service': 'rpg-hub'}
+        health = client.get('/healthz').json()
+        assert health['status'] == 'ok' and health['service'] == 'rpg-hub' and health['dependencies']['database']['status'] == 'ok'
 
 
 def test_postgres_account_and_campaign_invitations_are_consumed_once(postgres):
