@@ -247,6 +247,7 @@ class Games:
         with Session(self.accounts.engine) as db:
             ai = self.providers.game_view(db, game, campaign) if self.providers is not None and campaign.gm_type == 'ai' else None
             progress = game_progress(self.players(db, campaign, lobby), lobby.expected_players, ai, False)
+            provider = self.providers.public_view(db, game, campaign) if self.providers is not None else None
         try:
             owned = [c for c in self.platform.characters(actor['sub'], request_id)
                      if c.get('owner_sub') == actor['sub'] and c.get('edition_id') == campaign.edition_id
@@ -257,13 +258,15 @@ class Games:
             unavailable = False
         except AccountError:
             characters, unavailable = [], True
-        return {'session_id': game.id, 'name': game.names.get(lobby.lang) or game.names.get('en') or game.names.get('fr'),
+        return {'session_id': game.id, 'campaign_id': campaign.id, 'name': game.names.get(lobby.lang) or game.names.get('en') or game.names.get('fr'),
                 'state': game.state, 'gm_type': campaign.gm_type, 'universe_ref': campaign.universe_ref,
                 'scenario': {'id': lobby.scenario_ref, 'name': lobby.scenario_name} if lobby.scenario_ref else None,
                 'status': status, 'character_ref': member.character_ref, 'private_audio': seat.private_audio,
                 'characters': characters, 'characters_unavailable': unavailable, 'pregens': catalogue(),
                 # PRS-5 : la part de chacun dans la barre de progression (le joueur n'a pas le pouvoir de lancer).
                 'progress': {key: progress[key] for key in ('accounts', 'characters', 'provider', 'all_ready')},
+                # FIP-21, FIP-22 : qui fait tourner le MJ IA et à qui partent les échanges, sans montant (FIP-23).
+                'ai_provider': provider,
                 # PRS-10 : création guidée ou en une phrase dans rpg-characters, qui revient sur cette place.
                 **creation_urls(self.platform.origins['characters'], campaign.id, game.id)}
 

@@ -99,8 +99,23 @@ maître :
 cost_usd}` (gm-agents) rapproche une réservation, une seule fois (409 ensuite).
 
 `POST /api/v1/ai-providers/selection` `{session_id}` (gm-agents) : `{session_id, campaign_id, configured}` et, si l'hôte a
-choisi un fournisseur, `{state, mode, model, chain: [{user_id, mode, model, usable}]}` : le fournisseur principal puis la
-relève, chacun avec `usable` (membre actif, clé ou abonnement présent, accord accepté pour cette séance). Ni clé ni montant.
+choisi un fournisseur, `{state, mode, model, chain: [{user_id, username, mode, model, model_name, usable}]}` : le fournisseur principal
+puis la relève, chacun avec `usable` (membre actif, clé ou abonnement présent, accord accepté pour cette séance) et le nom
+du membre et du modèle, que gm-agents reprend pour annoncer la relève à la table (lot 4, « Le MJ IA continue avec la clé de Léa »). Ni
+clé ni montant.
+
+## Transparence pour les joueurs (lot 5)
+
+Tous les joueurs voient quel fournisseur et quel modèle font tourner le MJ IA, et avec la clé ou l'abonnement de qui
+(FIP-21), et à qui partent les échanges de la partie (FIP-22) ; jamais un montant (FIP-23). Projection `ai_provider`
+`{mode, model, model_name, member, user_id, recipient: anthropic|openrouter, accepted}` (le fournisseur principal ;
+`null` pour une partie MJ humain ou sans choix de l'hôte), dans :
+
+- la place du joueur `GET /api/v1/games/{id}/seat` : encadré « Le MJ IA de la partie » (« MJ IA : Claude Sonnet 5.5, clé
+  de Marc »), avertissement sur l'envoi des échanges et bouton « Quitter la partie » (FR + EN), qui retire le joueur de
+  la campagne (`DELETE /api/v1/campaigns/{id}/members/{lui-même}`) ;
+- le contexte de séance `GET /api/v1/sessions/{id}/context` (REST et MCP), que la table lit pour son salon et ses écrans ;
+  pendant la partie, la table annonce ensuite chaque relève (rpg-table, `docs/host-console.md`).
 
 ## Migration depuis rpg-media
 
@@ -112,5 +127,7 @@ relève, chacun avec `usable` (membre actif, clé ou abonnement présent, accord
 
 `tests/test_ai_providers.py` (clé jamais renvoyée ni journalisée, « Tester », rôles membre/hôte/joueur, accords, texte
 chiffré pour les services, import), `tests/test_ai_costs.py` (plafonds vérifiés avant l'appel, rapprochement, alerte à
-80 % pour le seul payeur, plafond du mois sur toutes les parties, aucun montant pour l'hôte et les joueurs, sélection) et `tests/test_ai_providers_browser.py` (parcours à 390 px : enregistrer une clé, créer
+80 % pour le seul payeur, plafond du mois sur toutes les parties, aucun montant pour l'hôte et les joueurs, sélection),
+`tests/test_ai_transparency.py` (lot 5 : fournisseur, modèle et membre vus par chaque joueur, destinataire des échanges,
+quitter la partie, nom des membres de la chaîne pour la relève ; aucun montant) et `tests/test_ai_providers_browser.py` (parcours à 390 px : enregistrer une clé, créer
 une partie, accepter la demande).

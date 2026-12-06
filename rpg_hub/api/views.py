@@ -89,6 +89,17 @@ class PresenceView(View):
     last_seen: datetime
 
 
+class AiProviderView(View):
+    """FIP-21 à FIP-23 : qui fait tourner le MJ IA (façon, modèle, membre) et à qui partent les échanges ; aucun montant."""
+    mode: Literal['claude_api', 'openrouter', 'claude_subscription']
+    model: str | None
+    model_name: str | None
+    member: str | None
+    user_id: str
+    recipient: Literal['anthropic', 'openrouter']
+    accepted: bool
+
+
 class SessionContext(View):
     session: SessionView
     campaign_ref: str
@@ -102,6 +113,7 @@ class SessionContext(View):
     total: int
     limit: int
     offset: int
+    ai_provider: AiProviderView | None = None
 
 
 class LogView(View):

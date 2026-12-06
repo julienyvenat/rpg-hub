@@ -158,4 +158,6 @@ class Sessions:
             from .demo import DEMO_HOST  # demo importe games, qui importe sessions
             owner = db.get(User, campaign.owner_id)
             demo = owner is not None and owner.username == DEMO_HOST  # partie de démo : faux fournisseur permis (PRS-7)
-            return game, campaign, role, lobby.scenario_ref if lobby else None, demo, participants, total
+            # FIP-21 : le fournisseur du MJ IA, sans montant, pour le salon et les écrans de la table.
+            provider = self.providers.public_view(db, game, campaign) if self.providers is not None else None
+            return game, campaign, role, lobby.scenario_ref if lobby else None, demo, provider, participants, total
