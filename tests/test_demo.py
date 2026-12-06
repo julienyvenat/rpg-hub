@@ -4,6 +4,8 @@
 système « MJ de la démo », assoit le débutant comme joueur et lance la séance avec le MJ IA. Le contexte de séance dit
 `demo: true`, ce qui autorise gm-agents à la jouer avec le faux fournisseur, sans clé.
 """
+from datetime import datetime, timedelta, timezone
+
 from fastapi.testclient import TestClient
 import pytest
 from sqlmodel import Session, select
@@ -13,7 +15,7 @@ from rpg_hub.config import Settings
 from rpg_hub.core.accounts import AccountError, User
 from rpg_hub.core.campaigns import Campaign, Membership
 from rpg_hub.core.demo import DEMO_HOST
-from rpg_hub.core.sessions import GameSession
+from rpg_hub.core.sessions import GameSession, SessionParticipant
 
 ORIGIN = 'https://hub.test'
 PASSWORD = 'A-private-long-password'
@@ -154,6 +156,22 @@ def test_demo_resumes_and_each_beginner_gets_their_own(hub):
         assert other['session_id'] != first['session_id']
         assert len(platform.universes) == 1  # même paquet : même univers de démo, semé une fois par version
         assert client.get(f"/api/v1/games/{first['session_id'].removeprefix('session/')}/seat").status_code == 404
+
+
+def test_demo_resumes_after_the_player_was_away(hub):
+    """Le débutant revient à sa démo plus de 90 s après l'avoir quittée : son second clic le rend présent (YVE-290)."""
+    app, platform = hub
+    with TestClient(app, base_url=ORIGIN) as client:
+        h = login(client, 'alice')
+        first = client.post('/api/v1/demo', headers=h, json={'character': 'guerriere-naine'}).json()
+        with Session(app.state.accounts.engine) as db:
+            for participant in db.exec(select(SessionParticipant)):
+                participant.last_seen = datetime.now(timezone.utc) - timedelta(minutes=4)
+                db.add(participant)
+            db.commit()
+        again = client.post('/api/v1/demo', headers=h, json={'character': 'guerriere-naine'})
+        assert again.status_code == 201, again.text
+        assert again.json()['session_id'] == first['session_id']
 
 
 def test_real_games_are_not_demos_and_the_demo_host_cannot_sign_in(hub):

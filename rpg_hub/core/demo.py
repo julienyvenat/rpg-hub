@@ -86,6 +86,8 @@ class Demo:
         if seated is None:
             ref = self.platform.create_demo_pregen(actor['sub'], campaign, chosen, request_id)
             self.games.seat(actor, session_id, character_ref=ref, request_id=request_id)
+        else:  # reprise : le second clic rend le joueur présent, même revenu plus de 90 s après l'avoir quittée (YVE-290)
+            self.games.sessions.presence(actor, session_id, seated)
         self.games.start(host, session_id, request_id)  # en cours, puis « prépare-toi » de la table (rejoué à la reprise)
         return session_id
 
