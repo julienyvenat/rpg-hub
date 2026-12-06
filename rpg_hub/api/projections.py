@@ -21,13 +21,13 @@ def session_view(game, lang, origin):
 
 
 def context_view(result, lang, origin, limit, offset):
-    game, campaign, role, scenario_ref, demo, rows, total = result
+    game, campaign, role, scenario_ref, demo, provider, rows, total = result
     return {'session': session_view(game, lang, origin), 'campaign_ref': campaign.id,
             'universe_ref': campaign.universe_ref, 'edition_id': campaign.edition_id,
             'gm_type': campaign.gm_type, 'viewer_role': role, 'scenario_ref': scenario_ref, 'demo': demo,
             'participants': [{'user_id': p.user_id, 'role': r, 'character_ref': p.character_ref,
                               'last_seen': utc(p.last_seen)} for p, r in rows],
-            'total': total, 'limit': limit, 'offset': offset}
+            'total': total, 'limit': limit, 'offset': offset, 'ai_provider': provider}
 
 
 def log_view(row):

@@ -438,6 +438,20 @@ class Providers:
         """Le salon d'une séance close montre la prochaine séance de la campagne."""
         return self.campaign_view(db, campaign, game if game.state != 'closed' else None)
 
+    def public_view(self, db, game, campaign):
+        """Lot 5 (FIP-21 à FIP-23) : ce que voit chaque joueur de la partie, à la création comme dans le salon : la façon,
+        le modèle et le membre dont la clé ou l'abonnement fait tourner le MJ IA, et à qui partent les échanges ; jamais
+        un montant. Le fournisseur principal ; la table annonce ensuite les relèves (lot 4)."""
+        config = db.get(CampaignAiConfig, campaign.id) if campaign.gm_type == 'ai' else None
+        if config is None:
+            return None
+        user = db.get(User, config.provider_id)
+        name = next((m['name'] for m in MODELS.get(config.mode, []) if m['id'] == config.model), None)
+        return {'mode': config.mode, 'model': config.model, 'model_name': name,
+                'member': user.username if user else None, 'user_id': config.provider_id,
+                'recipient': 'openrouter' if config.mode == 'openrouter' else 'anthropic',
+                'accepted': self.consented(db, config.provider_id, game.id, config)}
+
     def requests(self, user):
         from .sessions import GameSession
         from .campaigns import Campaign
@@ -675,7 +689,8 @@ class Providers:
 
     def selection(self, caller, session_id):
         """Lot 3 : la façon, le modèle et la chaîne de fournisseurs d'une séance pour gm-agents, avec ce qui est
-        utilisable maintenant (membre actif, clé ou abonnement présent, accord accepté) ; ni clé ni montant."""
+        utilisable maintenant (membre actif, clé ou abonnement présent, accord accepté) ; ni clé ni montant. Lot 4 : le
+        nom de chaque membre, pour annoncer la relève à la table (« Le MJ IA continue avec la clé de Léa »)."""
         from .sessions import GameSession
         if caller != 'service/gm-agents':
             raise AccountError('forbidden', 403)
@@ -688,7 +703,8 @@ class Providers:
             if config is None:
                 return out
             return {**out, 'state': game.state, 'mode': config.mode, 'model': config.model,
-                    'chain': [{**item, 'usable': game.state in ('open', 'running')
+                    'chain': [{**item, 'username': getattr(db.get(User, item['user_id']), 'username', None),
+                               'usable': game.state in ('open', 'running')
                                and self.active_member(db, game.campaign_id, item['user_id'])
                                and self.has_provider(db, item['user_id'], item['mode'])
                                and self.consented(db, item['user_id'], game.id, config)}

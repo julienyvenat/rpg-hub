@@ -134,3 +134,26 @@ it('shows who provides the AI GM, who has not answered, and designates a player 
   const body = JSON.parse(String(calls.find(c => c.path.endsWith('/ai'))?.options?.body));
   expect(body).toEqual({mode: 'claude_api', model: 'claude-haiku-5-5', provider_id: 'user/bob', fallback: [{user_id: 'user/alice', mode: 'claude_api', model: 'claude-haiku-5-5'}]});
 });
+it('tells every player which provider, model and member run the AI GM, warns where exchanges go and lets them leave (FIP-21, FIP-22)', async () => {
+  localStorage.setItem('hub-lang', 'fr');
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111/seat');
+  const provider = {mode: 'claude_api', model: 'claude-sonnet-5-5', model_name: 'Claude Sonnet 5.5', member: 'marc', user_id: 'user/m', recipient: 'anthropic', accepted: true};
+  const seat = {session_id: 'session/11111111-1111-1111-1111-111111111111', campaign_id: 'campaign/22222222-2222-2222-2222-222222222222', name: 'La crypte', state: 'open', gm_type: 'ai', universe_ref: 'codex:universe/demo', scenario: null, status: 'joining', character_ref: null, private_audio: false, characters: [], characters_unavailable: false, pregens: [], create_url: 'https://characters.test/new', describe_url: 'https://characters.test/describe', table_url: null, ai_provider: provider};
+  const calls = stub(path => {if (path.endsWith('/seat')) return JSON.stringify(seat);});
+  vi.stubGlobal('confirm', vi.fn(() => true));
+  const {unmount} = render(<App/>);
+  expect(await screen.findByText('MJ IA : Claude Sonnet 5.5, clé de marc')).toBeVisible();
+  expect(screen.getByRole('note')).toHaveTextContent('Les échanges de la partie (vos actions, la narration) sont envoyés à Anthropic');
+  expect(document.body.textContent).not.toMatch(/\$|USD|coût/i);  // FIP-23 : aucun montant
+  fireEvent.click(screen.getByRole('button', {name: 'Quitter la partie'}));
+  await waitFor(() => expect(calls.some(c => c.options?.method === 'DELETE')).toBe(true));
+  expect(calls.find(c => c.options?.method === 'DELETE')?.path).toMatch(/\/campaigns\/22222222-2222-2222-2222-222222222222\/members\/alice$/);
+  unmount();
+  localStorage.setItem('hub-lang', 'en');
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111/seat');
+  stub(path => {if (path.endsWith('/seat')) return JSON.stringify({...seat, ai_provider: {...provider, mode: 'claude_subscription', model: null, model_name: null, accepted: false}});});
+  render(<App/>);
+  expect(await screen.findByText('AI GM: Claude, marc’s subscription')).toBeVisible();
+  expect(screen.getByText('marc has not accepted yet.')).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Leave the game'})).toBeVisible();
+});

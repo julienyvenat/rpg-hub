@@ -1,6 +1,7 @@
-import {Link, useParams, useSearchParams} from 'react-router-dom';
+import {Link, useNavigate, useParams, useSearchParams} from 'react-router-dom';
 import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
+import {AiProviderNotice} from '../components/AiProviderNotice';
 import {ActionForm, Feedback, field} from '../components/Feedback';
 import {ProgressBar} from '../components/ProgressBar';
 import {playerStatus, type Seat as View} from '../types';
@@ -8,7 +9,7 @@ import {useLang} from '../utils/i18n';
 import {prepareText} from '../utils/prepare-text';
 /** « Rejoindre » (R-1) : un seul écran — le personnage et l'audio privé (COM-5). */
 export default function Seat() {
-  const {id} = useParams(); const {mutate} = useAuth(); const base = '/games/'+id+'/seat';
+  const {id} = useParams(); const {mutate, user} = useAuth(); const navigate = useNavigate(); const base = '/games/'+id+'/seat';
   const {data, error, reload} = useResource<View>(base, 10000); const lang = useLang(); const t = prepareText(lang); const [params, setParams] = useSearchParams();
   if (!data) return <Feedback error={error} loading={!error}/>;
   // PRS-10 : rpg-characters revient ici avec ?character=<ref> après une création guidée ou en une phrase.
@@ -16,6 +17,7 @@ export default function Seat() {
   const withLang = (url: string) => url + (url.includes('?') ? '&' : '?') + 'lang=' + lang;
   const current = created ? 'ref:'+created.ref : data.character_ref ? 'ref:'+data.character_ref : data.characters[0] ? 'ref:'+data.characters[0].ref : data.pregens[0] ? 'pregen:'+data.pregens[0].id : '';
   return <><Link to="/dashboard">← Vos campagnes</Link><header className="page-heading"><p className="eyebrow">Rejoindre la partie</p><h1>{data.name}</h1><p>{data.scenario?.name || 'Partie libre'} · {data.gm_type === 'ai' ? 'MJ IA' : 'MJ humain'} · <span className={'badge status-'+data.status}>{playerStatus[data.status]}</span></p></header><Feedback error={error}/>
+  {data.ai_provider && <AiProviderNotice provider={data.ai_provider} leave={async () => {await mutate('/campaigns/'+data.campaign_id.split('/')[1]+'/members/'+user!.id.split('/')[1], undefined, 'DELETE'); navigate('/dashboard');}}/>}
   {data.progress && <section className="panel"><h2>{t('yourPart')}</h2><ul className="checks"><li className="ok">{t('yourAccount')}</li><li className={data.character_ref ? 'ok' : ''}>{t(data.character_ref ? 'yourCharacter' : 'yourCharacterTodo')}</li></ul><ProgressBar progress={data.progress}/></section>}
   {!data.character_ref && !created && <section className="panel"><h2>{t('sentenceTitle')}</h2><p><a className="button" href={withLang(data.describe_url)} rel="noreferrer">{t('sentence')}</a></p><small>{t('sentenceHelp')}</small></section>}
   <section className="panel"><ActionForm label={data.character_ref ? 'Mettre à jour' : 'Je suis prêt'} action={async f => {const [kind, value] = field(f, 'character').split(/:(.*)/s); await mutate(base, {character_ref: kind === 'ref' ? value : null, pregen: kind === 'pregen' ? value : null, private_audio: f.get('audio') === 'on'}, 'PUT'); if (created) setParams({}, {replace: true}); reload();}}>

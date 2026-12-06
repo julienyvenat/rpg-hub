@@ -78,7 +78,7 @@ def test_caps_checked_before_each_call_and_alert_for_the_payer_only(hub, caplog)
     selection = gm('selection', session_id=session).json()
     assert selection['configured'] is True and selection['mode'] == 'openrouter'
     assert selection['chain'] == [{'user_id': alice_id, 'mode': 'openrouter', 'model': 'anthropic/claude-haiku-5.5',
-                                   'usable': False}]
+                                   'username': 'alice', 'usable': False}]
     assert media('selection', session_id=session).status_code == 403  # gm-agents seulement
     accept(alice)
     assert gm('selection', session_id=session).json()['chain'][0]['usable'] is True
