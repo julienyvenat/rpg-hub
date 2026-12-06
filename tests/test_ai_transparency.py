@@ -85,8 +85,9 @@ def test_selection_names_each_member_of_the_chain_for_the_relief_announcement(hu
                                                 'fallback': [{'user_id': alice.user['id'], 'mode': 'openrouter',
                                                               'model': 'anthropic/claude-haiku-5.5'}]})
     chain = gm('selection', session_id=game['session_id']).json()['chain']
-    assert [(i['user_id'], i['username'], i['mode']) for i in chain] == [
-        (host.user['id'], 'hote', 'claude_api'), (alice.user['id'], 'alice', 'openrouter')]
+    assert [(i['user_id'], i['username'], i['mode'], i['model_name']) for i in chain] == [
+        (host.user['id'], 'hote', 'claude_api', 'Claude Haiku 5.5'),
+        (alice.user['id'], 'alice', 'openrouter', 'Claude Haiku 5.5 (OpenRouter)')]
     assert no_amount(chain)
 
 

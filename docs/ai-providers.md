@@ -99,9 +99,9 @@ maître :
 cost_usd}` (gm-agents) rapproche une réservation, une seule fois (409 ensuite).
 
 `POST /api/v1/ai-providers/selection` `{session_id}` (gm-agents) : `{session_id, campaign_id, configured}` et, si l'hôte a
-choisi un fournisseur, `{state, mode, model, chain: [{user_id, username, mode, model, usable}]}` : le fournisseur principal
+choisi un fournisseur, `{state, mode, model, chain: [{user_id, username, mode, model, model_name, usable}]}` : le fournisseur principal
 puis la relève, chacun avec `usable` (membre actif, clé ou abonnement présent, accord accepté pour cette séance) et le nom
-du membre, que gm-agents reprend pour annoncer la relève à la table (lot 4, « Le MJ IA continue avec la clé de Léa »). Ni
+du membre et du modèle, que gm-agents reprend pour annoncer la relève à la table (lot 4, « Le MJ IA continue avec la clé de Léa »). Ni
 clé ni montant.
 
 ## Transparence pour les joueurs (lot 5)

@@ -438,6 +438,10 @@ class Providers:
         """Le salon d'une séance close montre la prochaine séance de la campagne."""
         return self.campaign_view(db, campaign, game if game.state != 'closed' else None)
 
+    @staticmethod
+    def model_name(mode, model):
+        return next((m['name'] for m in MODELS.get(mode, []) if m['id'] == model), None)
+
     def public_view(self, db, game, campaign):
         """Lot 5 (FIP-21 à FIP-23) : ce que voit chaque joueur de la partie, à la création comme dans le salon : la façon,
         le modèle et le membre dont la clé ou l'abonnement fait tourner le MJ IA, et à qui partent les échanges ; jamais
@@ -446,8 +450,7 @@ class Providers:
         if config is None:
             return None
         user = db.get(User, config.provider_id)
-        name = next((m['name'] for m in MODELS.get(config.mode, []) if m['id'] == config.model), None)
-        return {'mode': config.mode, 'model': config.model, 'model_name': name,
+        return {'mode': config.mode, 'model': config.model, 'model_name': self.model_name(config.mode, config.model),
                 'member': user.username if user else None, 'user_id': config.provider_id,
                 'recipient': 'openrouter' if config.mode == 'openrouter' else 'anthropic',
                 'accepted': self.consented(db, config.provider_id, game.id, config)}
@@ -704,6 +707,7 @@ class Providers:
                 return out
             return {**out, 'state': game.state, 'mode': config.mode, 'model': config.model,
                     'chain': [{**item, 'username': getattr(db.get(User, item['user_id']), 'username', None),
+                               'model_name': self.model_name(item['mode'], item['model']),
                                'usable': game.state in ('open', 'running')
                                and self.active_member(db, game.campaign_id, item['user_id'])
                                and self.has_provider(db, item['user_id'], item['mode'])
