@@ -1,0 +1,74 @@
+import {useEffect, useState, type FormEvent} from 'react';
+import {useAuth} from '../context/AuthContext';
+import {useResource} from '../hooks/useResource';
+import {ActionForm, Feedback, field} from '../components/Feedback';
+import {api} from '../utils/api';
+import type {HealthStatus} from '../components/HealthLight';
+// Page santé, lot 2 (SA-4 à SA-12) : page réservée à l'admin, en français. Le hub ne fait que relayer le collecteur
+// rpg-sante, qui ne garde ni clé ni montant. Un compte non admin reçoit « Page introuvable » et l'API répond 403.
+type Measure = {ts: string; ok: boolean; latency_ms: number | null; version: string | null; started_at: string | null; dependencies: Record<string, {status: string; latency_ms: number | null}>; metrics: Metrics};
+type Metrics = {storage?: {free_bytes: number | null; total_bytes: number | null}; jobs?: Record<'queued' | 'running' | 'failed_last_hour', Record<string, number | null>>; gpu?: {configured: boolean | null; reachable: boolean | null; busy: boolean | null; memory_used_bytes: number | null; memory_total_bytes: number | null}; ai_providers?: {provider: string; kind: string; session_id: string | null; calls: number; errors: number; slow: number; relays: number; last_error_at: string | null}[]; connections?: {active_sessions: number | null; connections: number | null; latency_ms_p50: number | null; latency_ms_max: number | null; sessions: {session_id: string; connections: number | null; latency_ms_p50: number | null}[]}};
+type Service = {service: string; level: string; reason: string; last_measure: Measure | null};
+type Overview = {collector: 'ok' | 'unavailable'; status: HealthStatus & {services: Record<string, {level: string; reason: string}>}; services: Service[]; backup: {at: string; ok: boolean; size_bytes: number | null} | null; notice: HealthStatus['notice']};
+type LogLine = Record<string, unknown> & {timestamp?: string; level?: string; service?: string; event?: string; request_id?: string; session_id?: string; user_id?: string};
+const LEVELS: Record<string, string> = {green: 'Vert', orange: 'Orange', red: 'Rouge', unknown: 'Inconnu'};
+const FILTERS = ['service', 'level', 'session_id', 'user', 'request_id', 'since', 'until'] as const;
+type Filters = Partial<Record<typeof FILTERS[number], string>>;
+const date = (value?: string | null) => value ? new Date(value).toLocaleString('fr-FR') : '—';
+const bytes = (value?: number | null) => value == null ? '—' : value >= 1e9 ? (value / 1e9).toFixed(1)+' Go' : value >= 1e6 ? (value / 1e6).toFixed(1)+' Mo' : Math.round(value / 1e3)+' ko';
+const yes = (value?: boolean | null) => value == null ? '—' : value ? 'oui' : 'non';
+const sum = (values?: Record<string, number | null>) => Object.values(values ?? {}).reduce<number>((total, n) => total + (n ?? 0), 0);
+const local = (value: string) => value ? new Date(value).toISOString() : '';
+function Level({level, reason}: {level: string; reason?: string}) { return <span className={'health health-'+level}><span className="health-dot" aria-hidden="true"/><span className="health-text">{LEVELS[level] ?? level}{reason && reason !== 'normal' ? ' · '+reason : ''}</span></span>; }
+export default function AdminHealth() {
+  const {user} = useAuth();
+  if (user?.role !== 'admin') return <section className="panel"><h1>Page introuvable</h1><a href="/">Retour à l'accueil</a></section>;
+  return <AdminHealthPage/>;
+}
+function AdminHealthPage() {
+  const {mutate} = useAuth(); const overview = useResource<Overview>('/admin/health/overview', 30000);
+  const [notice, setNotice] = useState<Overview['notice'] | undefined>(undefined);
+  const [filters, setFilters] = useState<Filters>({}); const [logs, setLogs] = useState<LogLine[] | null>(null); const [logError, setLogError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController(); const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v) as [string, string][]);
+    setLogError('');
+    api<{items: LogLine[]}>('/admin/health/logs'+(query.size ? '?'+query : ''), {signal: controller.signal}).then(r => setLogs(r.items), err => {if (!controller.signal.aborted) {setLogs([]); setLogError((err as Error).message);}});
+    return () => controller.abort();
+  }, [filters]);
+  const data = overview.data;
+  if (!data) return <Feedback error={overview.error} loading={!overview.error}/>;
+  const current = notice === undefined ? data.notice : notice;
+  const measures = data.services.flatMap(s => s.last_measure ? [{service: s.service, measure: s.last_measure}] : []);
+  const media = measures.find(m => m.measure.metrics.gpu || m.measure.metrics.jobs)?.measure.metrics;
+  const table = measures.find(m => m.measure.metrics.connections)?.measure.metrics.connections;
+  const providers = measures.flatMap(m => (m.measure.metrics.ai_providers ?? []).map(p => ({...p, service: m.service})));
+  const follow = (next: Filters) => setFilters(next);
+  const search = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); const form = new FormData(event.currentTarget); const next: Filters = {};
+    for (const key of FILTERS) { const value = field(form, key); if (value) next[key] = key === 'since' || key === 'until' ? local(value) : value; }
+    setFilters(next);
+  };
+  return <><header className="page-heading"><p className="eyebrow">Administration</p><h1>Santé de la plateforme</h1><p>Relevé toutes les 30 secondes par le collecteur ; page actualisée toutes les 30 secondes.</p></header>
+    <section className="panel" aria-labelledby="sante-voyant"><h2 id="sante-voyant">Voyant des membres</h2><p><Level level={data.status.level}/> {data.status.message.fr}</p><p><small>Calculé le {date(data.status.computed_at)}</small></p>{data.collector === 'unavailable' && <p className="notice error" role="alert">Le collecteur ne répond pas : les membres voient « état inconnu ». Les services continuent de fonctionner.</p>}</section>
+    <section className="panel" aria-labelledby="sante-message"><h2 id="sante-message">Message aux membres</h2><p>Affiché à côté du voyant, dans le hub et à la table, jusqu'à la date de fin.</p>
+      {current ? <div className="member"><span>{current.text}<small>jusqu'au {date(current.ends_at)}</small></span><ActionForm label="Retirer le message" action={async () => setNotice((await mutate<{notice: null}>('/admin/health/notice', undefined, 'DELETE')).notice)}><span className="sr-only">Retirer le message</span></ActionForm></div> : <p>Aucun message en cours.</p>}
+      <ActionForm label="Publier le message" action={async f => setNotice((await mutate<{notice: Overview['notice']}>('/admin/health/notice', {text: field(f, 'text'), ends_at: local(field(f, 'ends_at'))}, 'PUT')).notice)}><label>Message<textarea name="text" required maxLength={500} rows={2}/></label><label>Fin de l'affichage<input name="ends_at" type="datetime-local" required/></label></ActionForm></section>
+    <section className="panel" aria-labelledby="sante-services"><h2 id="sante-services">Services</h2><div className="table-scroll"><table><thead><tr><th>Service</th><th>État</th><th>En ligne</th><th>Temps de réponse</th><th>Version</th><th>Dernier redémarrage</th><th>Base</th></tr></thead><tbody>
+      {data.services.map(s => <tr key={s.service}><td>{s.service}</td><td><Level level={s.level} reason={s.reason}/></td><td>{yes(s.last_measure?.ok)}</td><td>{s.last_measure?.latency_ms != null ? s.last_measure.latency_ms+' ms' : '—'}</td><td>{s.last_measure?.version ?? '—'}</td><td>{date(s.last_measure?.started_at)}</td><td>{s.last_measure?.dependencies.database?.status ?? '—'}</td></tr>)}
+    </tbody></table></div>{!data.services.length && <p>Aucune mesure.</p>}{media?.storage && <p>Stockage des médias : {bytes(media.storage.free_bytes)} libres sur {bytes(media.storage.total_bytes)}.</p>}</section>
+    <section className="panel" aria-labelledby="sante-ia"><h2 id="sante-ia">Fournisseurs d'IA</h2><p><small>Appels comptés depuis le dernier redémarrage du service ; ni clé ni montant.</small></p>{providers.length ? <div className="table-scroll"><table><thead><tr><th>Service</th><th>Fournisseur</th><th>Usage</th><th>Appels</th><th>Échecs</th><th>Lents</th><th>Relèves</th><th>Dernier échec</th></tr></thead><tbody>
+      {providers.map((p, i) => <tr key={i}><td>{p.service}</td><td>{p.provider}</td><td>{p.kind}</td><td>{p.calls}</td><td>{p.errors}</td><td>{p.slow}</td><td>{p.relays}</td><td>{date(p.last_error_at)}</td></tr>)}
+    </tbody></table></div> : <p>Aucun appel relevé.</p>}</section>
+    <section className="panel" aria-labelledby="sante-gpu"><h2 id="sante-gpu">Carte graphique et files</h2>{media?.gpu ? <p>Configurée : {yes(media.gpu.configured)} · joignable : {yes(media.gpu.reachable)} · occupée : {yes(media.gpu.busy)} · mémoire : {bytes(media.gpu.memory_used_bytes)} / {bytes(media.gpu.memory_total_bytes)}</p> : <p>Aucune mesure.</p>}{media?.jobs && <p>Jobs en file : {sum(media.jobs.queued)} · en cours : {sum(media.jobs.running)} · échecs (1 h) : {sum(media.jobs.failed_last_hour)}</p>}</section>
+    <section className="panel" aria-labelledby="sante-parties"><h2 id="sante-parties">Parties en cours et connexions</h2>{table ? <><p>Parties actives : {table.active_sessions ?? 0} · connexions : {table.connections ?? 0} · latence des joueurs : {table.latency_ms_p50 ?? '—'} ms (médiane), {table.latency_ms_max ?? '—'} ms (max)</p>
+      {table.sessions.map(s => <div className="member" key={s.session_id}><span>{s.session_id}<small>{s.connections ?? 0} connexion(s) · {s.latency_ms_p50 ?? '—'} ms</small></span><button className="secondary" onClick={() => follow({session_id: s.session_id})}>Journaux de la partie</button></div>)}</> : <p>Aucune mesure.</p>}</section>
+    <section className="panel" aria-labelledby="sante-sauvegardes"><h2 id="sante-sauvegardes">Sauvegardes</h2>{data.backup ? <p>Dernière sauvegarde : {date(data.backup.at)} · {data.backup.ok ? 'réussie' : 'en échec'} · {bytes(data.backup.size_bytes)}</p> : <p>Aucune sauvegarde notée.</p>}</section>
+    <section className="panel" aria-labelledby="sante-signalements"><h2 id="sante-signalements">Signalements des joueurs</h2><p>Les signalements « Signaler un problème » arrivent avec le CDC « Messages d'erreur guidés ». Chacun ouvrira ici les journaux du moment (même identifiant de requête, ou la partie et les deux minutes autour).</p></section>
+    <section className="panel" aria-labelledby="sante-journaux"><h2 id="sante-journaux">Journaux</h2>
+      <form className="filters" onSubmit={search} key={JSON.stringify(filters)}><label>Service<select name="service" defaultValue={filters.service ?? ''}><option value="">Tous</option>{data.services.map(s => <option key={s.service}>{s.service}</option>)}</select></label><label>Gravité minimale<select name="level" defaultValue={filters.level ?? ''}><option value="">Toutes</option><option value="info">Info</option><option value="warning">Avertissement</option><option value="error">Erreur</option><option value="critical">Critique</option></select></label><label>Partie<input name="session_id" defaultValue={filters.session_id ?? ''}/></label><label>Joueur<input name="user" defaultValue={filters.user ?? ''} placeholder="nom du compte"/></label><label>Identifiant de requête<input name="request_id" defaultValue={filters.request_id ?? ''}/></label><label>Depuis<input name="since" type="datetime-local"/></label><label>Jusqu'à<input name="until" type="datetime-local"/></label><button type="submit">Filtrer</button>{Object.keys(filters).length > 0 && <button type="button" className="secondary" onClick={() => setFilters({})}>Effacer les filtres</button>}</form>
+      <Feedback error={logError} loading={logs === null}/>
+      {logs && !logs.length && !logError && <p>Aucune ligne.</p>}
+      {logs && logs.length > 0 && <div className="table-scroll"><table className="logs"><thead><tr><th>Heure</th><th>Service</th><th>Gravité</th><th>Événement</th><th>Requête</th><th>Partie</th></tr></thead><tbody>
+        {logs.map((line, i) => <tr key={i}><td>{date(line.timestamp)}</td><td>{line.service}</td><td>{line.level}</td><td>{line.event}</td><td>{line.request_id ? <button className="link" title="Suivre cette requête dans tous les services" onClick={() => follow({request_id: line.request_id})}>{line.request_id.slice(0, 8)}</button> : '—'}</td><td>{line.session_id ? <button className="link" onClick={() => follow({session_id: line.session_id})}>{line.session_id}</button> : '—'}</td></tr>)}
+      </tbody></table></div>}</section></>;
+}

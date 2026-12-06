@@ -65,7 +65,7 @@ def user_view(user):
     return {"id":user.id,"username":user.username,"role":user.global_role}
 
 
-def create_app(settings=None,*,dependencies=None,platform=None,provider_transport=None):
+def create_app(settings=None,*,dependencies=None,platform=None,provider_transport=None,sante_transport=None):
     settings=settings or Settings.from_env()
     propagate_request_id()
     settings.data_dir.mkdir(parents=True,exist_ok=True)
@@ -282,6 +282,8 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
     register_journal(app,accounts,Input)
     from .memory import register_memory
     register_memory(app,accounts)
+    from .sante import register_sante
+    register_sante(app,accounts,settings,Input,mutation,transport=sante_transport)
     from .frontend import register_frontend
     register_frontend(app,settings)
     from mcp.server.transport_security import TransportSecuritySettings

@@ -77,3 +77,18 @@ legend {color: var(--da-gold); padding: 0 .4rem;}
 .progress-bar li.ok span::before {content: '✓ '; color: var(--da-move);}
 .how-to-play {max-width: 42rem; margin-inline: auto;}
 .how-to-play section + section {margin-top: .4rem;}
+/* Page santé, lots 2 et 3 : voyant discret des membres, message manuel de l'admin, tableaux de la page admin. */
+.health-bar {display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .4rem 1rem; padding: .35rem max(1.25rem, calc((100% - 1100px) / 2)); font-size: .82rem; color: var(--da-muted);}
+.health {display: inline-flex; align-items: center; gap: .45rem;}
+.health-dot {width: .65rem; height: .65rem; border-radius: 50%; background: var(--da-muted); flex: 0 0 auto;}
+.health-green .health-dot {background: var(--da-move);}
+.health-orange .health-dot {background: var(--da-gold);}
+.health-red .health-dot {background: var(--da-danger);}
+.health-unknown .health-dot {background: transparent; border: 1px solid var(--da-muted);}
+.health-notice {flex-basis: 100%; margin: 0; border: 1px solid var(--da-gold); border-radius: var(--da-radius); background: var(--da-gold-soft); color: var(--da-text); padding: .45rem .8rem;}
+.table-scroll {overflow-x: auto;}
+.table-scroll table {width: 100%; border-collapse: collapse; font-size: .88rem;}
+.table-scroll th, .table-scroll td {text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--da-line); vertical-align: top;}
+.filters {display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: end;}
+button.link {background: none; border: 0; padding: 0; color: var(--da-gold); text-decoration: underline; cursor: pointer; font: inherit; min-height: 0;}
+.health-sr {position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;}

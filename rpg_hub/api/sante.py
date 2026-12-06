@@ -1,0 +1,81 @@
+"""Page santé, lots 2 et 3 : routes de la page admin (réservée au compte admin, cookie de session seulement) et voyant
+des membres (compte connecté ou jeton de service `hub:read`, pour la table)."""
+from datetime import datetime
+import os
+from typing import Literal
+
+from fastapi import Depends, Query, Request
+from pydantic import Field
+from sqlmodel import Session, select
+
+from rpg_hub.core.accounts import AccountError, User
+from rpg_hub.core.sante import Health, parse
+
+SAFE = r'^[A-Za-z0-9_.:/+@-]{1,100}$'
+LEVEL = Literal['debug', 'info', 'warning', 'error', 'critical', 'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
+
+
+def register_sante(app, accounts, settings, Input, mutation, transport=None):
+    health = Health(accounts, os.environ.get('HUB_SANTE_URL'), os.environ.get('HUB_SANTE_API_TOKEN'), transport)
+    app.state.health = health
+    scoped = app.state.hub_scoped
+
+    class Notice(Input):
+        text: str = Field(min_length=1, max_length=500)
+        ends_at: datetime
+
+    def admin(request: Request):
+        # Ni jeton délégué ni jeton de service : la page admin ne s'ouvre qu'avec la session navigateur de l'admin.
+        if request.headers.get('Authorization') is not None:
+            raise AccountError('forbidden', 403)
+        cookie = request.cookies.get(settings.cookie_name)
+        user = accounts.authenticate(cookie)[0]
+        with Session(accounts.engine) as session:
+            return accounts.require_admin(session, user.id, cookie)
+
+    def admin_mutation(request: Request, user=Depends(mutation)):
+        with Session(accounts.engine) as session:
+            return accounts.require_admin(session, user.id, request.cookies.get(settings.cookie_name))
+
+    @app.get('/api/v1/health/status')
+    def status(actor=Depends(scoped('hub:read'))):
+        return health.status()
+
+    @app.get('/api/v1/admin/health/overview')
+    def overview(user=Depends(admin)):
+        return health.overview()
+
+    @app.get('/api/v1/admin/health/logs')
+    def logs(user=Depends(admin), service: str | None = Query(None, pattern=r'^rpg-[a-z-]{2,20}$'),
+             level: LEVEL | None = None, session_id: str | None = Query(None, pattern=SAFE),
+             user_name: str | None = Query(None, alias='user', max_length=128),
+             request_id: str | None = Query(None, pattern=SAFE),
+             since: str | None = Query(None, max_length=40), until: str | None = Query(None, max_length=40),
+             limit: int = Query(200, ge=1, le=1000)):
+        for value in (since, until):
+            if value is not None:
+                try:
+                    parse(value)
+                except ValueError:
+                    raise AccountError('validation_error', 422) from None
+        user_id = None
+        if user_name:
+            # Le joueur se choisit par son nom de compte ; le collecteur ne connaît que l'identifiant.
+            with Session(accounts.engine) as session:
+                found = session.exec(select(User).where(
+                    (User.username == user_name.strip().casefold()) | (User.id == user_name))).first()
+            if found is None:
+                return {'items': []}
+            user_id = found.id
+        return health.logs({'service': service, 'level': level.upper() if level else None, 'session_id': session_id,
+                            'user_id': user_id, 'request_id': request_id, 'since': since, 'until': until,
+                            'limit': limit})
+
+    @app.put('/api/v1/admin/health/notice')
+    def set_notice(body: Notice, user=Depends(admin_mutation)):
+        return {'notice': health.set_notice(user.id, body.text.strip() or body.text, body.ends_at)}
+
+    @app.delete('/api/v1/admin/health/notice')
+    def clear_notice(user=Depends(admin_mutation)):
+        health.clear_notice()
+        return {'notice': None}
