@@ -186,7 +186,8 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
         try:
             with Session(accounts.engine) as db:
                 rows=db.exec(select(GameSession).where(GameSession.state=="running").order_by(GameSession.id).limit(200)).all()
-        except Exception:
+        except Exception as exc:
+            LOGGER.warning("health_sessions_failed",extra={"event":"health_sessions_failed","error_type":type(exc).__name__})
             return None
         def name(names):
             names=names or {}
