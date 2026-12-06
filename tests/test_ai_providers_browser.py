@@ -1,6 +1,6 @@
 """Fournisseurs d'IA, lots 0 et 1 (§13) : parcours navigateur à 390 px — enregistrer une clé, la tester, créer une
-partie avec MJ IA, accepter la demande d'accord, puis voir le fournisseur prêt dans le salon. La clé n'apparaît jamais
-dans une page. Ignoré sans Playwright ou sans bundle, sauf dans le job CI « parcours-390 » (HUB_REQUIRE_PARCOURS=1)."""
+partie avec MJ IA, accepter la demande d'accord, puis voir le fournisseur prêt dans le salon ; lot 5 : la joueuse voit
+le fournisseur à sa place. La clé n'apparaît jamais dans une page. Ignoré sans Playwright ou sans bundle, sauf dans le job CI « parcours-390 » (HUB_REQUIRE_PARCOURS=1)."""
 from contextlib import closing
 import os
 import threading
@@ -117,6 +117,25 @@ def test_register_a_key_create_a_game_and_accept_the_request(hub):
             host.get_by_text('hote · Clé Claude API (claude-haiku-5-5) · Accord donné').wait_for()
             assert host.get_by_text("En attente de l'accord de").count() == 0
             audit(host, 'salon-pret')
+
+            # Lot 5 (FIP-21, FIP-22) : à sa place, la joueuse voit quel fournisseur et quel modèle font tourner le MJ
+            # IA, avec la clé de qui, et à qui partent les échanges ; elle peut quitter la partie. Aucun montant.
+            with closing(api(origin, 'hote')) as owner:
+                game = owner.get('/api/v1/games/' + lobby.rstrip('/').rsplit('/', 1)[1]).json()
+            player = browser.new_context(viewport={'width': 390, 'height': 844}, base_url=origin,
+                                         locale='fr-FR').new_page()
+            player.goto('/login')
+            player.get_by_label('Identifiant', exact=True).fill('claire')
+            player.get_by_label('Mot de passe', exact=True).fill(PASSWORD)
+            player.get_by_role('button', name='Se connecter', exact=True).click()
+            player.get_by_role('heading', name='Bonjour, claire.').wait_for()
+            player.goto('/join/' + game['join_url'].rsplit('/', 1)[1])
+            player.get_by_role('heading', name='Le MJ IA de la partie').wait_for()
+            player.get_by_text('MJ IA : Claude Haiku 5.5, clé de hote').wait_for()
+            assert 'envoyés à Anthropic' in player.get_by_role('note').inner_text()
+            assert player.get_by_role('button', name='Quitter la partie').is_visible()
+            assert '$' not in player.locator('body').inner_text()
+            audit(player, 'place-du-joueur-fournisseur')
         finally:
             browser.close()
 
