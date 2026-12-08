@@ -4,6 +4,7 @@ Le parcours complet face aux vrais services (codex, characters, table, gm-agents
 rpg-platform ; ici on vérifie les règles du hub : étapes, salon, statuts, démarrage, retardataires, erreurs.
 """
 from datetime import timedelta
+from urllib.parse import urlencode
 
 from fastapi.testclient import TestClient
 import pytest
@@ -153,6 +154,10 @@ def test_player_joins_picks_a_pregen_and_host_starts(hub):
         assert player.get('/api/v1/games/' + ident).status_code == 404  # salon réservé à l'hôte
         seat = player.get(f'/api/v1/games/{ident}/seat').json()
         assert seat['status'] == 'joining' and {p['id'] for p in seat['pregens']} >= {'guerriere-naine'}
+        # PRS-10 (lot 6) : création guidée ou en une phrase, dans la campagne, avec retour sur cette place.
+        back = urlencode({'campaign_ref': game['campaign_id'], 'return_to': f'/games/{ident}/seat'})
+        assert seat['describe_url'] == platform.origins['characters'] + '/characters/describe?' + back
+        assert seat['create_url'] == platform.origins['characters'] + '/characters/new?' + back
         lobby = host.get('/api/v1/games/' + ident).json()
         assert [(p['username'], p['status']) for p in lobby['players']] == [('alice', 'joining')]
         assert host.post(f'/api/v1/games/{ident}/start', headers=hh).status_code == 409  # P-4 : personne de prêt

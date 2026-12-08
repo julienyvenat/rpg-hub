@@ -67,7 +67,7 @@ défaut du profil ; `GET/PUT/DELETE /api/v1/me/campaigns/{id}/limits` les rempla
 cookie du joueur, jamais un jeton Bearer ni un service : personne d'autre, l'hôte compris, ne relit ses limites.
 Le MJ IA (service gm-agents alloué MJ) lit `GET /api/v1/campaigns/{id}/limits/table` ou l'outil MCP
 `get_table_limits` : les limites de tous les membres actifs, regroupées sans nom ni compte, une ligne l'emportant
-sur un voile du même thème. Table `playerlimits` (migration 0010) ; les journaux ne portent ni thème, ni texte, ni
+sur un voile du même thème. Table `playerlimits` (migration 0014) ; les journaux ne portent ni thème, ni texte, ni
 joueur. Exception acceptée par Julien (YVE-177) : le Claude MJ tourne dans le compte d'un membre,
 souvent l'hôte, qui lit les résultats de ses outils ; son outil de limites rend les thèmes de la table au moment de
 l'appel (jamais les textes libres), si bien que ce membre peut déduire les thèmes d'un joueur arrivé entre deux
@@ -81,7 +81,26 @@ d'un membre actif de la campagne, y compris une ligne en texte libre jugée par 
 (`waiting`, `checked`, `unavailable`, `no_scenario`), `warnings` (thème et libellé seulement : « Un joueur a une ligne
 sur ce thème »), `complete` (le contrôle a tout vérifié) et `stale` (le groupe a changé depuis). Jamais un nom, un
 compte ou un texte libre ; gm-agents en panne ou trop lent (15 s) : `unavailable`, et la partie peut quand même
-commencer. Le verdict est gardé dans `gamelobby.limits_check` (migration 0010) avec l'empreinte du groupe contrôlé : il
+commencer. Le verdict est gardé dans `gamelobby.limits_check` (migration 0014) avec l'empreinte du groupe contrôlé : il
 n'est refait que pour le même groupe (après que l'hôte a adapté le scénario dans le Studio), car un contrôle refait
 après une arrivée ou un départ désignerait ce joueur ; un contrôle en panne peut toujours être refait. Limite connue :
 avec un seul joueur en plus de l'hôte, l'avertissement le désigne forcément.
+
+## Démo en deux clics (CDC « Parcours jusqu'à la première séance », lot 4)
+
+« Essayer une démo » sur l'accueil (`/demo`, en anglais `/demo/en`), puis un personnage prêt : la table s'ouvre et le MJ
+IA joue « Le Phare des Brumes » sans clé (PRS-6, PRS-7). `GET /api/v1/demo?lang=fr|en` (`hub:read`) rend le scénario et
+les personnages prêts du paquet de démo du codex (`GET /api/v1/demo` du codex). `POST /api/v1/demo`
+`{character, lang}` (`hub:write`, CSRF) rend `{session_id, state, table_url}` (201) :
+
+- l'hôte est le compte système `@demo` (« MJ de la démo », créé au premier usage, nom refusé à l'inscription, mot de
+  passe aléatoire jamais gardé) : la table exige un MJ du hub comme hôte d'une partie MJ IA, et le débutant n'est que
+  joueur, si bien qu'aucune donnée de ses vraies campagnes n'entre dans la démo ;
+- l'univers `demo-<empreinte du contenu>` appartient à `@demo`, semé depuis le paquet (une fois par version du contenu,
+  comme `preprod seed`) ; chaque partie a sa campagne et sa version d'univers ;
+- la fiche du joueur est créée par characters (`POST /api/v1/characters/pregen`, profil du paquet), puis la séance passe
+  en cours et la table est préparée ;
+- une démo pas encore close où le joueur est assis est reprise au lieu d'en créer une autre.
+
+Le contexte de séance porte `demo` (`true` pour les seules campagnes de `@demo`). gm-agents le lit avec son jeton machine
+et ne sert le faux fournisseur, en production, qu'à ces parties (exception à FIP-4).

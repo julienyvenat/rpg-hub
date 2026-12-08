@@ -160,7 +160,8 @@ def test_invalid_login_reset_requests_validation_and_error_correlation(client,ap
     assert response.status_code==422 and response.json()["error"]["code"]=="validation_error" and "SECRET" not in response.text
     assert response.json()["request_id"]==response.headers["x-request-id"]
     assert client.get("/missing").json()["error"]["code"]=="not_found"
-    assert client.get("/healthz").json()=={"status":"ok","service":"rpg-hub"}
+    health=client.get("/healthz").json()
+    assert health["status"]=="ok" and health["service"]=="rpg-hub" and health["dependencies"]["database"]["status"]=="ok"
     assert "/api/v1/auth/login" in client.get("/api/openapi.json").json()["paths"]
 
 

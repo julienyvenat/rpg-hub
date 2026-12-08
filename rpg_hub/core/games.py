@@ -7,6 +7,7 @@ point unique « prépare-toi » (OT-1) : à la création (salle et code TV, avan
 from datetime import datetime, timedelta
 import hashlib
 import secrets
+from urllib.parse import urlencode
 
 from sqlalchemy import Column, JSON
 from sqlmodel import Field, Session, SQLModel, select
@@ -14,6 +15,8 @@ from sqlmodel import Field, Session, SQLModel, select
 from .accounts import AccountError, User, now, utc
 from .campaigns import Campaign, Membership
 from .limits import THEMES
+from .observability import bind
+from .onboarding import game_progress
 from .sessions import GameSession, SessionParticipant
 
 PRESENCE = timedelta(seconds=90)
@@ -56,14 +59,20 @@ def player_status(member, participant, current):
     return 'absent'
 
 
+def creation_urls(characters, campaign_id, session_id):
+    """rpg-characters préremplit la campagne et revient sur /games/<uuid>/seat?character=<ref> après la création."""
+    back = urlencode({'campaign_ref': campaign_id, 'return_to': '/games/' + session_id.split('/')[-1] + '/seat'})
+    return {'create_url': characters + '/characters/new?' + back, 'describe_url': characters + '/characters/describe?' + back}
+
+
 class Games:
-    def __init__(self, accounts, campaigns, sessions, platform, dependencies):
+    def __init__(self, accounts, campaigns, sessions, platform, dependencies, providers=None):
         self.accounts, self.campaigns, self.sessions = accounts, campaigns, sessions
-        self.platform, self.dependencies = platform, dependencies
+        self.platform, self.dependencies, self.providers = platform, dependencies, providers
 
     # ---- hôte ----
     def create(self, actor, *, universe_ref, edition_id, scenario, gm_type, names, expected_players, lang, request_id,
-               universe_version='base', settings=None):
+               universe_version='base', settings=None, ai=None):
         if actor['token_use'] != 'user':
             raise AccountError('forbidden', 403)
         self.dependencies.universe(universe_ref, edition_id, actor, request_id)
@@ -77,6 +86,11 @@ class Games:
                              scenario_name=scenario['name'] if scenario else None,
                              expected_players=expected_players, join_token=secrets.token_urlsafe(24), lang=lang,
                              settings=settings, created_at=now()))
+            db.flush()
+            if gm_type == 'ai' and ai is not None:
+                # FIP-1, FIP-11 : façon et modèle choisis par l'hôte, fournisseur par défaut l'hôte lui-même ; son accord
+                # est demandé comme pour tout membre désigné (FIP-12).
+                self.providers.configure(db, actor, db.get(Campaign, campaign.id), mode=ai['mode'], model=ai.get('model'))
             db.commit()
         # Salle et code TV dès le salon ; un échec ici est affiché, l'hôte réessaie.
         self.prepare(actor, game.id, request_id)
@@ -141,6 +155,7 @@ class Games:
                 raise AccountError('invalid_transition', 409)
             if not any(p['status'] == 'ready' for p in self.players(db, campaign, lobby)):
                 raise AccountError('no_ready_player', 409)
+        # Sans accord du fournisseur principal, la séance refuse de passer en cours (Providers.guard_start).
         if game.state == 'open':
             self.sessions.update(actor, session_id, game.version, state='running')
         return self.prepare(actor, session_id, request_id)
@@ -206,6 +221,17 @@ class Games:
             return {'status': 'waiting', 'warnings': [], 'complete': False}
         return {key: stored[key] for key in ('status', 'warnings', 'complete')} | {'stale': stored['group'] != group}
 
+    def configure_ai(self, actor, session_id, **choice):
+        """FIP-2 : l'hôte change la façon, le modèle, le fournisseur ou la relève entre deux séances, depuis le salon ;
+        la configuration vaut pour toutes les séances de la campagne."""
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            _, campaign, _ = self.host(db, actor, session_id)
+            if campaign.gm_type != 'ai':
+                raise AccountError('invalid_ai_config', 422)
+            self.providers.configure(db, actor, campaign, **choice)
+            db.commit()
+
     def players(self, db, campaign, lobby):
         current = now()
         seats = {s.user_id: s for s in db.exec(select(LobbySeat).where(LobbySeat.session_id == lobby.session_id))}
@@ -228,14 +254,19 @@ class Games:
             game, campaign, lobby = self.host(db, actor, session_id)
             players = self.players(db, campaign, lobby)
             table = lobby.table or {}
+            # Sans configuration (parties d'avant les fournisseurs, préprod), le fournisseur reste celui de gm-agents.
+            ai = self.providers.game_view(db, game, campaign) if self.providers is not None and campaign.gm_type == 'ai' else None
+            can_start = game.state in ('open', 'running') and any(p['status'] == 'ready' for p in players) \
+                and (game.state == 'running' or ai is None or ai['ready'])
             return {'session_id': game.id, 'campaign_id': campaign.id, 'name': game.names.get(lobby.lang) or
                     game.names.get('en') or game.names.get('fr'), 'state': game.state, 'version': game.version,
                     'gm_type': campaign.gm_type, 'universe_ref': campaign.universe_ref,
                     'scenario': {'id': lobby.scenario_ref, 'name': lobby.scenario_name} if lobby.scenario_ref else None,
                     'expected_players': lobby.expected_players, 'join_token': lobby.join_token,
                     'settings': lobby.settings or None,
-                    'players': players, 'table': table,
-                    'can_start': game.state in ('open', 'running') and any(p['status'] == 'ready' for p in players)}
+                    'players': players, 'table': table, 'ai': ai, 'can_start': can_start,
+                    # Barre de progression de l'assistant de l'hôte (parcours, PRS-5).
+                    'progress': game_progress(players, lobby.expected_players, ai, can_start)}
 
     # ---- joueur ----
     def join(self, actor, token):
@@ -261,6 +292,7 @@ class Games:
             if db.get(LobbySeat, (lobby.session_id, user.id)) is None:
                 db.add(LobbySeat(session_id=lobby.session_id, user_id=user.id, joined_at=now()))
             db.commit()
+            bind(session_id=lobby.session_id)
             return lobby.session_id
 
     def seat_context(self, actor, session_id):
@@ -277,6 +309,10 @@ class Games:
     def player_view(self, actor, session_id, request_id):
         from .pregens import catalogue
         game, campaign, lobby, seat, member, status = self.seat_context(actor, session_id)
+        with Session(self.accounts.engine) as db:
+            ai = self.providers.game_view(db, game, campaign) if self.providers is not None and campaign.gm_type == 'ai' else None
+            progress = game_progress(self.players(db, campaign, lobby), lobby.expected_players, ai, False)
+            provider = self.providers.public_view(db, game, campaign) if self.providers is not None else None
         try:
             owned = [c for c in self.platform.characters(actor['sub'], request_id)
                      if c.get('owner_sub') == actor['sub'] and c.get('edition_id') == campaign.edition_id
@@ -287,12 +323,17 @@ class Games:
             unavailable = False
         except AccountError:
             characters, unavailable = [], True
-        return {'session_id': game.id, 'name': game.names.get(lobby.lang) or game.names.get('en') or game.names.get('fr'),
+        return {'session_id': game.id, 'campaign_id': campaign.id, 'name': game.names.get(lobby.lang) or game.names.get('en') or game.names.get('fr'),
                 'state': game.state, 'gm_type': campaign.gm_type, 'universe_ref': campaign.universe_ref,
                 'scenario': {'id': lobby.scenario_ref, 'name': lobby.scenario_name} if lobby.scenario_ref else None,
                 'status': status, 'character_ref': member.character_ref, 'private_audio': seat.private_audio,
                 'characters': characters, 'characters_unavailable': unavailable, 'pregens': catalogue(),
-                'create_url': self.platform.origins['characters'] + '/'}
+                # PRS-5 : la part de chacun dans la barre de progression (le joueur n'a pas le pouvoir de lancer).
+                'progress': {key: progress[key] for key in ('accounts', 'characters', 'provider', 'all_ready')},
+                # FIP-21, FIP-22 : qui fait tourner le MJ IA et à qui partent les échanges, sans montant (FIP-23).
+                'ai_provider': provider,
+                # PRS-10 : création guidée ou en une phrase dans rpg-characters, qui revient sur cette place.
+                **creation_urls(self.platform.origins['characters'], campaign.id, game.id)}
 
     def seat(self, actor, session_id, *, character_ref=None, pregen=None, private_audio=False, request_id):
         """R-1 : un seul envoi — perso (existant compatible ou prêt-à-jouer) et audio privé (COM-5)."""

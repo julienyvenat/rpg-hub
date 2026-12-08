@@ -7,6 +7,7 @@ from sqlmodel import Field, Session, SQLModel, select
 
 from .accounts import AccountError, BrowserSession, User, now, utc
 from .campaigns import Membership
+from .observability import bind
 from .references import character_reference
 
 
@@ -32,14 +33,16 @@ NEXT_STATE = {'planned': 'open', 'open': 'running', 'running': 'closed'}
 
 
 class Sessions:
-    def __init__(self, accounts, campaigns):
+    def __init__(self, accounts, campaigns, providers=None):
         self.accounts = accounts
         self.campaigns = campaigns
+        self.providers = providers
 
     def member(self, db, actor, ident, gm=False):
         game = db.get(GameSession, ident)
         if game is None:
             raise AccountError('not_found', 404)
+        bind(session_id=game.id)
         campaign, role = self.campaigns.member(db, actor, game.campaign_id, gm)
         return game, campaign, role
 
@@ -59,7 +62,9 @@ class Sessions:
             db.add(game)
             db.commit()
             db.refresh(game)
-            return game
+        if self.providers is not None:
+            self.providers.session_planned(game)
+        return game
 
     def list(self, actor, campaign_id, limit=50, offset=0):
         with Session(self.accounts.engine) as db:
@@ -83,6 +88,8 @@ class Sessions:
                 raise AccountError('invalid_transition', 409)
             if scheduled_at is not None and game.state != 'planned':
                 raise AccountError('schedule_locked', 409)
+            if state == 'running' and self.providers is not None:
+                self.providers.guard_start(db, game, self.campaigns.member(db, actor, game.campaign_id, True)[0])
             if state is not None:
                 game.state = state
             if names is not None:
@@ -148,4 +155,9 @@ class Sessions:
             if lobby is None:  # séance suivante d'une partie : même campagne, même scénario
                 lobby = db.exec(select(GameLobby).where(GameLobby.campaign_id == campaign.id)
                                 .order_by(GameLobby.created_at.desc())).first()
-            return game, campaign, role, lobby.scenario_ref if lobby else None, participants, total
+            from .demo import DEMO_HOST  # demo importe games, qui importe sessions
+            owner = db.get(User, campaign.owner_id)
+            demo = owner is not None and owner.username == DEMO_HOST  # partie de démo : faux fournisseur permis (PRS-7)
+            # FIP-21 : le fournisseur du MJ IA, sans montant, pour le salon et les écrans de la table.
+            provider = self.providers.public_view(db, game, campaign) if self.providers is not None else None
+            return game, campaign, role, lobby.scenario_ref if lobby else None, demo, provider, participants, total

@@ -185,6 +185,8 @@ def test_player_screens_at_390px_are_readable_with_44px_targets_and_4_5_contrast
             host.get_by_role('heading', name='Les joueurs').wait_for()
             audit(host, 'lancement-4-joueurs')
             host.get_by_label('Nom de la partie · facultatif').fill(LONG_GAME)
+            # Fournisseurs d'IA (FIP-1) : l'hôte prête son abonnement Claude, puis donne son accord avant le démarrage.
+            host.get_by_label('Le MJ IA tourne avec').select_option('claude_subscription')
             host.get_by_role('button', name='Démarrer la partie').click()
             host.get_by_text("Salon de l'hôte").wait_for()
             lobby_url = host.url
@@ -210,7 +212,8 @@ def test_player_screens_at_390px_are_readable_with_44px_targets_and_4_5_contrast
                             db.commit()
 
             # Rejoindre : le joueur suit le lien, se connecte, choisit son personnage.
-            player = browser.new_context(viewport={'width': 390, 'height': 844}, base_url=origin).new_page()
+            player = browser.new_context(viewport={'width': 390, 'height': 844}, base_url=origin,
+                                         locale='fr-FR').new_page()
             player.goto('/join/' + token)
             player.get_by_role('heading', name='Retrouvez votre table.').wait_for()
             audit(player, 'rejoindre-connexion')
@@ -220,7 +223,8 @@ def test_player_screens_at_390px_are_readable_with_44px_targets_and_4_5_contrast
             player.get_by_text('Rejoindre la partie').wait_for()
             player.get_by_text('Prêt-à-jouer : Brunhild').wait_for()
             audit(player, 'rejoindre')
-            tall(player, 'Créer un nouveau personnage →', 'rejoindre')
+            tall(player, 'Décris ton personnage en une phrase', 'rejoindre')
+            tall(player, 'Créer un nouveau personnage pas à pas →', 'rejoindre')
             player.get_by_text('Prêt-à-jouer : Elarion').click()
             player.get_by_role('button', name='Je suis prêt').click()
             player.get_by_role('button', name='Mettre à jour').wait_for()
@@ -229,8 +233,13 @@ def test_player_screens_at_390px_are_readable_with_44px_targets_and_4_5_contrast
             player.get_by_role('heading', name=f'Bonjour, {PLAYERS[0]}.').wait_for()
             audit(player, 'tableau-de-bord-joueur')
 
+            with closing(api(origin, 'hote')) as host_api:
+                assert host_api.put('/api/v1/me/ai-providers/claude_subscription', json={}).status_code == 200
+                request = host_api.get('/api/v1/me/ai-requests').json()['items'][0]['id'].split('/')[-1]
+                assert host_api.post('/api/v1/me/ai-requests/' + request, json={'decision': 'accept'}).status_code == 200
             host.reload()
-            host.get_by_text(PLAYERS[0]).wait_for()
+            host.locator('.member', has_text=PLAYERS[0]).wait_for()
+            host.get_by_role('heading', name='Fournisseur du MJ IA').wait_for()
             audit(host, 'salon-joueurs')
             host.get_by_role('button', name='Démarrer la partie').click()
             host.get_by_role('link', name='Ouvrir la table de jeu →').wait_for()

@@ -1,7 +1,7 @@
 import {render, screen, fireEvent, waitFor} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import App from '../App';
-afterEach(() => {vi.unstubAllGlobals(); history.replaceState(null, '', '/');});
+afterEach(() => {vi.unstubAllGlobals(); localStorage.removeItem('hub-lang'); history.replaceState(null, '', '/');});
 const me = '{"user":{"id":"user/alice","username":"alice","role":"user"},"csrf_token":"csrf"}';
 const lobby = (over: Record<string, unknown> = {}) => JSON.stringify({session_id: 'session/11111111-1111-1111-1111-111111111111', campaign_id: 'campaign/c', name: 'La crypte', state: 'open', gm_type: 'ai', universe_ref: 'codex:universe/demo', scenario: {id: 'codex:scenario/crypte', name: 'La crypte'}, expected_players: 2, players: [{user_id: 'user/bob', username: 'bob', status: 'ready', character_ref: 'characters:character/b', private_audio: true}, {user_id: 'user/eve', username: 'eve', status: 'joining', character_ref: null, private_audio: false}], table: {status: 'failed', table_ready: true, ai_gm: 'failed', error_code: 'gm_unavailable', tv_code: 'K7P2QX', tv_url: 'https://table.test/tv'}, can_start: true, join_url: 'https://hub.test/join/tok', qr_url: '/api/v1/games/x/qr.svg', table_url: null, ...over});
 function stub(routes: (path: string, options?: RequestInit) => string | undefined) {
@@ -19,6 +19,7 @@ it('launches a game in 4 steps and lands in the host lobby', async () => {
   const calls = stub((path, options) => {
     if (path.endsWith('/games/universes')) return '{"items":[{"id":"codex:universe/demo","name":"Démo","edition_id":"dnd5e-srd-5.2.1"}]}';
     if (path.includes('/games/scenarios')) return '{"items":[{"id":"codex:scenario/crypte","name":"La crypte","summary":"Une nuit"}]}';
+    if (path.endsWith('/games/ai-models')) return '{"items":{"claude_api":[{"id":"claude-haiku-5-5","name":"Claude Haiku 5.5","session_usd":"0.25"}],"openrouter":[{"id":"anthropic/claude-sonnet-5.5","name":"Claude Sonnet 5.5 (OpenRouter)","session_usd":"4.50"}],"claude_subscription":[]}}';
     if (path.endsWith('/games') && options?.method === 'POST') return lobby();
     if (path.includes('/games/1111')) return lobby();
   });
@@ -30,10 +31,13 @@ it('launches a game in 4 steps and lands in the host lobby', async () => {
   // H-7 : réglages de la partie dès le lancement.
   fireEvent.change(screen.getByLabelText('Délai de retour au scénario (minutes de jeu)'), {target: {value: '20'}});
   fireEvent.click(screen.getByLabelText('Aide du joueur (Claude) activée pour tous'));
+  // FIP-1, FIP-5 : façon de faire tourner le MJ IA et modèle, avec le coût estimé d'une séance.
+  fireEvent.change(screen.getByLabelText('Le MJ IA tourne avec'), {target: {value: 'openrouter'}});
+  expect(await screen.findByRole('option', {name: /Claude Sonnet 5.5 \(OpenRouter\) · environ 4.50 \$ par séance/})).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', {name: 'Démarrer la partie'}));
   await screen.findByText("Salon de l'hôte");
   const body = JSON.parse(String(calls.find(c => c.path.endsWith('/games') && c.options?.method === 'POST')?.options?.body));
-  expect(body).toMatchObject({universe_ref: 'codex:universe/demo', edition_id: 'dnd5e-srd-5.2.1', scenario: {id: 'codex:scenario/crypte'}, gm_type: 'ai', expected_players: 2, universe_version: 'base', return_delay_minutes: 20, player_assistance: false});
+  expect(body).toMatchObject({universe_ref: 'codex:universe/demo', edition_id: 'dnd5e-srd-5.2.1', scenario: {id: 'codex:scenario/crypte'}, gm_type: 'ai', expected_players: 2, universe_version: 'base', return_delay_minutes: 20, player_assistance: false, ai: {mode: 'openrouter', model: 'anthropic/claude-sonnet-5.5'}});
   expect(screen.queryByLabelText('Univers de la campagne')).toBeNull();
 });
 it('continues the universe version of a previous campaign (MC-13)', async () => {
@@ -73,8 +77,9 @@ it('shows invitation, TV code, player status and retries the preparation', async
   await waitFor(() => expect(calls.some(c => c.path.endsWith('/start') && c.options?.method === 'POST')).toBe(true));
 });
 it('joins through the link then picks a pregen and private audio on one screen', async () => {
+  localStorage.setItem('hub-lang', 'fr');
   history.replaceState(null, '', '/join/abcdefghijklmnopqrstuvwx');
-  const seat = {session_id: 'session/11111111-1111-1111-1111-111111111111', name: 'La crypte', state: 'open', gm_type: 'ai', universe_ref: 'codex:universe/demo', scenario: null, status: 'joining', character_ref: null, private_audio: false, characters: [], characters_unavailable: false, pregens: [{id: 'guerriere-naine', name: 'Brunhild', label: 'Guerrière naine', pitch: 'Solide'}], create_url: 'https://characters.test/', table_url: null};
+  const seat = {session_id: 'session/11111111-1111-1111-1111-111111111111', name: 'La crypte', state: 'open', gm_type: 'ai', universe_ref: 'codex:universe/demo', scenario: null, status: 'joining', character_ref: null, private_audio: false, characters: [], characters_unavailable: false, pregens: [{id: 'guerriere-naine', name: 'Brunhild', label: 'Guerrière naine', pitch: 'Solide'}], create_url: 'https://characters.test/characters/new?campaign_ref=c', describe_url: 'https://characters.test/characters/describe?campaign_ref=c', table_url: null};
   const calls = stub((path, options) => {
     if (path.endsWith('/join')) return '{"session_id":"session/11111111-1111-1111-1111-111111111111"}';
     if (path.endsWith('/seat') && options?.method === 'PUT') return JSON.stringify({...seat, status: 'ready', character_ref: 'characters:character/x', private_audio: true});
@@ -83,7 +88,8 @@ it('joins through the link then picks a pregen and private audio on one screen',
   render(<App/>);
   await screen.findByText('Rejoindre la partie');
   expect(JSON.parse(String(calls.find(c => c.path.endsWith('/join'))?.options?.body))).toEqual({token: 'abcdefghijklmnopqrstuvwx'});
-  expect(screen.getByRole('link', {name: /Créer un nouveau personnage/})).toHaveAttribute('href', 'https://characters.test/');
+  expect(screen.getByRole('link', {name: /Créer un nouveau personnage/})).toHaveAttribute('href', 'https://characters.test/characters/new?campaign_ref=c&lang=fr');
+  expect(screen.getByRole('link', {name: /Décris ton personnage en une phrase/})).toHaveAttribute('href', 'https://characters.test/characters/describe?campaign_ref=c&lang=fr');
   fireEvent.click(screen.getByLabelText(/Recevoir l'audio privé/));
   fireEvent.click(screen.getByRole('button', {name: 'Je suis prêt'}));
   await waitFor(() => expect(calls.some(c => c.options?.method === 'PUT')).toBe(true));
@@ -126,4 +132,66 @@ it('checks the limits at start when the host did not, never as players join', as
   fireEvent.click(screen.getByRole('button', {name: 'Réessayer'}));
   expect(await screen.findByText(/n'a pas pu être fait/)).toBeVisible();
   expect(runs()).toBe(1);
+});
+it('offers the one-sentence creation and preselects the character created there (PRS-10)', async () => {
+  localStorage.setItem('hub-lang', 'fr');
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111/seat?character='+encodeURIComponent('characters:character/n'));
+  const back = 'campaign_ref=campaign%2Fc&return_to=%2Fgames%2F11111111-1111-1111-1111-111111111111%2Fseat';
+  const seat = {session_id: 'session/11111111-1111-1111-1111-111111111111', name: 'La crypte', state: 'open', gm_type: 'ai', universe_ref: 'codex:universe/demo', scenario: null, status: 'joining', character_ref: null, private_audio: false, characters: [{ref: 'characters:character/o', name: 'Ancien', in_campaign: false}, {ref: 'characters:character/n', name: 'Alix', in_campaign: true}], characters_unavailable: false, pregens: [], create_url: 'https://characters.test/characters/new?'+back, describe_url: 'https://characters.test/characters/describe?'+back, table_url: null};
+  const calls = stub((path, options) => {
+    if (path.endsWith('/seat') && options?.method === 'PUT') return JSON.stringify({...seat, status: 'ready', character_ref: 'characters:character/n'});
+    if (path.endsWith('/seat')) return JSON.stringify(seat);
+  });
+  render(<App/>);
+  expect(await screen.findByText(/Alix est créé/)).toBeVisible();
+  expect(screen.queryByRole('link', {name: /Décris ton personnage en une phrase/})).toBeNull();
+  expect(screen.getByRole('link', {name: /Créer un nouveau personnage/})).toHaveAttribute('href', seat.create_url+'&lang=fr');
+  expect(screen.getByRole('radio', {name: /Alix/})).toBeChecked();
+  fireEvent.click(screen.getByRole('button', {name: 'Je suis prêt'}));
+  await waitFor(() => expect(calls.some(c => c.options?.method === 'PUT')).toBe(true));
+  expect(JSON.parse(String(calls.find(c => c.options?.method === 'PUT')?.options?.body))).toEqual({character_ref: 'characters:character/n', pregen: null, private_audio: false});
+  await waitFor(() => expect(location.search).toBe(''));
+});
+it('shows who provides the AI GM, who has not answered, and designates a player between sessions (FIP-1, FIP-11)', async () => {
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111');
+  const ai = {mode: 'claude_api', model: 'claude-haiku-5-5', provider: {user_id: 'user/alice', username: 'alice', mode: 'claude_api', model: 'claude-haiku-5-5', consent: 'requested', ready: true}, fallback: [], pending: ['alice'], ready: false, session_id: 'session/11111111-1111-1111-1111-111111111111', editable: true, members: [{user_id: 'user/alice', username: 'alice'}, {user_id: 'user/bob', username: 'bob'}]};
+  const calls = stub((path, options) => {
+    if (path.endsWith('/games/ai-models')) return '{"items":{"claude_api":[{"id":"claude-haiku-5-5","name":"Claude Haiku 5.5","session_usd":"0.25"}],"openrouter":[],"claude_subscription":[]}}';
+    if (path.endsWith('/ai') && options?.method === 'PUT') return lobby({ai, can_start: false});
+    if (path.includes('/games/1111')) return lobby({ai, can_start: false});
+  });
+  render(<App/>);
+  expect(await screen.findByText(/En attente de l'accord de : alice/)).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Démarrer la partie'})).toBeDisabled();
+  fireEvent.click(await screen.findByText('Changer le fournisseur ou la relève'));
+  const selects = screen.getAllByLabelText('Membre');
+  fireEvent.change(selects[0], {target: {value: 'user/bob'}});
+  fireEvent.change(selects[1], {target: {value: 'user/alice'}});
+  fireEvent.click(screen.getByRole('button', {name: 'Enregistrer et demander les accords'}));
+  await waitFor(() => expect(calls.some(c => c.path.endsWith('/ai') && c.options?.method === 'PUT')).toBe(true));
+  const body = JSON.parse(String(calls.find(c => c.path.endsWith('/ai'))?.options?.body));
+  expect(body).toEqual({mode: 'claude_api', model: 'claude-haiku-5-5', provider_id: 'user/bob', fallback: [{user_id: 'user/alice', mode: 'claude_api', model: 'claude-haiku-5-5'}]});
+});
+it('tells every player which provider, model and member run the AI GM, warns where exchanges go and lets them leave (FIP-21, FIP-22)', async () => {
+  localStorage.setItem('hub-lang', 'fr');
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111/seat');
+  const provider = {mode: 'claude_api', model: 'claude-sonnet-5-5', model_name: 'Claude Sonnet 5.5', member: 'marc', user_id: 'user/m', recipient: 'anthropic', accepted: true};
+  const seat = {session_id: 'session/11111111-1111-1111-1111-111111111111', campaign_id: 'campaign/22222222-2222-2222-2222-222222222222', name: 'La crypte', state: 'open', gm_type: 'ai', universe_ref: 'codex:universe/demo', scenario: null, status: 'joining', character_ref: null, private_audio: false, characters: [], characters_unavailable: false, pregens: [], create_url: 'https://characters.test/new', describe_url: 'https://characters.test/describe', table_url: null, ai_provider: provider};
+  const calls = stub(path => {if (path.endsWith('/seat')) return JSON.stringify(seat);});
+  vi.stubGlobal('confirm', vi.fn(() => true));
+  const {unmount} = render(<App/>);
+  expect(await screen.findByText('MJ IA : Claude Sonnet 5.5, clé de marc')).toBeVisible();
+  expect(screen.getByRole('note')).toHaveTextContent('Les échanges de la partie (vos actions, la narration) sont envoyés à Anthropic');
+  expect(document.body.textContent).not.toMatch(/\$|USD|coût/i);  // FIP-23 : aucun montant
+  fireEvent.click(screen.getByRole('button', {name: 'Quitter la partie'}));
+  await waitFor(() => expect(calls.some(c => c.options?.method === 'DELETE')).toBe(true));
+  expect(calls.find(c => c.options?.method === 'DELETE')?.path).toMatch(/\/campaigns\/22222222-2222-2222-2222-222222222222\/members\/alice$/);
+  unmount();
+  localStorage.setItem('hub-lang', 'en');
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111/seat');
+  stub(path => {if (path.endsWith('/seat')) return JSON.stringify({...seat, ai_provider: {...provider, mode: 'claude_subscription', model: null, model_name: null, accepted: false}});});
+  render(<App/>);
+  expect(await screen.findByText('AI GM: Claude, marc’s subscription')).toBeVisible();
+  expect(screen.getByText('marc has not accepted yet.')).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Leave the game'})).toBeVisible();
 });

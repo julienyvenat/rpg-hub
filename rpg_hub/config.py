@@ -19,6 +19,12 @@ class Settings:
     # comme adresses de retour des connecteurs Claude (enregistrement dynamique). La boucle locale est toujours admise.
     claude_resource: str = "https://gm-agents.jdr.yvenat.eu/claude/mcp"
     claude_redirect_hosts: tuple = ("claude.ai","claude.com")
+    # Fournisseurs d'IA (FIP-7) : fichier privé de la clé maître Fernet, hors base, partagé avec gm-agents et media.
+    # Absent : « Mes fournisseurs d'IA » s'affiche mais refuse d'enregistrer une clé.
+    provider_key_file: str|None = None
+    # Parcours de l'hôte (PRS-2) : univers et scénario de démo du codex (lot 0). Sans eux, l'option « démo » reste masquée.
+    demo_universe_ref: str|None = None
+    demo_scenario_ref: str|None = None
 
     def __post_init__(self):
         for item in self.trusted_proxies:
@@ -32,6 +38,9 @@ class Settings:
             raise ValueError("Invalid hub origin")
         if parsed.scheme!="https" and not (self.development and parsed.hostname in ("localhost","127.0.0.1","::1")):
             raise ValueError("HTTPS required outside local development")
+        for value,kind in ((self.demo_universe_ref,"universe"),(self.demo_scenario_ref,"scenario")):
+            if value is not None and not re.fullmatch(r"codex:"+kind+r"/[a-z0-9]+(?:[_-][a-z0-9]+)*",value):
+                raise ValueError("Invalid HUB_DEMO_"+kind.upper()+"_REF (codex:"+kind+"/<slug>)")
         resource=urlsplit(self.claude_resource)
         if (resource.query or resource.fragment or resource.username or not resource.hostname or not resource.path
                 or resource.scheme!="https" and not (self.development and resource.scheme=="http"
@@ -57,7 +66,10 @@ class Settings:
         return cls(data,os.environ.get("HUB_DATABASE_URL","sqlite:///"+str(data/"hub.sqlite")),
                    os.environ.get("HUB_ORIGIN","https://hub.jdr.yvenat.eu"),mode=="true",registration=="true",
                    parse_trusted_proxies(os.environ.get("HUB_TRUSTED_PROXIES","")),invitations=="true",
-                   os.environ.get("HUB_CLAUDE_RESOURCE",gateway),hosts)
+                   os.environ.get("HUB_CLAUDE_RESOURCE",gateway),hosts,
+                   provider_key_file=os.environ.get("HUB_PROVIDER_KEY_FILE") or None,
+                   demo_universe_ref=os.environ.get("HUB_DEMO_UNIVERSE_REF") or None,
+                   demo_scenario_ref=os.environ.get("HUB_DEMO_SCENARIO_REF") or None)
 
     def uvicorn_proxy_options(self):
         """Uvicorn keyword options: forwarded headers honoured only from trusted proxies."""

@@ -2,6 +2,13 @@
 
 Installer `python3 -m venv .venv` puis `.venv/bin/python -m pip install -e '.[dev]'`.
 Lancer `.venv/bin/rpg-hub serve`. Santé `/healthz`, API docs `/api/docs`.
+`/healthz` (toujours 200) rend `status` (`degraded` si la base ne répond pas), `version` (`RPG_VERSION`,
+argument de construction de l'image, `null` sinon), `started_at` et `dependencies.database` (`SELECT 1`,
+résultat gardé 10 s). Avec l'en-tête `X-Sante-Token` égal à `RPG_SANTE_TOKEN` (vide = jamais), la réponse
+ajoute `metrics` (`sessions` : parties en cours `[{session_id, name}]`, nom tronqué à 100 caractères, cité dans les alertes
+urgentes de la page santé, lot 4) et `/healthz/journaux?after=&limit=` rend les 5 000 dernières lignes de
+log déjà filtrées, numérotées `seq`, sans les accès à `/healthz` (sinon 404). Contrat : rpg-platform
+`docs/conventions-inter-services.md`, « Point de santé enrichi et collecte ».
 Pour un navigateur local HTTP, activer explicitement `HUB_DEVELOPMENT=true`
 et `HUB_ORIGIN=http://127.0.0.1:8000`. Le cookie de dev porte un autre nom ;
 le cookie production reste `__Host-rpg-session`, Secure, HttpOnly, host-only.

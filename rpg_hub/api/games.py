@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from pydantic import Field, StrictBool, StrictInt
 
 from rpg_hub.core.accounts import AccountError
+from rpg_hub.core.demo import Demo
 from rpg_hub.core.games import Games
 from rpg_hub.core.platform import Platform
 from rpg_hub.core.references import CHARACTER_PATTERN
@@ -22,12 +23,26 @@ EDITION = r'^[a-z0-9]+(?:[_.-][a-z0-9]+)*$'
 def register_games(app, accounts, settings, Input, platform=None):
     scoped = app.state.hub_scoped
     platform = platform or Platform(app.state.issuer, settings)
-    games = Games(accounts, app.state.campaigns, app.state.sessions, platform, app.state.dependencies)
+    games = Games(accounts, app.state.campaigns, app.state.sessions, platform, app.state.dependencies,
+                  app.state.providers)
     app.state.games, app.state.platform = games, platform
+    demo = Demo(accounts, games, platform)
 
     class Scenario(Input):
         id: str = Field(pattern=SCENARIO, max_length=160)
         name: str = Field(min_length=1, max_length=200)
+
+    class AiChoice(Input):
+        """FIP-1, FIP-5 : abonnement Claude d'un membre, clé Claude API ou clé OpenRouter, et le modèle."""
+        mode: Literal['claude_subscription', 'claude_api', 'openrouter']
+        model: str | None = Field(default=None, max_length=120)
+
+    class Relay(AiChoice):
+        user_id: str = Field(pattern=r'^user/[0-9a-f-]{36}$')
+
+    class AiConfig(AiChoice):
+        provider_id: str | None = Field(default=None, pattern=r'^user/[0-9a-f-]{36}$')
+        fallback: list[Relay] = Field(default_factory=list, max_length=4)
 
     class Launch(Input):
         """Les 4 étapes : univers, scénario, MJ humain ou IA, joueurs."""
@@ -43,6 +58,8 @@ def register_games(app, accounts, settings, Input, platform=None):
         # Réglages de la partie (H-7), modifiables ensuite depuis la console de l'hôte sur la table.
         return_delay_minutes: StrictInt = Field(default=15, ge=5, le=120)
         player_assistance: StrictBool = True
+        # Fournisseurs d'IA (lot 1) : sans ce choix, le MJ IA garde le fournisseur configuré dans gm-agents (préprod).
+        ai: AiChoice | None = None
 
     class Join(Input):
         token: str = Field(min_length=16, max_length=128)
@@ -62,6 +79,13 @@ def register_games(app, accounts, settings, Input, platform=None):
         view['table_url'] = (platform.origins['table'] + '/sessions/' + view['session_id'].removeprefix('session/')
                              if view['state'] == 'running' else None)
         return view
+
+    app.state.game_links = links
+
+    @app.get('/api/v1/games/ai-models')
+    def ai_models(actor=Depends(scoped('hub:read'))):
+        from rpg_hub.core.providers import MODELS
+        return {'items': MODELS}
 
     @app.get('/api/v1/games/universes')
     def universes(request: Request, actor=Depends(scoped('hub:read'))):
@@ -90,7 +114,7 @@ def register_games(app, accounts, settings, Input, platform=None):
         session_id = games.create(actor, universe_ref=body.universe_ref, edition_id=body.edition_id,
             scenario=scenario, gm_type=body.gm_type, names={body.lang: name},
             expected_players=body.expected_players, lang=body.lang, request_id=request.state.request_id,
-            universe_version=body.universe_version,
+            universe_version=body.universe_version, ai=body.ai.model_dump() if body.ai else None,
             settings={'return_delay_minutes': body.return_delay_minutes, 'assistance_all': body.player_assistance})
         return links(games.lobby(actor, session_id))
 
@@ -118,6 +142,12 @@ def register_games(app, accounts, settings, Input, platform=None):
     def retry(ident: UUID, request: Request, actor=Depends(scoped('hub:state', True))):
         """« Réessayer » (OT-4) : rejoue la préparation, qui ne refait que ce qui manque."""
         games.prepare(actor, session_ref(ident), request.state.request_id)
+        return links(games.lobby(actor, session_ref(ident)))
+
+    @app.put('/api/v1/games/{ident}/ai')
+    def configure_ai(ident: UUID, body: AiConfig, request: Request, actor=Depends(scoped('hub:state', True))):
+        games.configure_ai(actor, session_ref(ident), mode=body.mode, model=body.model, provider_id=body.provider_id,
+                           fallback=[item.model_dump() for item in body.fallback])
         return links(games.lobby(actor, session_ref(ident)))
 
     @app.get('/api/v1/games/{ident}/qr.svg', include_in_schema=False)
@@ -149,3 +179,17 @@ def register_games(app, accounts, settings, Input, platform=None):
         view['table_url'] = (platform.origins['table'] + '/sessions/' + view['session_id'].removeprefix('session/')
                              if view['state'] == 'running' else None)
         return view
+
+    # ---- démo en deux clics (CDC Parcours, lot 4) ----
+    class DemoStart(Input):
+        character: str = Field(pattern=r'^[a-z0-9]+(?:-[a-z0-9]+)*$', max_length=64)
+        lang: Literal['fr', 'en'] = 'fr'
+
+    @app.get('/api/v1/demo')
+    def demo_page(request: Request, lang: Literal['fr', 'en'] = 'fr', actor=Depends(scoped('hub:read'))):
+        return demo.page(actor, lang, request.state.request_id)
+
+    @app.post('/api/v1/demo', status_code=201)
+    def demo_start(body: DemoStart, request: Request, actor=Depends(scoped('hub:write', True))):
+        session_id = demo.start(actor, body.character, body.lang, request.state.request_id)
+        return with_table({'session_id': session_id, 'state': 'running'})

@@ -14,6 +14,8 @@ from sqlalchemy import event, text, func
 from sqlalchemy.engine import make_url
 from sqlmodel import Field, Session, SQLModel, create_engine, delete, select
 
+from .observability import bind
+
 PASSWORD_WORKERS = BoundedSemaphore(2)
 
 
@@ -278,6 +280,7 @@ class Accounts:
             user=session.get(User,record.user_id)
             if user is None or not user.active:
                 raise AccountError("unauthorized",401)
+            bind(user_id=user.id)
             return user,record
 
     def mutation(self,cookie,csrf_token):
