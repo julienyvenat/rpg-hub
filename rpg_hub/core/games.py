@@ -5,6 +5,7 @@ point unique « prépare-toi » (OT-1) : à la création (salle et code TV, avan
 « Réessayer ». Chaque étape est idempotente et peut donc être rejouée sans effet de bord.
 """
 from datetime import datetime, timedelta
+import hashlib
 import secrets
 from urllib.parse import urlencode
 
@@ -13,6 +14,7 @@ from sqlmodel import Field, Session, SQLModel, select
 
 from .accounts import AccountError, User, now, utc
 from .campaigns import Campaign, Membership
+from .limits import THEMES
 from .observability import bind
 from .onboarding import game_progress
 from .sessions import GameSession, SessionParticipant
@@ -35,6 +37,8 @@ class GameLobby(SQLModel, table=True):
     # Réglages choisis au lancement (H-7) : délai de retour au scénario (PS-17), aide du joueur pour tous (CM-24).
     # Transmis à la table par « prépare-toi » ; la table les applique une fois, puis l'hôte les modifie dans sa console.
     settings: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    # Garde-fous (GF-6) : dernier verdict du contrôle des limites et empreinte du groupe contrôlé (voir run_limits_check).
+    limits_check: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     created_at: datetime
 
 
@@ -155,6 +159,67 @@ class Games:
         if game.state == 'open':
             self.sessions.update(actor, session_id, game.version, state='running')
         return self.prepare(actor, session_id, request_id)
+
+    def limits_check(self, actor, session_id):
+        """Garde-fous GF-6 : dernier verdict du contrôle des limites pour l'hôte (`waiting` tant qu'il n'a pas été fait),
+        et `stale` quand le groupe a changé depuis. Ne relance jamais le contrôle."""
+        if actor['token_use'] != 'user':
+            raise AccountError('forbidden', 403)
+        with Session(self.accounts.engine) as db:
+            _, campaign, lobby = self.host(db, actor, session_id)
+            group = self.limits_group(db, campaign)
+        if not lobby.scenario_ref:
+            return {'status': 'no_scenario', 'warnings': [], 'complete': True}
+        return self.limits_view(lobby.limits_check, group)
+
+    def run_limits_check(self, actor, session_id, request_id):
+        """L'hôte apprend quels thèmes du scénario heurtent la ligne d'un joueur, sans savoir de qui (GF-6). Le contrôle,
+        fait par gm-agents, porte sur tout le groupe ; il n'est refait que si le groupe n'a pas changé (après une
+        adaptation du scénario) : refait après une arrivée ou un départ, il désignerait ce joueur. Un contrôle en panne
+        (rien de vérifié) peut toujours être refait. En panne, le salon le dit et la partie continue."""
+        if actor['token_use'] != 'user':
+            raise AccountError('forbidden', 403)
+        with Session(self.accounts.engine) as db:
+            _, campaign, lobby = self.host(db, actor, session_id)
+            group = self.limits_group(db, campaign)
+            if not self.players(db, campaign, lobby):
+                raise AccountError('no_player', 409)
+        if not lobby.scenario_ref:
+            return {'status': 'no_scenario', 'warnings': [], 'complete': True}
+        previous = lobby.limits_check
+        if previous and previous['status'] == 'checked' and previous['group'] != group:
+            return self.limits_view(previous, group)
+        try:
+            data = self.dependencies.launch_check(campaign.id, lobby.scenario_ref, lobby.lang, actor, request_id)
+            warnings = [w['theme'] for w in data['warnings'] if isinstance(w, dict)]
+            status, free_text = data['status'], data.get('free_text')
+        except Exception:
+            status, warnings, free_text = 'unavailable', [], None
+        lang = lobby.lang if lobby.lang in ('en', 'fr') else 'en'
+        result = {'status': status if status in ('checked', 'unavailable') else 'unavailable',
+                  'warnings': [{'theme': t, 'label': THEMES[t][lang]} for t in THEMES if t in warnings],
+                  # Le contrôle a pu tout vérifier (faux aussi quand le petit modèle de gm-agents est en panne).
+                  'complete': status == 'checked' and free_text in ('none', 'checked'), 'group': group}
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            stored = db.get(GameLobby, session_id)
+            stored.limits_check = result
+            db.add(stored)
+            db.commit()
+        return self.limits_view(result, group)
+
+    @staticmethod
+    def limits_group(db, campaign):
+        """Empreinte des membres actifs dont les limites sont comparées (mêmes membres que Limits.table)."""
+        members = db.exec(select(Membership.user_id).join(User, User.id == Membership.user_id).where(
+            Membership.campaign_id == campaign.id, Membership.active == True, User.active == True)).all()
+        return hashlib.sha256('\n'.join(sorted(members)).encode()).hexdigest()
+
+    @staticmethod
+    def limits_view(stored, group):
+        if not stored:
+            return {'status': 'waiting', 'warnings': [], 'complete': False}
+        return {key: stored[key] for key in ('status', 'warnings', 'complete')} | {'stale': stored['group'] != group}
 
     def configure_ai(self, actor, session_id, **choice):
         """FIP-2 : l'hôte change la façon, le modèle, le fournisseur ou la relève entre deux séances, depuis le salon ;

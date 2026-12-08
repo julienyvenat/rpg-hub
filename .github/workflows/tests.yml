@@ -55,4 +55,4 @@ jobs:
       - name: Parcours à 390 px
         env:
           HUB_REQUIRE_PARCOURS: "1"
-        run: python -m pytest -q -rfEs tests/test_da_lot1_browser.py tests/test_ai_providers_browser.py tests/test_parcours_hote_browser.py
+        run: python -m pytest -q -rfEs tests/test_da_lot1_browser.py tests/test_ai_providers_browser.py tests/test_parcours_hote_browser.py tests/test_limits_browser.py

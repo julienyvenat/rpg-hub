@@ -95,6 +95,44 @@ it('joins through the link then picks a pregen and private audio on one screen',
   await waitFor(() => expect(calls.some(c => c.options?.method === 'PUT')).toBe(true));
   expect(JSON.parse(String(calls.find(c => c.options?.method === 'PUT')?.options?.body))).toEqual({character_ref: null, pregen: 'guerriere-naine', private_audio: true});
 });
+it('warns the host anonymously when a scenario theme crosses a player line, checks again for the same group only', async () => {
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111');
+  let check = {status: 'waiting', warnings: [] as unknown[], complete: false, stale: false};
+  const calls = stub(path => path.endsWith('/limits-check') ? JSON.stringify(check) : path.includes('/games/1111') ? lobby() : undefined);
+  const runs = () => calls.filter(c => c.path.endsWith('/limits-check') && c.options?.method === 'POST').length;
+  render(<App/>);
+  expect(await screen.findByText(/Quand tous les joueurs sont là/)).toBeVisible();
+  expect(runs()).toBe(0);  // jamais lancé tout seul pendant que les joueurs arrivent
+  check = {status: 'checked', warnings: [{theme: 'torture', label: 'Torture'}], complete: true, stale: false};
+  fireEvent.click(screen.getByRole('button', {name: 'Comparer les limites'}));
+  expect(await screen.findByText('Un joueur a une ligne sur ce thème :')).toBeVisible();
+  expect(screen.getByText('Torture')).toBeVisible();
+  expect(screen.getByText(/Le nom du joueur n'est jamais donné/)).toBeVisible();
+  // Le groupe a changé : le hub garde l'ancien verdict, le salon ne propose plus de le refaire.
+  check = {...check, stale: true};
+  fireEvent.click(screen.getByRole('button', {name: 'Vérifier de nouveau'}));
+  expect(await screen.findByText(/Le groupe a changé depuis ce contrôle/)).toBeVisible();
+  expect(screen.queryByRole('button', {name: 'Vérifier de nouveau'})).toBeNull();
+  expect(runs()).toBe(2);
+});
+it('checks the limits at start when the host did not, never as players join', async () => {
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111');
+  let players: unknown[] = []; let state = 'open'; let check = {status: 'waiting', warnings: [] as unknown[], complete: false};
+  const calls = stub(path => path.endsWith('/limits-check') ? JSON.stringify(check) : path.includes('/games/1111') ? lobby({players, state}) : undefined);
+  const runs = () => calls.filter(c => c.path.endsWith('/limits-check') && c.options?.method === 'POST').length;
+  render(<App/>);
+  expect(await screen.findByText(/Quand tous les joueurs sont là/)).toBeVisible();
+  // Un joueur rejoint (le salon se relit, ici via « Réessayer ») : aucun contrôle.
+  players = [{user_id: 'user/bob', username: 'bob', status: 'joining', character_ref: null, private_audio: false}];
+  fireEvent.click(screen.getByRole('button', {name: 'Réessayer'}));
+  expect(await screen.findByText('bob')).toBeVisible();
+  expect(runs()).toBe(0);
+  // La partie démarre : le contrôle est lancé sur tout le groupe.
+  state = 'running'; check = {status: 'unavailable', warnings: [], complete: false};
+  fireEvent.click(screen.getByRole('button', {name: 'Réessayer'}));
+  expect(await screen.findByText(/n'a pas pu être fait/)).toBeVisible();
+  expect(runs()).toBe(1);
+});
 it('offers the one-sentence creation and preselects the character created there (PRS-10)', async () => {
   localStorage.setItem('hub-lang', 'fr');
   history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111/seat?character='+encodeURIComponent('characters:character/n'));

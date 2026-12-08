@@ -298,6 +298,8 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
     register_journal(app,accounts,Input)
     from .memory import register_memory
     register_memory(app,accounts)
+    from .limits import register_limits
+    register_limits(app,accounts,settings,mutation)
     from .sante import register_sante
     register_sante(app,accounts,settings,Input,mutation,transport=sante_transport)
     from .frontend import register_frontend
