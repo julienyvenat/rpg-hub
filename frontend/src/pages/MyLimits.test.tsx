@@ -25,6 +25,7 @@ it('sets private lines and veils for the profile, then a campaign override and b
   history.replaceState(null, '', '/profile/limits');
   render(<App/>);
   expect(await screen.findByText(/pas même l'hôte/)).toBeVisible();
+  expect(screen.getByText(/Claude MJ/)).toBeVisible();
   fireEvent.change(await screen.findByLabelText('Torture'), {target: {value: 'line'}});
   fireEvent.change(screen.getByLabelText('Gore et mutilations'), {target: {value: 'veil'}});
   fireEvent.change(screen.getByLabelText('Votre limite'), {target: {value: 'Les noyades'}});

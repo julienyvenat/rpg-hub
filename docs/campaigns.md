@@ -68,7 +68,10 @@ cookie du joueur, jamais un jeton Bearer ni un service : personne d'autre, l'hô
 Le MJ IA (service gm-agents alloué MJ) lit `GET /api/v1/campaigns/{id}/limits/table` ou l'outil MCP
 `get_table_limits` : les limites de tous les membres actifs, regroupées sans nom ni compte, une ligne l'emportant
 sur un voile du même thème. Table `playerlimits` (migration 0010) ; les journaux ne portent ni thème, ni texte, ni
-joueur.
+joueur. Exception acceptée par Julien (YVE-177) : le Claude MJ tourne dans le compte d'un membre,
+souvent l'hôte, qui lit les résultats de ses outils ; son outil de limites rend les thèmes de la table au moment de
+l'appel (jamais les textes libres), si bien que ce membre peut déduire les thèmes d'un joueur arrivé entre deux
+lectures. La page « Mes limites » le dit.
 
 **Avertissement au lancement (GF-6, GF-7).** Dans le salon « Lancer une partie », l'hôte lance le contrôle
 (`POST /api/v1/games/{id}/limits-check`, au plus tard au démarrage de la partie) et en relit le verdict
