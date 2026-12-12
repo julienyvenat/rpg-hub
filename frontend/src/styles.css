@@ -54,6 +54,7 @@ pre {max-width: 100%; overflow-x: auto; white-space: pre-wrap; overflow-wrap: an
 summary {cursor: pointer; color: var(--da-gold); min-height: var(--da-touch); box-sizing: border-box; padding-block: .6rem;}
 footer {text-align: center; border-top: 1px solid var(--da-line); padding: 1.5rem; color: var(--da-muted); font-size: .8rem;}
 .report-problem {margin-top: .5rem;}
+.report-problem > button.link {min-height: var(--da-touch);}
 .report-problem form {max-width: 32rem; margin: .5rem auto 0; text-align: left; font-size: 1rem;}
 @media (max-width: 650px) {.site-header {align-items: start; flex-direction: column; gap: .8rem; padding: 1rem;} nav {gap: 0 .8rem;} nav button {padding: .4rem .7rem; font-size: .85rem;} main {padding: 1.6rem 1rem 3rem;} .panel, .card {padding: 1.2rem;} .auth {margin: 1rem auto;} .page-heading {margin-top: 1.2rem;} .member {flex-wrap: wrap;}}
 .steps {display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; margin: 1rem 0 0;}
