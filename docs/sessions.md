@@ -14,6 +14,12 @@ rôle du lecteur et participants actuellement présents ; aucun contenu privé d
 fiche ni secret MJ du codex n'y est copié. Les permissions des services de
 contenu restent nécessaires pour dereférencer leurs données.
 
+Pour une partie lancée depuis le hub, le contexte porte aussi `host` : `{user_id, substitute_id}`, l'hôte et le
+remplaçant qu'il a désigné au salon (`PUT /api/v1/games/{uuid}/substitute` `{user_id | null}`, hôte seul, un joueur
+actif de la partie, sinon 422 `invalid_substitute`). La table donne les boutons de l'hôte à ce remplaçant quand l'hôte
+se déconnecte, au premier joueur arrivé s'il n'y en a pas (messages d'erreur guidés, lot 3, rpg-table
+`docs/guided-messages.md`).
+
 `PUT /api/v1/sessions/{uuid}/presence` est autorisé aux humains membres actifs
 sur une session open/running, par cookie avec Origin+CSRF ou JWT hub:state.
 Le joueur doit avoir un personnage assigné ; le MJ peut participer sans fiche.

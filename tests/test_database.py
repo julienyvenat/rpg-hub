@@ -9,13 +9,13 @@ from rpg_hub.config import Settings
 from rpg_hub.core.accounts import User, database_engine
 from rpg_hub.migrations import TABLES, hub_metadata, upgrade_database
 
-HEAD = '0014'
+HEAD = '0015'
 CLAUDE_TABLES = {'claudepreference', 'claudeclient', 'claudegrant', 'claudetoken', 'claudecode', 'claudeplayerhelp'}
 UNIVERSE_TABLES = {'universecocreator', 'universeinvitation'}
 PROVIDER_TABLES = {'providercredential', 'providerconsent', 'campaignaiconfig', 'providerlimit', 'provideruse',
                    'provideralert'}
 ONBOARDING_TABLES = {'hostonboarding'}
-HEALTH_TABLES = {'healthnotice'}
+HEALTH_TABLES = {'healthnotice', 'playerreport'}
 
 
 def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(tmp_path):
@@ -34,6 +34,7 @@ def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(
         # 0012 (parcours jusqu'à la première séance, lot 3) : progression de l'assistant de l'hôte.
         # 0013 (page santé, lot 3) : message manuel de l'admin.
         # 0014 (garde-fous de table, lot 0) : limites privées des joueurs.
+        # 0015 (messages d'erreur guidés, lots 3 et 4) : remplaçant de l'hôte, signalements des joueurs.
         assert set(inspect(engine).get_table_names()) == (TABLES | {'alembic_version', 'gamelobby', 'lobbyseat', 'memoryentry'}
                                                           | CLAUDE_TABLES | UNIVERSE_TABLES | PROVIDER_TABLES
                                                           | ONBOARDING_TABLES | HEALTH_TABLES | {'playerlimits'})

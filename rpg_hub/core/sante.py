@@ -3,14 +3,18 @@
 Le collecteur (rpg-platform/sante) n'a aucune route publique : seul le hub le lit, avec `HUB_SANTE_API_TOKEN`. Les
 membres ne voient que le voyant (niveau, phrase FR + EN) et le message manuel ; le détail reste à la page admin.
 Jamais de faux vert : collecteur injoignable, non configuré ou relevé de plus de 90 s = « état inconnu »."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import threading
 import time
+from uuid import uuid4
 
 import httpx
-from sqlmodel import Field, Session, SQLModel
+from sqlalchemy import func
+from sqlmodel import Field, Session, SQLModel, select
 
-from .accounts import AccountError, utc
+from .accounts import AccountError, User, utc
+from .campaigns import Membership
+from .observability import redact
 
 LEVELS = ('green', 'orange', 'red', 'unknown')
 UNKNOWN = {'fr': 'État de la plateforme inconnu pour le moment.', 'en': 'Platform status is unknown right now.'}
@@ -146,3 +150,83 @@ class Health:
             if row is not None:
                 session.delete(row)
                 session.commit()
+
+
+# ---- « Signaler un problème » (CDC Messages d'erreur guidés, lot 4 : ME-8 à ME-10) ----
+REPORT_SCREENS = ('player', 'host', 'gm', 'hub')
+REPORTS_PER_MINUTE = 5  # par compte : un bouton martelé ne noie pas la page admin
+REPORT_DAYS = 30
+REPORTS_SHOWN = 200
+LOGS_AROUND = timedelta(minutes=2)
+
+
+class PlayerReport(SQLModel, table=True):
+    """Un signalement : du texte seulement (aucune capture, aucun contenu privé), lu par l'admin seul."""
+    id: str = Field(primary_key=True)
+    at: datetime = Field(index=True)
+    user_id: str = Field(foreign_key='user.id')
+    session_id: str | None = None
+    screen: str
+    request_id: str | None = None
+    text: str = ''
+
+
+class Reports:
+    def __init__(self, accounts, sessions):
+        self.accounts, self.sessions = accounts, sessions
+
+    def send(self, actor, *, screen, text, session_id, request_id, user_id):
+        """Le joueur signale pour lui-même (cookie du hub) ; la table signale pour le joueur qu'elle a authentifié."""
+        if actor['token_use'] == 'service':
+            if actor['sub'] != 'service/table':
+                raise AccountError('forbidden', 403)
+            if user_id is None or session_id is None:
+                raise AccountError('validation_error', 422)
+        elif user_id is not None:
+            raise AccountError('validation_error', 422)
+        else:
+            user_id = actor['sub']
+        current = datetime.now(timezone.utc)
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            if session_id is not None:
+                game, campaign, _ = self.sessions.member(db, actor, session_id)
+                if actor['token_use'] == 'service':
+                    member, user = db.get(Membership, (campaign.id, user_id)), db.get(User, user_id)
+                    if member is None or not member.active or user is None or not user.active:
+                        raise AccountError('not_found', 404)
+            recent = db.exec(select(func.count()).select_from(PlayerReport).where(
+                PlayerReport.user_id == user_id, PlayerReport.at > current - timedelta(minutes=1))).one()
+            if recent >= REPORTS_PER_MINUTE:
+                raise AccountError('rate_limited', 429, retry_after=60)
+            for old in db.exec(select(PlayerReport).where(PlayerReport.at < current - timedelta(days=REPORT_DAYS))
+                               .limit(256)).all():
+                db.delete(old)
+            # Filet de sécurité : une clé ou un mot de passe collé dans la phrase n'est jamais gardé.
+            row = PlayerReport(id='report/' + str(uuid4()), at=current, user_id=user_id, session_id=session_id,
+                               screen=screen, request_id=request_id, text=redact(text.strip()))
+            db.add(row)
+            db.commit()
+            return {'id': row.id, 'at': iso(current)}
+
+    def groups(self):
+        """Page admin : derniers signalements, regroupés par partie et par minute, chacun relié aux journaux du moment."""
+        with Session(self.accounts.engine) as db:
+            rows = db.exec(select(PlayerReport, User.username).join(User, User.id == PlayerReport.user_id)
+                           .order_by(PlayerReport.at.desc()).limit(REPORTS_SHOWN)).all()
+        groups = {}
+        for row, username in rows:
+            at = utc(row.at)
+            if row.request_id:
+                logs = {'request_id': row.request_id}
+            else:
+                logs = ({'session_id': row.session_id} if row.session_id else {'user': username}) | {
+                    'since': iso(at - LOGS_AROUND), 'until': iso(at + LOGS_AROUND)}
+            minute = iso(at.replace(second=0, microsecond=0))
+            group = groups.setdefault((row.session_id, minute), {'session_id': row.session_id, 'minute': minute,
+                                                                 'count': 0, 'items': []})
+            group['count'] += 1
+            group['items'].append({'id': row.id, 'at': iso(at), 'user_id': row.user_id, 'username': username,
+                                   'session_id': row.session_id, 'screen': row.screen, 'request_id': row.request_id,
+                                   'text': row.text, 'logs': logs})
+        return {'groups': list(groups.values())}

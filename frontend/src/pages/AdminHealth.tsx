@@ -21,6 +21,19 @@ const sum = (values?: Record<string, number | null>) => Object.values(values ?? 
 const local = (value: string) => value ? new Date(value).toISOString() : '';
 const localInput = (value?: string) => { if (!value) return ''; const d = new Date(value); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 function Level({level, reason}: {level: string; reason?: string}) { return <span className={'health health-'+level}><span className="health-dot" aria-hidden="true"/><span className="health-text">{LEVELS[level] ?? level}{reason && reason !== 'normal' ? ' · '+reason : ''}</span></span>; }
+type Report = {id: string; at: string; username: string; session_id: string | null; screen: string; request_id: string | null; text: string; logs: Filters};
+type ReportGroup = {session_id: string | null; minute: string; count: number; items: Report[]};
+const SCREENS: Record<string, string> = {player: 'écran du joueur', host: "console de l'hôte", gm: 'écran du MJ', hub: 'hub'};
+/** « Signaler un problème » (messages d'erreur guidés, lot 4) : regroupés par partie et par minute, chacun ouvre les
+ * journaux du moment (sa requête, sinon la partie ou le joueur, deux minutes avant et après). */
+function Reports({follow}: {follow: (next: Filters) => void}) {
+  const reports = useResource<{groups: ReportGroup[]}>('/admin/health/reports', 30000);
+  const groups = reports.data?.groups ?? [];
+  return <section className="panel" aria-labelledby="sante-signalements"><h2 id="sante-signalements">Signalements des joueurs</h2><Feedback error={reports.error}/>
+    {reports.data && !groups.length && <p>Aucun signalement.</p>}
+    {groups.map(g => <div className="report-group" key={(g.session_id ?? '')+g.minute}><h3>{g.session_id ? 'Partie '+g.session_id : 'Hors partie'} · {date(g.minute)} · {g.count} signalement{g.count > 1 ? 's' : ''}</h3>
+      {g.items.map(r => <div className="member" key={r.id}><span>{r.text || <em>Sans phrase</em>}<small>{r.username} · {SCREENS[r.screen] ?? r.screen} · {date(r.at)}</small></span><button className="secondary" onClick={() => follow(r.logs)}>Journaux du moment</button></div>)}</div>)}</section>;
+}
 export default function AdminHealth() {
   const {user} = useAuth();
   if (user?.role !== 'admin') return <section className="panel"><h1>Page introuvable</h1><a href="/">Retour à l'accueil</a></section>;
@@ -64,7 +77,7 @@ function AdminHealthPage() {
     <section className="panel" aria-labelledby="sante-parties"><h2 id="sante-parties">Parties en cours et connexions</h2>{table ? <><p>Parties actives : {table.active_sessions ?? 0} · connexions : {table.connections ?? 0} · latence des joueurs : {table.latency_ms_p50 ?? '—'} ms (médiane), {table.latency_ms_max ?? '—'} ms (max)</p>
       {table.sessions.map(s => <div className="member" key={s.session_id}><span>{s.session_id}<small>{s.connections ?? 0} connexion(s) · {s.latency_ms_p50 ?? '—'} ms</small></span><button className="secondary" onClick={() => follow({session_id: s.session_id})}>Journaux de la partie</button></div>)}</> : <p>Aucune mesure.</p>}</section>
     <section className="panel" aria-labelledby="sante-sauvegardes"><h2 id="sante-sauvegardes">Sauvegardes</h2>{data.backup ? <p>Dernière sauvegarde : {date(data.backup.at)} · {data.backup.ok ? 'réussie' : 'en échec'} · {bytes(data.backup.size_bytes)}</p> : <p>Aucune sauvegarde notée.</p>}</section>
-    <section className="panel" aria-labelledby="sante-signalements"><h2 id="sante-signalements">Signalements des joueurs</h2><p>Les signalements « Signaler un problème » arrivent avec le CDC « Messages d'erreur guidés ». Chacun ouvrira ici les journaux du moment (même identifiant de requête, ou la partie et les deux minutes autour).</p></section>
+    <Reports follow={follow}/>
     <section className="panel" aria-labelledby="sante-journaux"><h2 id="sante-journaux">Journaux</h2>
       <form className="filters" onSubmit={search} key={JSON.stringify(filters)}><label>Service<select name="service" defaultValue={filters.service ?? ''}><option value="">Tous</option>{data.services.map(s => <option key={s.service}>{s.service}</option>)}</select></label><label>Gravité minimale<select name="level" defaultValue={filters.level ?? ''}><option value="">Toutes</option><option value="info">Info</option><option value="warning">Avertissement</option><option value="error">Erreur</option><option value="critical">Critique</option></select></label><label>Partie<input name="session_id" defaultValue={filters.session_id ?? ''}/></label><label>Joueur<input name="user" defaultValue={filters.user ?? ''} placeholder="nom du compte"/></label><label>Identifiant de requête<input name="request_id" defaultValue={filters.request_id ?? ''}/></label><label>Depuis<input name="since" type="datetime-local" defaultValue={localInput(filters.since)}/></label><label>Jusqu'à<input name="until" type="datetime-local" defaultValue={localInput(filters.until)}/></label><button type="submit">Filtrer</button>{Object.keys(filters).length > 0 && <button type="button" className="secondary" onClick={() => setFilters({})}>Effacer les filtres</button>}</form>
       <Feedback error={logError} loading={logs === null}/>

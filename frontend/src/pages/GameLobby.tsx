@@ -49,9 +49,9 @@ export default function GameLobby() {
   // Au démarrage, le contrôle est fait s'il ne l'a pas encore été.
   const state = data?.state;
   useEffect(() => {if (state && state !== 'open' && shown?.status === 'waiting' && !busy) void runCheck();}, [state, shown?.status]); // eslint-disable-line react-hooks/exhaustive-deps
-  async function act(path: string) {
+  async function act(path: string, body?: unknown, method?: string) {
     setBusy(true); setActionError('');
-    try {await mutate(base+path); reload();} catch (err) {setActionError((err as Error).message);} finally {setBusy(false);}
+    try {await mutate(base+path, body, method); reload();} catch (err) {setActionError((err as Error).message);} finally {setBusy(false);}
   }
   if (!data) return <Feedback error={error} loading={!error}/>;
   const configure = async (body: unknown) => {await mutate(base+'/ai', body, 'PUT'); reload();};
@@ -61,6 +61,7 @@ export default function GameLobby() {
   <div className="grid forms"><section className="panel"><h2>Inviter les joueurs</h2><img className="qr" src={data.qr_url} alt="QR code du lien d'invitation" width={180} height={180}/><label>Lien d'invitation<input readOnly value={data.join_url} onFocus={e => e.currentTarget.select()}/></label><h3>Connecter la TV</h3>{t.tv_code ? <><p className="tv-code" aria-label="Code TV">{t.tv_code}</p><p>Sur la TV, ouvrez <a href={t.tv_url || '#'} rel="noreferrer">{t.tv_url}</a> et saisissez ce code.</p></> : <p>Le code TV apparaît quand la table est prête.</p>}</section>
   <section className="panel"><h2>La table</h2><ul className="checks"><li className={t.table_ready ? 'ok' : 'ko'}>{t.table_ready ? 'Table prête' : 'Table en préparation'}</li>{data.gm_type === 'ai' && <li className={t.ai_gm === 'connected' ? 'ok' : t.ai_gm === 'failed' ? 'ko' : ''}>{aiGm[t.ai_gm || ''] || 'MJ IA en attente'}</li>}</ul>{t.status === 'failed' && <p className="notice error" role="alert">La préparation a échoué{t.error_code ? ' ('+t.error_code+')' : ''}. Vous pouvez réessayer : seul ce qui manque sera refait.</p>}<button className="secondary" disabled={busy} onClick={() => void act('/prepare')}>Réessayer</button>
   <h2>Les joueurs · {ready} prêt{ready > 1 ? 's' : ''} / {data.expected_players}</h2>{!data.players.length && <p>Personne n'a encore rejoint. Partagez le QR code ou le lien.</p>}{data.players.map(p => <div className="member" key={p.user_id}><span>{p.username}<small>{p.character_ref || 'Choisit son personnage…'}{p.private_audio ? ' · audio privé' : ''}</small></span><span className={'badge status-'+p.status}>{playerStatus[p.status]}</span></div>)}
+  {data.players.length > 0 && data.state !== 'closed' && <label>Remplaçant si vous vous déconnectez<select value={data.substitute_id ?? ''} disabled={busy} onChange={e => void act('/substitute', {user_id: e.target.value || null}, 'PUT')}><option value="">Le premier joueur arrivé</option>{data.players.map(p => <option key={p.user_id} value={p.user_id}>{p.username}</option>)}</select><small>Il reçoit vos boutons d'hôte à la table pendant votre absence et vous les rend à votre retour.</small></label>}
   {data.state === 'open' && <><button disabled={busy || !data.can_start} onClick={() => void act('/start')}>Démarrer la partie</button>{!data.can_start && <p>Il suffit d'un joueur prêt pour démarrer ; les retardataires pourront rejoindre en cours de partie.</p>}</>}
   {data.state === 'open' && data.gm_type === 'ai' && data.ai && !data.ai.ready && <p>Le démarrage en MJ IA attend l'accord du fournisseur principal.</p>}
   {data.table_url && <p><a className="button" href={data.table_url} rel="noreferrer">Ouvrir la table de jeu →</a></p>}</section>{data.ai && <AiPanel data={data} change={configure}/>}</div></>;

@@ -19,6 +19,10 @@ function stub(role: string, status: unknown = {level: 'green', message: {fr: 'To
     if (path.endsWith('/health/status')) return status instanceof Response ? status : new Response(JSON.stringify(status));
     if (path.includes('/admin/health/logs')) return new Response(JSON.stringify({items: [line]}));
     if (path.endsWith('/admin/health/overview')) return new Response(JSON.stringify(overview));
+    if (path.endsWith('/admin/health/reports')) return new Response(JSON.stringify({groups: [{session_id: 'session/6f1c', minute: '2026-12-06T10:00:00.000Z', count: 2, items: [
+      {id: 'report/1', at: '2026-12-06T10:00:12.000Z', username: 'alice', session_id: 'session/6f1c', screen: 'player', request_id: REQUEST, text: 'La carte ne s’affiche plus.', logs: {request_id: REQUEST}},
+      {id: 'report/2', at: '2026-12-06T10:00:40.000Z', username: 'bob', session_id: 'session/6f1c', screen: 'host', request_id: null, text: '', logs: {session_id: 'session/6f1c', since: '2026-12-06T09:58:40.000Z', until: '2026-12-06T10:02:40.000Z'}}]}]}));
+    if (path.endsWith('/reports') && options?.method === 'POST') return new Response(JSON.stringify({id: 'report/3', at: '2026-12-06T10:01:00.000Z'}), {status: 201});
     if (path.endsWith('/admin/health/notice') && options?.method === 'PUT') return new Response(JSON.stringify({notice: {text: 'Maintenance ce soir', ends_at: '2026-12-06T22:00:00.000Z'}}));
     return new Response(JSON.stringify({items: [], total: 0}));
   }));
@@ -84,4 +88,31 @@ it('turns a green light into « état inconnu » when a later reading fails', as
   await vi.advanceTimersByTimeAsync(61000);
   expect(await screen.findByText('État de la plateforme inconnu pour le moment.')).toBeVisible();
   expect(container.querySelector('.health-green')).toBeNull();
+});
+it('groups player reports by game and minute and opens the logs of the moment', async () => {
+  const calls = stub('admin');
+  history.replaceState(null, '', '/admin/sante');
+  render(<App/>);
+  expect(await screen.findByText(/Partie session\/6f1c · .* · 2 signalements/)).toBeVisible();
+  expect(screen.getByText('La carte ne s’affiche plus.')).toBeVisible();
+  expect(screen.getByText(/bob · console de l'hôte/)).toBeVisible();
+  const buttons = screen.getAllByRole('button', {name: 'Journaux du moment'});
+  fireEvent.click(buttons[1]);
+  await waitFor(() => expect(calls.some(c => c.path.endsWith('/admin/health/logs?session_id=session%2F6f1c&since=2026-12-06T09%3A58%3A40.000Z&until=2026-12-06T10%3A02%3A40.000Z'))).toBe(true));
+  fireEvent.click(buttons[0]);
+  await waitFor(() => expect(calls.some(c => c.path.endsWith('/admin/health/logs?request_id='+REQUEST))).toBe(true));
+});
+it('lets a member report a problem from any hub page with an optional sentence', async () => {
+  const calls = stub('user');
+  history.replaceState(null, '', '/comment-jouer');
+  render(<App/>);
+  fireEvent.click(await screen.findByRole('button', {name: 'Signaler un problème'}));
+  fireEvent.change(screen.getByLabelText('Que s’est-il passé ? (facultatif)'.replace('’', "'")), {target: {value: 'Je ne vois pas ma fiche.'}});
+  fireEvent.click(screen.getByRole('button', {name: 'Envoyer'}));
+  expect(await screen.findByText("Merci, c'est transmis.")).toBeVisible();
+  const sent = calls.find(c => c.path.endsWith('/reports'));
+  expect(sent?.method).toBe('POST');
+  expect(sent?.body).toMatchObject({screen: 'hub', text: 'Je ne vois pas ma fiche.'});
+  expect(sent?.body).not.toHaveProperty('session_id');
+  expect(calls.some(c => c.path.includes('/admin/'))).toBe(false);
 });

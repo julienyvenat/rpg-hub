@@ -100,6 +100,11 @@ class AiProviderView(View):
     accepted: bool
 
 
+class HostView(View):
+    user_id: str
+    substitute_id: str | None = None
+
+
 class SessionContext(View):
     session: SessionView
     campaign_ref: str
@@ -114,6 +119,7 @@ class SessionContext(View):
     limit: int
     offset: int
     ai_provider: AiProviderView | None = None
+    host: HostView | None = None  # hôte de la partie et remplaçant désigné (messages d'erreur guidés, ME-15)
 
 
 class LogView(View):

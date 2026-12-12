@@ -40,6 +40,9 @@ class GameLobby(SQLModel, table=True):
     # Garde-fous (GF-6) : dernier verdict du contrôle des limites et empreinte du groupe contrôlé (voir run_limits_check).
     limits_check: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     created_at: datetime
+    # Remplaçant de l'hôte (messages d'erreur guidés, ME-15) : un joueur de la partie, désigné à l'avance par l'hôte.
+    # Sans lui, la table donne les boutons de l'hôte au premier joueur arrivé.
+    substitute_id: str | None = None
 
 
 class LobbySeat(SQLModel, table=True):
@@ -232,6 +235,20 @@ class Games:
             self.providers.configure(db, actor, campaign, **choice)
             db.commit()
 
+    def set_substitute(self, actor, session_id, user_id):
+        """ME-15 : l'hôte désigne (ou retire) son remplaçant, un joueur actif de la partie autre que lui."""
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            _, campaign, lobby = self.host(db, actor, session_id)
+            if user_id is not None:
+                member, user = db.get(Membership, (campaign.id, user_id)), db.get(User, user_id)
+                if user_id == lobby.host_id or member is None or not member.active or member.role != 'player' \
+                        or user is None or not user.active:
+                    raise AccountError('invalid_substitute', 422)
+            lobby.substitute_id = user_id
+            db.add(lobby)
+            db.commit()
+
     def players(self, db, campaign, lobby):
         current = now()
         seats = {s.user_id: s for s in db.exec(select(LobbySeat).where(LobbySeat.session_id == lobby.session_id))}
@@ -263,7 +280,7 @@ class Games:
                     'gm_type': campaign.gm_type, 'universe_ref': campaign.universe_ref,
                     'scenario': {'id': lobby.scenario_ref, 'name': lobby.scenario_name} if lobby.scenario_ref else None,
                     'expected_players': lobby.expected_players, 'join_token': lobby.join_token,
-                    'settings': lobby.settings or None,
+                    'settings': lobby.settings or None, 'substitute_id': lobby.substitute_id,
                     'players': players, 'table': table, 'ai': ai, 'can_start': can_start,
                     # Barre de progression de l'assistant de l'hôte (parcours, PRS-5).
                     'progress': game_progress(players, lobby.expected_players, ai, can_start)}

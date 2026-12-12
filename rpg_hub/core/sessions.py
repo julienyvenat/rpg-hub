@@ -160,4 +160,6 @@ class Sessions:
             demo = owner is not None and owner.username == DEMO_HOST  # partie de démo : faux fournisseur permis (PRS-7)
             # FIP-21 : le fournisseur du MJ IA, sans montant, pour le salon et les écrans de la table.
             provider = self.providers.public_view(db, game, campaign) if self.providers is not None else None
-            return game, campaign, role, lobby.scenario_ref if lobby else None, demo, provider, participants, total
+            # ME-15 : la table donne les boutons de l'hôte à son remplaçant quand il se déconnecte.
+            host = {'user_id': lobby.host_id, 'substitute_id': lobby.substitute_id} if lobby else None
+            return game, campaign, role, lobby.scenario_ref if lobby else None, demo, provider, host, participants, total
