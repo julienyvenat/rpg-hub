@@ -9,7 +9,7 @@ from pydantic import Field
 from sqlmodel import Session, select
 
 from rpg_hub.core.accounts import AccountError, User
-from rpg_hub.core.sante import Health, parse
+from rpg_hub.core.sante import Health, REPORT_SCREENS, Reports, parse
 
 SAFE = r'^[A-Za-z0-9_.:/+@-]{1,100}$'
 LEVEL = Literal['debug', 'info', 'warning', 'error', 'critical', 'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
@@ -18,11 +18,19 @@ LEVEL = Literal['debug', 'info', 'warning', 'error', 'critical', 'DEBUG', 'INFO'
 def register_sante(app, accounts, settings, Input, mutation, transport=None):
     health = Health(accounts, os.environ.get('HUB_SANTE_URL'), os.environ.get('HUB_SANTE_API_TOKEN'), transport)
     app.state.health = health
+    reports = Reports(accounts, app.state.sessions)
     scoped = app.state.hub_scoped
 
     class Notice(Input):
         text: str = Field(min_length=1, max_length=500)
         ends_at: datetime
+
+    class Report(Input):
+        screen: Literal[REPORT_SCREENS]
+        text: str = Field(default='', max_length=1000)
+        session_id: str | None = Field(default=None, pattern=r'^session/[0-9a-f-]{36}$')
+        request_id: str | None = Field(default=None, pattern=SAFE)
+        user_id: str | None = Field(default=None, pattern=r'^user/[0-9a-f-]{36}$')  # seulement quand la table signale
 
     def admin(request: Request):
         # Ni jeton délégué ni jeton de service : la page admin ne s'ouvre qu'avec la session navigateur de l'admin.
@@ -79,3 +87,13 @@ def register_sante(app, accounts, settings, Input, mutation, transport=None):
     def clear_notice(user=Depends(admin_mutation)):
         health.clear_notice()
         return {'notice': None}
+
+    # ---- « Signaler un problème » (CDC Messages d'erreur guidés, lot 4) ----
+    @app.post('/api/v1/reports', status_code=201)
+    def send_report(body: Report, actor=Depends(scoped('hub:append', True))):
+        return reports.send(actor, screen=body.screen, text=body.text, session_id=body.session_id,
+                            request_id=body.request_id, user_id=body.user_id)
+
+    @app.get('/api/v1/admin/health/reports')
+    def list_reports(user=Depends(admin)):
+        return reports.groups()

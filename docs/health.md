@@ -43,14 +43,23 @@ l'admin : seule sa session navigateur ouvre la page). Aucun outil MCP ni événe
 Dans les journaux, un clic sur un identifiant de requête filtre tous les services sur cette requête ; un clic sur une
 partie filtre sur la partie.
 
-## Signalements des joueurs (emplacement)
+## Signalements des joueurs (messages d'erreur guidés, lot 4)
 
-« Signaler un problème » est livré par le CDC « Messages d'erreur guidés ». La page admin a déjà sa section ; le
-contrat prévu pour la relier aux journaux :
+« Signaler un problème » (ME-8 à ME-10) : un lien en pied de chaque page du hub, et un bouton sur chaque écran de la
+table (joueur, MJ, console de l'hôte). Le joueur écrit une phrase s'il le veut ; l'écran envoie la partie ouverte et
+l'identifiant de sa dernière requête en échec. Il lit « Merci, c'est transmis. » : aucune réponse automatique n'est promise.
 
-- le joueur envoie `POST /api/v1/reports` `{text (≤ 1 000), session_id?, request_id?}` ; le hub ajoute l'auteur et
-  l'heure, et ne garde que du texte (aucune capture, aucun contenu privé) ;
-- la page admin lit `GET /api/v1/admin/health/reports` : `{items: [{id, at, user_id, username, session_id,
-  request_id, text}]}` ;
-- chaque signalement ouvre les journaux avec `request_id` s'il est connu, sinon `session_id` (ou `user`) et la fenêtre
-  `since = at − 2 min`, `until = at + 2 min`.
+| Route | Rôle |
+|---|---|
+| `POST /api/v1/reports` | `{screen: player\|host\|gm\|hub, text? (≤ 1 000), session_id?, request_id?}` (cookie + CSRF, ou jeton `hub:append`) ; le hub ajoute le compte et l'heure ; 201 `{id, at}` |
+| `GET /api/v1/admin/health/reports` | admin seul (mêmes règles que la page) : `{groups: [{session_id, minute, count, items: [{id, at, user_id, username, session_id, screen, request_id, text, logs}]}]}` |
+
+- La table signale pour le joueur qu'elle a authentifié : jeton de service `service/table` (`hub:append`, déjà accordé),
+  avec `user_id` et `session_id` obligatoires ; le joueur doit être membre actif de la partie (sinon 404). Aucun autre
+  service ne signale (403). Un compte ne signale que pour lui-même (`user_id` refusé, 422).
+- Rien d'autre que du texte : ni capture, ni contexte de la partie, ni clé. Une clé ou un mot de passe collé dans la
+  phrase est masqué (`[redacted]`) avant d'être gardé. Aucun outil MCP ni événement ne lit les signalements.
+- Signalements en masse : 5 par compte et par minute au plus (429 `rate_limited`) ; la page admin les regroupe par
+  partie et par minute (200 derniers). Ils sont gardés 30 jours.
+- `logs` est le filtre des journaux du moment : `{request_id}` s'il est connu, sinon `{session_id}` (ou `{user}`) avec
+  `since = at − 2 min` et `until = at + 2 min`. « Journaux du moment » l'applique à la section Journaux.

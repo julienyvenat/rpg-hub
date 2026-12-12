@@ -28,6 +28,9 @@ def register_games(app, accounts, settings, Input, platform=None):
     app.state.games, app.state.platform = games, platform
     demo = Demo(accounts, games, platform)
 
+    class Substitute(Input):
+        user_id: str | None = Field(pattern=r'^user/[0-9a-f-]{36}$')
+
     class Scenario(Input):
         id: str = Field(pattern=SCENARIO, max_length=160)
         name: str = Field(min_length=1, max_length=200)
@@ -148,6 +151,12 @@ def register_games(app, accounts, settings, Input, platform=None):
     def configure_ai(ident: UUID, body: AiConfig, request: Request, actor=Depends(scoped('hub:state', True))):
         games.configure_ai(actor, session_ref(ident), mode=body.mode, model=body.model, provider_id=body.provider_id,
                            fallback=[item.model_dump() for item in body.fallback])
+        return links(games.lobby(actor, session_ref(ident)))
+
+    @app.put('/api/v1/games/{ident}/substitute')
+    def substitute(ident: UUID, body: Substitute, actor=Depends(scoped('hub:state', True))):
+        """Remplaçant de l'hôte (messages d'erreur guidés, ME-15) : reçoit ses boutons quand il se déconnecte."""
+        games.set_substitute(actor, session_ref(ident), body.user_id)
         return links(games.lobby(actor, session_ref(ident)))
 
     @app.get('/api/v1/games/{ident}/qr.svg', include_in_schema=False)
