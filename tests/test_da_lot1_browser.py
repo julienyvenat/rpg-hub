@@ -72,7 +72,7 @@ class Platform:
 
     def prepare(self, user, session_id, lang, rid, settings=None):
         self.table = {'status': 'ready', 'table_ready': True, 'ai_gm': 'waiting_start', 'error_code': None,
-                      'tv_code': 'K7M9PQ', 'tv_url': 'https://table.jdr.yvenat.eu/tv', 'roster': []}
+                      'tv_url': 'https://table.jdr.yvenat.eu/tv', 'roster': []}
         return self.table
 
     def preparation(self, user, session_id, rid):
@@ -89,8 +89,17 @@ class Platform:
     def characters(self, user, rid):
         return []
 
-    def create_pregen(self, user, campaign, archetype, rid):
+    def create_pregen(self, user, campaign, archetype, rid, mode='rules'):
         return 'characters:character/00000000-0000-4000-8000-0000000000' + str(abs(hash(user)) % 90 + 10)
+
+    def sheet_mode(self, campaign, rid):
+        return 'rules'
+
+    def scenario(self, user, campaign, scenario_ref, rid, lang='fr'):
+        return {'data': {}}  # sans prêts-à-jouer joints : la liste fixe du hub (R-5)
+
+    def tvs(self, user, session_id, rid):
+        return []
 
 
 def free_port():

@@ -49,7 +49,7 @@ class FakePlatform:
             raise AccountError(self.fail_table, 503)
         self.table = {'status': 'ready' if self.running else 'pending', 'table_ready': True,
                       'ai_gm': 'connected' if self.running else 'waiting_start', 'error_code': None,
-                      'tv_code': 'K7M9PQ', 'tv_url': 'https://table.test/tv', 'roster': []}
+                      'tv_url': 'https://table.test/tv', 'roster': []}
         return self.table
 
     def preparation(self, user, session_id, rid):
@@ -72,7 +72,16 @@ class FakePlatform:
         self.calls.append(('attach', sheet['id'], campaign_id))
         sheet['campaign_ref'] = campaign_id
 
-    def create_pregen(self, user, campaign, archetype, rid):
+    def tvs(self, user, session_id, rid):
+        return []
+
+    def scenario(self, user, campaign, ref, rid, lang='fr'):
+        return {'id': ref.removeprefix('codex:'), 'data': {}}
+
+    def sheet_mode(self, campaign, rid):
+        return 'rules'
+
+    def create_pregen(self, user, campaign, archetype, rid, mode='rules'):
         self.calls.append(('pregen', user, archetype['name']))
         return 'characters:character/00000000-0000-4000-8000-00000000000' + str(len(self.calls) % 10)
 
@@ -117,7 +126,7 @@ def test_launch_creates_everything_and_prepares_the_table(hub):
         assert game['state'] == 'open' and game['gm_type'] == 'ai' and game['name'] == 'Les Brumes'
         assert game['scenario'] == {'id': 'codex:scenario/brumes', 'name': 'Les Brumes'}
         assert game['join_url'].startswith(ORIGIN + '/join/') and 'join_token' not in game
-        assert game['table'] == platform.table and game['table']['tv_code'] == 'K7M9PQ'
+        assert game['table'] == platform.table and game['tvs'] == [] and game['tvs_unavailable'] is False
         assert game['players'] == [] and game['can_start'] is False and game['table_url'] is None
         assert [c[0] for c in platform.calls] == ['grant', 'bind', 'prepare']
         session_id = game['session_id']
@@ -155,7 +164,8 @@ def test_player_joins_picks_a_pregen_and_host_starts(hub):
         seat = player.get(f'/api/v1/games/{ident}/seat').json()
         assert seat['status'] == 'joining' and {p['id'] for p in seat['pregens']} >= {'guerriere-naine'}
         # PRS-10 (lot 6) : création guidée ou en une phrase, dans la campagne, avec retour sur cette place.
-        back = urlencode({'campaign_ref': game['campaign_id'], 'return_to': f'/games/{ident}/seat'})
+        back = urlencode({'campaign_ref': game['campaign_id'], 'universe_ref': game['universe_ref'],
+                          'edition_id': 'dnd5e-srd-5.2.1', 'return_to': f'/games/{ident}/seat'})
         assert seat['describe_url'] == platform.origins['characters'] + '/characters/describe?' + back
         assert seat['create_url'] == platform.origins['characters'] + '/characters/new?' + back
         lobby = host.get('/api/v1/games/' + ident).json()
@@ -208,7 +218,8 @@ def test_existing_character_is_attached_and_absent_after_presence_expiry(hub):
             'other': {'id': 'character/other', 'name': 'Ailleurs', 'owner_sub': alice, 'version': 1,
                       'edition_id': 'dnd5e-srd-5.2.1', 'universe_ref': 'codex:universe/autre', 'campaign_ref': 'campaign/x'}}
         seat = player.get(f'/api/v1/games/{ident}/seat').json()
-        assert seat['characters'] == [{'ref': 'characters:character/' + sheet_id, 'name': 'Kael', 'in_campaign': False}]
+        assert seat['characters'] == [{'ref': 'characters:character/' + sheet_id, 'name': 'Kael', 'in_campaign': False,
+                                      'continuation': False}]
         result = player.put(f'/api/v1/games/{ident}/seat', headers=ph,
                             json={'character_ref': 'characters:character/' + sheet_id})
         assert result.status_code == 200 and result.json()['status'] == 'ready' and result.json()['private_audio'] is False
@@ -234,7 +245,7 @@ def test_table_failure_is_shown_and_retry_only_redoes_what_is_missing(hub):
         platform.fail_table = None
         retried = client.post(f'/api/v1/games/{ident}/prepare', headers=h)
         assert retried.status_code == 200 and retried.json()['table']['status'] == 'pending'
-        assert retried.json()['table']['tv_code'] == 'K7M9PQ'
+        assert retried.json()['table']['tv_url'] == 'https://table.test/tv'
         assert [c[0] for c in platform.calls].count('bind') == 2  # rejoué : idempotent côté codex
         intruder = TestClient(app, base_url=ORIGIN)
         ih = login(intruder, 'intrus')

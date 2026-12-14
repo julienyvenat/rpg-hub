@@ -1,8 +1,9 @@
-"""« Lancer une partie » (P-1 à P-4) et « Rejoindre » (R-1).
+"""« Lancer une partie » (P-1 à P-5) et « Rejoindre » (R-1 à R-5).
 
 Une partie = une campagne + une session + un salon. Le hub crée tout lui-même (P-2) puis orchestre la table par son
-point unique « prépare-toi » (OT-1) : à la création (salle et code TV, avant le démarrage), au démarrage et sur
-« Réessayer ». Chaque étape est idempotente et peut donc être rejouée sans effet de bord.
+point unique « prépare-toi » (OT-1) : à la création (salle, avant le démarrage), au démarrage et sur « Réessayer ».
+Chaque étape est idempotente et peut donc être rejouée sans effet de bord. La télé affiche son code et l'hôte la
+rattache depuis le salon (P-5) ; le hub ne fait que relayer, avec le jeton de l'hôte, l'appariement tenu par la table.
 """
 from datetime import datetime, timedelta
 import hashlib
@@ -62,10 +63,28 @@ def player_status(member, participant, current):
     return 'absent'
 
 
-def creation_urls(characters, campaign_id, session_id):
-    """rpg-characters préremplit la campagne et revient sur /games/<uuid>/seat?character=<ref> après la création."""
-    back = urlencode({'campaign_ref': campaign_id, 'return_to': '/games/' + session_id.split('/')[-1] + '/seat'})
+def compatible(sheets, actor, campaign, hide_continued=True):
+    """« Existant compatible » : fiche du joueur, non archivée, même édition, univers libre ou celui de la campagne ;
+    liée à une autre campagne ou détachée d'une autre, elle continuera dans celle-ci (suite, voir `seat`). Une fiche
+    déjà continuée ici n'est plus proposée : sa suite l'est."""
+    sheets = [c for c in sheets if isinstance(c, dict) and isinstance(c.get('id'), str)
+              and c.get('owner_sub') == actor['sub'] and c.get('edition_id') == campaign.edition_id
+              and c.get('universe_ref') in (None, campaign.universe_ref)
+              and not c.get('archived_at') and not c.get('archived')]
+    continued = {c.get('continued_from') for c in sheets if c.get('campaign_ref') == campaign.id} if hide_continued else set()
+    return [c for c in sheets if 'characters:' + c['id'] not in continued]
+
+
+def creation_urls(characters, campaign, session_id):
+    """rpg-characters préremplit la campagne (univers et édition : fiche texte seul hors règles, R-4), passe par l'étape
+    portrait (R-3) et revient sur /games/<uuid>/seat?character=<ref> après la création (PRS-10)."""
+    back = urlencode({'campaign_ref': campaign.id, 'universe_ref': campaign.universe_ref, 'edition_id': campaign.edition_id,
+                      'return_to': seat_path(session_id)})
     return {'create_url': characters + '/characters/new?' + back, 'describe_url': characters + '/characters/describe?' + back}
+
+
+def seat_path(session_id):
+    return '/games/' + session_id.split('/')[-1] + '/seat'
 
 
 class Games:
@@ -95,7 +114,7 @@ class Games:
                 # est demandé comme pour tout membre désigné (FIP-12).
                 self.providers.configure(db, actor, db.get(Campaign, campaign.id), mode=ai['mode'], model=ai.get('model'))
             db.commit()
-        # Salle et code TV dès le salon ; un échec ici est affiché, l'hôte réessaie.
+        # Salle et adresse de la télé dès le salon ; un échec ici est affiché, l'hôte réessaie.
         self.prepare(actor, game.id, request_id)
         return game.id
 
@@ -119,8 +138,8 @@ class Games:
                                         campaign.universe_version or 'base')
             step = 'table'
             table = self.platform.prepare(actor['sub'], session_id, lobby.lang, request_id, settings=lobby.settings)
-            result = {key: table.get(key) for key in ('status', 'table_ready', 'ai_gm', 'error_code', 'tv_code',
-                                                       'tv_url', 'roster')}
+            result = {key: table.get(key) for key in ('status', 'table_ready', 'ai_gm', 'error_code', 'tv_url',
+                                                       'roster')}
         except AccountError as error:
             result = {**(lobby.table or {}), 'status': 'failed', 'step': step,
                       'error_code': error.code if error.code != 'dependency_refused' else 'refused'}
@@ -148,7 +167,7 @@ class Games:
         except AccountError:
             return
         self.save_table(session_id, {key: table.get(key) for key in ('status', 'table_ready', 'ai_gm', 'error_code',
-                                                                      'tv_code', 'tv_url', 'roster')})
+                                                                      'tv_url', 'roster')})
 
     def start(self, actor, session_id, request_id):
         """« Démarrer la partie » : dès qu'un joueur est prêt (P-4), session en cours puis « prépare-toi » (OT-1)."""
@@ -285,6 +304,38 @@ class Games:
                     # Barre de progression de l'assistant de l'hôte (parcours, PRS-5).
                     'progress': game_progress(players, lobby.expected_players, ai, can_start)}
 
+    def hosted(self, actor):
+        """Les parties pas encore finies que l'on anime encore (page `/tv/:code` du QR de la télé)."""
+        with Session(self.accounts.engine) as db:
+            rows = db.exec(select(GameLobby, GameSession).join(GameSession, GameSession.id == GameLobby.session_id)
+                           .join(Membership, (Membership.campaign_id == GameLobby.campaign_id)
+                                 & (Membership.user_id == GameLobby.host_id))
+                           .where(GameLobby.host_id == actor['sub'], GameSession.state.in_(('open', 'running')),
+                                  Membership.active == True, Membership.role == 'gm')
+                           .order_by(GameLobby.created_at.desc())).all()
+            return [{'session_id': game.id, 'name': game.names.get(lobby.lang) or game.names.get('en') or
+                     game.names.get('fr'), 'state': game.state} for lobby, game in rows]
+
+    # ---- télé (P-5) ----
+    def tvs(self, actor, session_id, request_id):
+        with Session(self.accounts.engine) as db:
+            self.host(db, actor, session_id)
+        try:
+            return {'tvs': self.platform.tvs(actor['sub'], session_id, request_id), 'tvs_unavailable': False}
+        except AccountError:
+            return {'tvs': [], 'tvs_unavailable': True}
+
+    def tv(self, actor, session_id, request_id, *, code=None, tv_id=None):
+        """Rattacher (`code`) ou détacher (`tv_id`) une télé : l'hôte seulement, partie pas finie."""
+        with Session(self.accounts.engine) as db:
+            game, _, _ = self.host(db, actor, session_id)
+            if game.state == 'closed':
+                raise AccountError('invalid_transition', 409)
+        if code is not None:
+            self.platform.tv_pair(actor['sub'], session_id, code, request_id)
+        else:
+            self.platform.tv_detach(actor['sub'], session_id, tv_id, request_id)
+
     # ---- joueur ----
     def join(self, actor, token):
         """Le lien du salon fait du compte connecté un joueur de la partie (retardataires compris, P-4)."""
@@ -323,6 +374,18 @@ class Games:
             participant = db.get(SessionParticipant, (session_id, actor['sub']))
             return game, campaign, lobby, seat, member, player_status(member, participant, now())
 
+    def pregens(self, campaign, lobby, mode, request_id):
+        """R-5 : les prêts-à-jouer du scénario (lu avec le jeton de l'hôte), sinon la liste fixe."""
+        from .pregens import fallback, from_scenario, usable
+        values = {}
+        if lobby.scenario_ref:
+            try:
+                values = usable(from_scenario(self.platform.scenario(lobby.host_id, campaign, lobby.scenario_ref,
+                                                                     request_id, lobby.lang)), mode)
+            except AccountError:
+                values = {}
+        return values or usable(fallback(), mode)
+
     def player_view(self, actor, session_id, request_id):
         from .pregens import catalogue
         game, campaign, lobby, seat, member, status = self.seat_context(actor, session_id)
@@ -331,45 +394,64 @@ class Games:
             progress = game_progress(self.players(db, campaign, lobby), lobby.expected_players, ai, False)
             provider = self.providers.public_view(db, game, campaign) if self.providers is not None else None
         try:
-            owned = [c for c in self.platform.characters(actor['sub'], request_id)
-                     if c.get('owner_sub') == actor['sub'] and c.get('edition_id') == campaign.edition_id
-                     and c.get('universe_ref') in (None, campaign.universe_ref)
-                     and c.get('campaign_ref') in (None, campaign.id)]
             characters = [{'ref': 'characters:' + c['id'], 'name': c.get('name'),
-                           'in_campaign': c.get('campaign_ref') == campaign.id} for c in owned]
+                           'in_campaign': c.get('campaign_ref') == campaign.id,
+                           'continuation': c.get('campaign_ref') not in (None, campaign.id)}
+                          for c in compatible(self.platform.characters(actor['sub'], request_id), actor, campaign)]
             unavailable = False
         except AccountError:
             characters, unavailable = [], True
+        try:
+            mode = self.platform.sheet_mode(campaign, request_id)
+        except AccountError:
+            mode = 'rules'
         return {'session_id': game.id, 'campaign_id': campaign.id, 'name': game.names.get(lobby.lang) or game.names.get('en') or game.names.get('fr'),
                 'state': game.state, 'gm_type': campaign.gm_type, 'universe_ref': campaign.universe_ref,
                 'scenario': {'id': lobby.scenario_ref, 'name': lobby.scenario_name} if lobby.scenario_ref else None,
                 'status': status, 'character_ref': member.character_ref, 'private_audio': seat.private_audio,
-                'characters': characters, 'characters_unavailable': unavailable, 'pregens': catalogue(),
+                'characters': characters, 'characters_unavailable': unavailable, 'sheet_mode': mode,
+                'pregens': catalogue(self.pregens(campaign, lobby, mode, request_id)),
                 # PRS-5 : la part de chacun dans la barre de progression (le joueur n'a pas le pouvoir de lancer).
                 'progress': {key: progress[key] for key in ('accounts', 'characters', 'provider', 'all_ready')},
                 # FIP-21, FIP-22 : qui fait tourner le MJ IA et à qui partent les échanges, sans montant (FIP-23).
                 'ai_provider': provider,
                 # PRS-10 : création guidée ou en une phrase dans rpg-characters, qui revient sur cette place.
-                **creation_urls(self.platform.origins['characters'], campaign.id, game.id)}
+                **creation_urls(self.platform.origins['characters'], campaign, game.id)}
 
     def seat(self, actor, session_id, *, character_ref=None, pregen=None, private_audio=False, request_id):
-        """R-1 : un seul envoi — perso (existant compatible ou prêt-à-jouer) et audio privé (COM-5)."""
-        from .pregens import ARCHETYPES
+        """R-1 : un seul envoi — perso (existant compatible ou prêt-à-jouer) et audio privé (COM-5).
+
+        Fiche libre : rattachée à la campagne. Fiche d'une autre campagne (ou détachée d'une autre, rattachement refusé) :
+        rpg-characters en crée la suite ici et c'est la suite qui prend le siège. Pas de portrait pour une suite : le
+        portrait d'origine reste à la fiche source (rpg-media le lie à sa campagne), le joueur en génère un au besoin.
+        """
         game, campaign, lobby, seat, member, _ = self.seat_context(actor, session_id)
         if member.role != 'player':
             raise AccountError('forbidden', 403)
+        prompt = None
         if pregen is not None:
-            if pregen not in ARCHETYPES:
+            mode = self.platform.sheet_mode(campaign, request_id)
+            pregens = self.pregens(campaign, lobby, mode, request_id)
+            if pregen not in pregens:
                 raise AccountError('invalid_character', 422)
-            character_ref = self.platform.create_pregen(actor['sub'], campaign, ARCHETYPES[pregen], request_id)
+            character_ref = self.platform.create_pregen(actor['sub'], campaign, pregens[pregen], request_id, mode)
+            prompt = pregens[pregen].get('portrait_prompt')
         elif character_ref is None:
             raise AccountError('invalid_character', 422)
         elif member.character_ref != character_ref:
             sheet = self.platform.character(actor['sub'], character_ref, request_id)
-            if sheet.get('owner_sub') != actor['sub'] or sheet.get('edition_id') != campaign.edition_id:
+            if not compatible([sheet], actor, campaign, hide_continued=False):
                 raise AccountError('invalid_character', 422)
             if sheet.get('campaign_ref') is None:
-                self.platform.attach(actor['sub'], sheet, campaign.id, request_id)
+                try:
+                    self.platform.attach(actor['sub'], sheet, campaign.id, request_id)
+                except AccountError as error:
+                    # Détachée d'une autre campagne : rpg-characters refuse de la rattacher, on en ouvre la suite.
+                    if error.code != 'dependency_refused':
+                        raise
+                    character_ref = self.platform.continuation(actor['sub'], sheet, campaign.id, request_id)
+            elif sheet['campaign_ref'] != campaign.id:
+                character_ref = self.platform.continuation(actor['sub'], sheet, campaign.id, request_id)
         self.dependencies.character(character_ref, campaign, actor, request_id)
         self.campaigns.assign(actor, campaign.id, character_ref)
         self.sessions.presence(actor, session_id, character_ref)
@@ -379,4 +461,11 @@ class Games:
             row.private_audio = private_audio
             db.add(row)
             db.commit()
-        return self.player_view(actor, session_id, request_id)
+        view = self.player_view(actor, session_id, request_id)
+        # R-5 : un prêt-à-jouer avec consigne de portrait passe par l'étape portrait de rpg-characters (R-3), consigne
+        # préremplie ; le joueur lance la génération, l'image est associée à sa fiche, puis il revient sur ce siège.
+        view['portrait_step_url'] = (self.platform.origins['characters'] + '/characters/'
+                                     + character_ref.split('/')[-1] + '/portrait-step?' + urlencode(
+                                         {'lang': 'fr', 'prompt': prompt, 'return_to': seat_path(game.id)})
+                                     if prompt else None)
+        return view

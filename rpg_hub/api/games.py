@@ -1,4 +1,4 @@
-"""Routes « Lancer une partie » (P-1 à P-4, OT-1, OT-4) et « Rejoindre » (R-1)."""
+"""Routes « Lancer une partie » (P-1 à P-5, OT-1, OT-4) et « Rejoindre » (R-1 à R-5)."""
 import io
 import re
 from typing import Literal
@@ -69,8 +69,11 @@ def register_games(app, accounts, settings, Input, platform=None):
 
     class Seat(Input):
         character_ref: str | None = Field(default=None, pattern=CHARACTER_PATTERN, max_length=128)
-        pregen: str | None = Field(default=None, pattern=r'^[a-z-]{1,40}$')
+        pregen: str | None = Field(default=None, pattern=r'^[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=100)
         private_audio: StrictBool = False
+
+    class Tv(Input):
+        code: str = Field(min_length=1, max_length=16)
 
     def session_ref(ident):
         return 'session/' + str(ident)
@@ -84,6 +87,16 @@ def register_games(app, accounts, settings, Input, platform=None):
         return view
 
     app.state.game_links = links
+
+    def host_view(actor, session_id, request_id):
+        """Le salon de l'hôte, avec les télés rattachées (lues sur la table ; vide si elle ne répond pas)."""
+        view = links(games.lobby(actor, session_id))
+        return view | games.tvs(actor, session_id, request_id)
+
+    @app.get('/api/v1/games')
+    def hosted(role: Literal['host'], actor=Depends(scoped('hub:read'))):
+        """Les parties non finies que l'on anime (`role=host`), pour rattacher la télé du QR (P-5)."""
+        return {'items': games.hosted(actor)}
 
     @app.get('/api/v1/games/ai-models')
     def ai_models(actor=Depends(scoped('hub:read'))):
@@ -119,12 +132,12 @@ def register_games(app, accounts, settings, Input, platform=None):
             expected_players=body.expected_players, lang=body.lang, request_id=request.state.request_id,
             universe_version=body.universe_version, ai=body.ai.model_dump() if body.ai else None,
             settings={'return_delay_minutes': body.return_delay_minutes, 'assistance_all': body.player_assistance})
-        return links(games.lobby(actor, session_id))
+        return host_view(actor, session_id, request.state.request_id)
 
     @app.get('/api/v1/games/{ident}')
     def lobby(ident: UUID, request: Request, actor=Depends(scoped('hub:read'))):
         games.refresh(actor, session_ref(ident), request.state.request_id)
-        return links(games.lobby(actor, session_ref(ident)))
+        return host_view(actor, session_ref(ident), request.state.request_id)
 
     @app.get('/api/v1/games/{ident}/limits-check')
     def limits_check(ident: UUID, actor=Depends(scoped('hub:read'))):
@@ -139,25 +152,39 @@ def register_games(app, accounts, settings, Input, platform=None):
     @app.post('/api/v1/games/{ident}/start')
     def start(ident: UUID, request: Request, actor=Depends(scoped('hub:state', True))):
         games.start(actor, session_ref(ident), request.state.request_id)
-        return links(games.lobby(actor, session_ref(ident)))
+        return host_view(actor, session_ref(ident), request.state.request_id)
 
     @app.post('/api/v1/games/{ident}/prepare')
     def retry(ident: UUID, request: Request, actor=Depends(scoped('hub:state', True))):
         """« Réessayer » (OT-4) : rejoue la préparation, qui ne refait que ce qui manque."""
         games.prepare(actor, session_ref(ident), request.state.request_id)
-        return links(games.lobby(actor, session_ref(ident)))
+        return host_view(actor, session_ref(ident), request.state.request_id)
+
+    @app.post('/api/v1/games/{ident}/tv')
+    def pair_tv(ident: UUID, body: Tv, request: Request, actor=Depends(scoped('hub:state', True))):
+        """P-5 : rattacher la télé qui affiche ce code (casse, espaces et tirets indifférents, comme la table)."""
+        code = re.sub(r'[^A-Za-z0-9]', '', body.code).upper()
+        if not re.fullmatch(r'[A-Z0-9]{4}', code):
+            raise AccountError('tv_code_unknown', 422)
+        games.tv(actor, session_ref(ident), request.state.request_id, code=code)
+        return host_view(actor, session_ref(ident), request.state.request_id)
+
+    @app.delete('/api/v1/games/{ident}/tv/{tv_id}')
+    def detach_tv(ident: UUID, tv_id: UUID, request: Request, actor=Depends(scoped('hub:state', True))):
+        games.tv(actor, session_ref(ident), request.state.request_id, tv_id=str(tv_id))
+        return host_view(actor, session_ref(ident), request.state.request_id)
 
     @app.put('/api/v1/games/{ident}/ai')
     def configure_ai(ident: UUID, body: AiConfig, request: Request, actor=Depends(scoped('hub:state', True))):
         games.configure_ai(actor, session_ref(ident), mode=body.mode, model=body.model, provider_id=body.provider_id,
                            fallback=[item.model_dump() for item in body.fallback])
-        return links(games.lobby(actor, session_ref(ident)))
+        return host_view(actor, session_ref(ident), request.state.request_id)
 
     @app.put('/api/v1/games/{ident}/substitute')
-    def substitute(ident: UUID, body: Substitute, actor=Depends(scoped('hub:state', True))):
+    def substitute(ident: UUID, body: Substitute, request: Request, actor=Depends(scoped('hub:state', True))):
         """Remplaçant de l'hôte (messages d'erreur guidés, ME-15) : reçoit ses boutons quand il se déconnecte."""
         games.set_substitute(actor, session_ref(ident), body.user_id)
-        return links(games.lobby(actor, session_ref(ident)))
+        return host_view(actor, session_ref(ident), request.state.request_id)
 
     @app.get('/api/v1/games/{ident}/qr.svg', include_in_schema=False)
     def qr(ident: UUID, actor=Depends(scoped('hub:read'))):

@@ -8,3 +8,7 @@ it('resumes a game invitation link after login', () => {
   expect(ssoReturn('/join/abcdefghijklmnop_-12')).toBe('/join/abcdefghijklmnop_-12');
   for (const value of ['/join/short', '/join/abcdefghijklmnop?x=1', 'https://evil.test/join/abcdefghijklmnop', '/join/abcdefghijklmnop/../dashboard']) expect(ssoReturn(value)).toBeNull();
 });
+it('resumes the TV QR page after login', () => {
+  expect(ssoReturn('/tv/4F7K')).toBe('/tv/4F7K');
+  for (const value of ['/tv/4F7', '/tv/4F7K?x=1', '/tv/4F7K/../dashboard', 'https://evil.test/tv/4F7K']) expect(ssoReturn(value)).toBeNull();
+});

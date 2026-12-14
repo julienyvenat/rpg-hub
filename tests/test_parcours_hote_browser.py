@@ -46,7 +46,7 @@ class Platform(BasePlatform):
         super().__init__()
         self.numbers = count(1)
 
-    def create_pregen(self, user, campaign, archetype, rid):
+    def create_pregen(self, user, campaign, archetype, rid, mode='rules'):
         return 'characters:character/00000000-0000-4000-8000-%012d' % next(self.numbers)
 
 

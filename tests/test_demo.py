@@ -69,6 +69,15 @@ class FakePlatform:
     def characters(self, user, rid):
         return [s for s in self.sheets.values() if s['owner_sub'] == user]
 
+    def sheet_mode(self, campaign, rid):
+        return 'rules'
+
+    def scenario(self, user, campaign, scenario_ref, rid, lang='fr'):
+        return {'data': {}}  # sans prêts-à-jouer joints : la liste fixe du hub (R-5)
+
+    def tvs(self, user, session_id, rid):
+        return []
+
     def grant_services(self, campaign_id):
         self.calls.append(('grant', campaign_id))
 

@@ -112,3 +112,113 @@ test('adventure creation selects a named universe and derives its edition', asyn
   await expect(page.getByRole('heading',{name:'Aventure guidée'})).toBeVisible();
   await fit(page);
 });
+
+async function launchGame(page: Page, scenario: string) {
+  await page.goto('/play/new');
+  await page.getByRole('button', {name: /Monde de démonstration/}).click();
+  await page.getByRole('button', {name: new RegExp(scenario)}).click();
+  await page.getByRole('button', {name: /MJ IA/}).click();
+  await page.getByRole('button', {name: 'Démarrer la partie'}).click();
+  await expect(page.getByText("Salon de l'hôte")).toBeVisible({timeout: 20000});
+  return page.url();
+}
+
+test('host attaches the TV by its code at 390px, sees it and detaches it', async ({page}) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  await login(page, 'admin'); await launchGame(page, 'Crypte');
+  await expect(page.getByRole('link', {name: 'https://table.jdr.yvenat.eu/tv'})).toBeVisible();
+  await expect(page.getByText('Aucune télé rattachée.')).toBeVisible();
+  const code = page.getByLabel('Code affiché sur la télé');
+  await code.fill('ZZZZ'); await page.getByRole('button', {name: 'Connecter'}).click();
+  await expect(page.getByText('Code inconnu ou expiré : vérifiez le code affiché sur la télé.')).toBeVisible();
+  await code.fill('4f7k'); await page.getByRole('button', {name: 'Connecter'}).click();
+  await expect(page.getByText('Télé 1', {exact: true})).toBeVisible({timeout: 15000});
+  await expect(page.getByText(/pas encore vue/)).toBeVisible(); await fit(page);
+  const detach = page.getByRole('button', {name: 'Détacher'});
+  expect((await detach.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+  await detach.click();
+  await expect(page.getByText('Aucune télé rattachée.')).toBeVisible({timeout: 15000});
+  await expect(page.getByText('Télé 1', {exact: true})).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('the TV QR code leads the host, through the login, to attach it to a game', async ({browser}) => {
+  const context = await browser.newContext({viewport: {width: 390, height: 844}}); const page = await context.newPage();
+  await page.goto('/tv/q9tv');
+  await expect(page).toHaveURL(/\/login\?next=%2Ftv%2Fq9tv$/);
+  await page.getByLabel('Identifiant', {exact: true}).fill('admin');
+  await page.getByLabel('Mot de passe', {exact: true}).fill(password);
+  await page.getByRole('button', {name: 'Se connecter', exact: true}).click();
+  await expect(page.getByRole('heading', {name: 'Rattacher la télé'})).toBeVisible();
+  await expect(page.getByText('Télé · code Q9TV')).toBeVisible(); await fit(page);
+  const one = page.getByRole('button', {name: /^Rattacher la télé à « /});
+  if (await one.count()) await one.click();
+  else {await page.getByRole('radio').first().check(); await page.getByRole('button', {name: 'Rattacher la télé'}).click();}
+  await expect(page.getByText("Salon de l'hôte")).toBeVisible({timeout: 20000});
+  await expect(page).toHaveURL(/\/games\/[0-9a-f-]{36}$/);
+  await expect(page.getByText('Télé 1', {exact: true})).toBeVisible({timeout: 15000});
+  await context.close();
+});
+
+test('a player creates a character from « Rejoindre », comes back preselected, then joins another game with a scenario pregen', async ({browser}) => {
+  const host = await (await browser.newContext({viewport: {width: 390, height: 844}})).newPage();
+  const playerContext = await browser.newContext({viewport: {width: 390, height: 844}}); const player = await playerContext.newPage();
+  const errors: string[] = []; player.on('pageerror', error => errors.push(error.message));
+  await login(host, 'admin'); await login(player, 'alice');
+  async function join() {
+    await launchGame(host, 'Crypte');
+    await player.goto(await host.getByLabel("Lien d'invitation").inputValue());
+    await expect(player.getByText('Rejoindre la partie')).toBeVisible({timeout: 20000});
+    expect(player.url()).toMatch(/\/games\/[0-9a-f-]{36}\/seat$/);
+    await expect(player.getByText('Garde du phare, ne recule jamais.')).toBeVisible({timeout: 20000});
+    await expect(player.getByText(/Brunhild/)).toHaveCount(0); // le scénario a ses prêts-à-jouer : pas de liste fixe
+    return player.url();
+  }
+  const seatURL = await join();
+  // Création pas à pas ou en une phrase : rpg-characters reçoit la campagne et le chemin de retour (PRS-10).
+  const ways: [RegExp, string][] = [[/Créer un nouveau personnage pas à pas|Create a new character step by step/, '/characters/new'],
+    [/Décris ton personnage en une phrase|Describe your character in one sentence/, '/characters/describe']];
+  for (const [name, path] of ways) {
+    const link = player.getByRole('link', {name});
+    expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+    const url = new URL((await link.getAttribute('href'))!);
+    expect(url.origin + url.pathname).toBe('https://characters.jdr.yvenat.eu' + path);
+    expect(url.searchParams.get('return_to')).toBe(new URL(seatURL).pathname);
+    expect(url.searchParams.get('universe_ref')).toBe('codex:universe/demo');
+    expect(url.searchParams.get('edition_id')).toBe('dnd5e-srd-5.2.1');
+    expect(url.searchParams.get('campaign_ref')).toMatch(/^campaign\//);
+  }
+  // rpg-characters simulé : après création, retour sur return_to avec ?character=.
+  const lyra = 'characters:character/00000000-0000-4000-8000-0000000000af';
+  // Étape portrait d'un prêt-à-jouer (R-5) : consigne préremplie, retour sur le siège avec la fiche du joueur.
+  const prompts: string[] = [];
+  await playerContext.route('https://characters.jdr.yvenat.eu/**', route => {
+    const url = new URL(route.request().url()); const step = url.pathname.match(/^\/characters\/([0-9a-f-]{36})\/portrait-step$/);
+    if (step) prompts.push(url.searchParams.get('prompt')!);
+    return route.fulfill({status: 303, headers: {Location: new URL(seatURL).origin + url.searchParams.get('return_to')! + '?character='
+      + encodeURIComponent(step ? 'characters:character/' + step[1] : lyra)}});
+  });
+  for (const [name] of ways) {
+    await player.goto(seatURL); await expect(player.getByLabel(/^Kael/)).toBeVisible({timeout: 20000});
+    await expect(player.getByLabel(/^Lyra/)).not.toBeChecked();
+    await player.getByRole('link', {name}).click();
+    await expect(player).toHaveURL(seatURL + '?character=' + encodeURIComponent(lyra));
+    await expect(player.getByLabel(/^Lyra/)).toBeChecked({timeout: 20000});
+    await expect(player.getByLabel(/^Kael/)).not.toBeChecked();
+  }
+  await player.getByRole('button', {name: 'Je suis prêt'}).click();
+  await expect(player.getByText("Vous êtes prêt. La table s'ouvrira quand l'hôte démarrera la partie.")).toBeVisible({timeout: 20000});
+  await expect(player).toHaveURL(seatURL); await expect(player.getByLabel(/^Lyra/)).toBeChecked(); await fit(player);
+  await expect(host.getByText('Prêt', {exact: true})).toBeVisible({timeout: 15000});
+  // Une autre partie : le prêt-à-jouer du scénario, créé au nom d'Alice.
+  const pregenSeat = await join();
+  await player.getByLabel(/Prêt-à-jouer : Ysolde/).check();
+  await player.getByRole('button', {name: 'Je suis prêt'}).click();
+  await expect(player.getByText("Vous êtes prêt. La table s'ouvrira quand l'hôte démarrera la partie.")).toBeVisible({timeout: 20000});
+  await expect(player.getByLabel(/^Ysolde/)).toBeChecked(); await fit(player);
+  expect(prompts).toEqual(['Naine en armure, lanterne à la main']);
+  expect(player.url().startsWith(pregenSeat + '?character=characters%3Acharacter%2F')).toBe(true);
+  await expect(host.getByText(/^characters:character\//)).toBeVisible({timeout: 15000});
+  expect(errors).toEqual([]);
+  await playerContext.close();
+});
