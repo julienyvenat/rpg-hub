@@ -1,5 +1,7 @@
 # rpg-hub
 
+[![tests](https://github.com/julienyvenat/rpg-hub/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/julienyvenat/rpg-hub/actions/workflows/tests.yml)
+
 Comptes, identité/SSO, campagnes, sessions et journal : FastAPI/SQLModel,
 frontend React intégré, MCP HTTP `/mcp` et stdio.
 
