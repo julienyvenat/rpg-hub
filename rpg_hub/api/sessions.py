@@ -87,6 +87,10 @@ def register_sessions(app, accounts, settings, Input):
                 offset: int=Query(0,ge=0), actor=Depends(scoped('hub:read'))):
         return context_view(store.context(actor,'session/'+str(ident),limit,offset),lang,origin,limit,offset)
 
+    @app.get('/api/v1/sessions/{ident}/attendance')
+    def attendance(ident: UUID, actor=Depends(scoped('hub:read'))):
+        return store.attendance(actor,'session/'+str(ident))
+
     @app.put('/api/v1/sessions/{ident}/presence')
     def presence(ident: UUID,body: Presence,request: Request,actor=Depends(scoped('hub:state',True))):
         if actor['token_use'] != 'user':

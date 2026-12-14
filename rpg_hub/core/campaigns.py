@@ -22,6 +22,14 @@ class Campaign(SQLModel,table=True):
     # Point de départ de la version d'univers de la campagne (mémoire de campagne, MC-13) : 'base' ou la campagne
     # précédente du même univers dont elle reprend la version (mêmes joueurs). None : campagne d'avant les versions.
     universe_version: str|None = None
+    # Progression (CDC XP et montée de niveau, XP-1, XP-6, XP-9) : XP ou jalons, XP des absents, points de vie
+    # à la montée de niveau (moyenne ou lancer). Choisie à la création, modifiable entre deux séances.
+    progression_mode: str = 'xp'
+    absents_included: bool = True
+    hit_points_mode: str = 'average'
+
+
+PROGRESSION_DEFAULT={'mode':'xp','absents_included':True,'hit_points':'average'}
 
 
 class Membership(SQLModel,table=True):
@@ -87,7 +95,8 @@ class Campaigns:
                 statement=statement.where(Campaign.edition_id==edition_id)
             return session.exec(statement.order_by(Campaign.id)).all()
 
-    def create(self,actor,names,universe_ref,edition_id,gm_type,universe_version='base'):
+    def create(self,actor,names,universe_ref,edition_id,gm_type,universe_version='base',progression=None):
+        progression={**PROGRESSION_DEFAULT,**(progression or {})}
         if actor['token_use']!='user':
             raise AccountError('forbidden',403)
         with Session(self.accounts.engine) as session:
@@ -102,7 +111,8 @@ class Campaigns:
                         or source.universe_ref!=universe_ref or source.edition_id!=edition_id):
                     raise AccountError('invalid_universe_version',422)
             campaign=Campaign(owner_id=user.id,names=names,universe_ref=universe_ref,edition_id=edition_id,gm_type=gm_type,
-                              universe_version=universe_version)
+                              universe_version=universe_version,progression_mode=progression['mode'],
+                              absents_included=progression['absents_included'],hit_points_mode=progression['hit_points'])
             session.add(campaign);session.flush()
             session.add(Membership(campaign_id=campaign.id,user_id=user.id,role='gm'))
             session.commit();session.refresh(campaign)
@@ -136,6 +146,25 @@ class Campaigns:
             if campaign.version!=version:
                 raise AccountError('conflict',409)
             campaign.names=names;campaign.gm_type=gm_type;campaign.version+=1
+            session.add(campaign);session.commit();session.refresh(campaign)
+            return campaign
+
+    def set_progression(self,actor,campaign_id,progression,version):
+        """Réglage de progression par l'hôte ou un MJ humain, entre deux séances (XP-1) : refusé (409) tant qu'une
+        séance de la campagne est ouverte ou en cours, même règle que le verrou de fiche d'`assign`."""
+        with Session(self.accounts.engine) as session:
+            self.accounts.transaction(session)
+            campaign,_=self.member(session,actor,campaign_id,gm=True)
+            if actor['token_use']!='user':
+                raise AccountError('forbidden',403)
+            if campaign.version!=version:
+                raise AccountError('conflict',409)
+            from .sessions import GameSession
+            if session.exec(select(GameSession.id).where(GameSession.campaign_id==campaign_id,
+                                                         GameSession.state.in_(['open','running']))).first() is not None:
+                raise AccountError('session_in_progress',409)
+            campaign.progression_mode=progression['mode'];campaign.absents_included=progression['absents_included']
+            campaign.hit_points_mode=progression['hit_points'];campaign.version+=1
             session.add(campaign);session.commit();session.refresh(campaign)
             return campaign
 

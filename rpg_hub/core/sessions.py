@@ -135,6 +135,16 @@ class Sessions:
             db.refresh(participant)
             return participant
 
+    def attendance(self, actor, ident):
+        """Fiches présentes au moins une fois à la séance (XP-6 : les absents sont les autres fiches de la
+        campagne). MJ humain ou service alloué ; les lignes de présence restent après la clôture."""
+        with Session(self.accounts.engine) as db:
+            game, campaign, _ = self.member(db, actor, ident, gm=True)
+            refs = db.exec(select(SessionParticipant.character_ref).where(
+                SessionParticipant.session_id == ident, SessionParticipant.character_ref != None)).all()
+            return {'session_ref': game.id, 'campaign_ref': campaign.id, 'state': game.state,
+                    'character_refs': sorted(set(refs))}
+
     def context(self, actor, ident, limit=50, offset=0):
         with Session(self.accounts.engine) as db:
             game, campaign, role = self.member(db, actor, ident)
