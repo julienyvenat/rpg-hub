@@ -4,6 +4,7 @@ Le parcours complet face aux vrais services (codex, characters, table, gm-agents
 rpg-platform ; ici on vérifie les règles du hub : étapes, salon, statuts, démarrage, retardataires, erreurs.
 """
 from datetime import timedelta
+from urllib.parse import urlencode
 
 from fastapi.testclient import TestClient
 import pytest
@@ -41,8 +42,9 @@ class FakePlatform:
         self.calls.append(('bind', universe_ref, campaign_id))
         self.versions[campaign_id] = version_from
 
-    def prepare(self, user, session_id, lang, rid):
+    def prepare(self, user, session_id, lang, rid, settings=None):
         self.calls.append(('prepare', user, session_id))
+        self.settings = settings
         if self.fail_table:
             raise AccountError(self.fail_table, 503)
         self.table = {'status': 'ready' if self.running else 'pending', 'table_ready': True,
@@ -133,6 +135,17 @@ def test_launch_creates_everything_and_prepares_the_table(hub):
             assert row.state == 'open'
         qr = client.get(game['qr_url'])
         assert qr.status_code == 200 and qr.headers['content-type'] == 'image/svg+xml' and b'<svg' in qr.content
+        # Scénario de la partie dans le contexte de session : l'IA de mémoire en tire les lieux prévus (mémoire, lot 1).
+        context = client.get(f"/api/v1/sessions/{session_id.removeprefix('session/')}/context")
+        assert context.status_code == 200 and context.json()['scenario_ref'] == 'codex:scenario/brumes'
+        # Séance suivante de la même campagne (mémoire, lot 6) : elle reprend le scénario de la partie, pour les scènes
+        # de la table et les lieux prévus de l'IA de mémoire.
+        campaign = game['campaign_id'].removeprefix('campaign/')
+        later = client.post(f'/api/v1/campaigns/{campaign}/sessions', headers=h, json={
+            'names': {'fr': 'Séance 2', 'en': None}, 'scheduled_at': '2026-12-08T19:00:00+01:00'})
+        assert later.status_code == 201, later.text
+        context = client.get(f"/api/v1/sessions/{later.json()['id'].removeprefix('session/')}/context")
+        assert context.status_code == 200 and context.json()['scenario_ref'] == 'codex:scenario/brumes'
 
 
 def test_player_joins_picks_a_pregen_and_host_starts(hub):
@@ -150,6 +163,11 @@ def test_player_joins_picks_a_pregen_and_host_starts(hub):
         assert player.get('/api/v1/games/' + ident).status_code == 404  # salon réservé à l'hôte
         seat = player.get(f'/api/v1/games/{ident}/seat').json()
         assert seat['status'] == 'joining' and {p['id'] for p in seat['pregens']} >= {'guerriere-naine'}
+        # PRS-10 (lot 6) : création guidée ou en une phrase, dans la campagne, avec retour sur cette place.
+        back = urlencode({'campaign_ref': game['campaign_id'], 'universe_ref': game['universe_ref'],
+                          'edition_id': 'dnd5e-srd-5.2.1', 'return_to': f'/games/{ident}/seat'})
+        assert seat['describe_url'] == platform.origins['characters'] + '/characters/describe?' + back
+        assert seat['create_url'] == platform.origins['characters'] + '/characters/new?' + back
         lobby = host.get('/api/v1/games/' + ident).json()
         assert [(p['username'], p['status']) for p in lobby['players']] == [('alice', 'joining')]
         assert host.post(f'/api/v1/games/{ident}/start', headers=hh).status_code == 409  # P-4 : personne de prêt
@@ -322,3 +340,34 @@ def test_new_game_starts_from_the_base_or_from_a_previous_campaign_version(hub):
         platform.versions.clear()
         assert host.post('/api/v1/games/' + first['session_id'].removeprefix('session/') + '/prepare', headers=hh).status_code == 200
         assert platform.versions == {first_campaign: 'base'}
+
+
+def test_launch_settings_reach_the_table_and_the_lobby(hub):
+    """H-7 : délai de retour au scénario et aide du joueur, choisis au lancement, transmis à « prépare-toi »."""
+    app, platform = hub
+    with TestClient(app, base_url=ORIGIN) as client:
+        h = login(client, 'hote')
+        game = launch(client, h)
+        assert platform.settings == {'return_delay_minutes': 15, 'assistance_all': True}
+        assert game['settings'] == {'return_delay_minutes': 15, 'assistance_all': True}
+        game = launch(client, h, return_delay_minutes=30, player_assistance=False)
+        assert platform.settings == {'return_delay_minutes': 30, 'assistance_all': False}
+        # « Réessayer » renvoie les mêmes réglages ; la table ne les applique qu'une fois.
+        ident = game['session_id'].removeprefix('session/')
+        assert client.post(f'/api/v1/games/{ident}/prepare', headers=h).status_code == 200
+        assert platform.settings == {'return_delay_minutes': 30, 'assistance_all': False}
+        for wrong in ({'return_delay_minutes': 2}, {'return_delay_minutes': 121}, {'return_delay_minutes': '15'},
+                      {'player_assistance': 'yes'}):
+            body = {'universe_ref': UNIVERSE, 'edition_id': 'dnd5e-srd-5.2.1'} | wrong
+            assert client.post('/api/v1/games', json=body, headers=h).status_code == 422
+
+
+def test_bind_universe_lets_the_table_improvise_in_the_campaign_version():
+    """Préparation du scénario, lot 6 (PS-13) : la table réintègre les improvisations du MJ, les autres services lisent."""
+    calls = []
+    platform = Platform.__new__(Platform)
+    platform.call = lambda service, method, path, user, rid, **kw: calls.append((service, method, path, kw.get('body')))
+    platform.bind_universe('user/hote', UNIVERSE, 'campaign/c1', 'rid', 'base')
+    assert calls[0] == ('codex', 'POST', '/api/v1/universes/phare/campaigns', {'campaign_ref': 'campaign/c1', 'version_from': 'base'})
+    grants = {body['service_sub']: body['operations'] for _, _, path, body in calls[1:] if path.endswith('/service-grants')}
+    assert grants == {'service/table': ['read', 'write'], 'service/gm-agents': ['read'], 'service/characters': ['read']}

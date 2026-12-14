@@ -4,16 +4,21 @@ export class ApiError extends Error {
     super(messages[status] ?? 'Une erreur est survenue. Réessayez.');
   }
 }
+/** Identifiant de la dernière requête en échec : « Signaler un problème » l'envoie pour relier les journaux (ME-9). */
+let failedRequestId: string | undefined;
+export const lastFailedRequestId = () => failedRequestId;
 export async function api<T>(path: string, options: RequestInit = {}, csrf?: string): Promise<T> {
   const headers = new Headers(options.headers);
-  headers.set('X-Request-ID', crypto.randomUUID());
+  const requestId = crypto.randomUUID();
+  headers.set('X-Request-ID', requestId);
   if (options.body) headers.set('Content-Type', 'application/json');
   if (csrf) headers.set('X-CSRF-Token', csrf);
   let response: Response;
   try { response = await fetch('/api/v1' + path, {...options, headers, credentials: 'same-origin'}); }
-  catch (error) { if ((error as Error).name === 'AbortError') throw error; throw new Error('Connexion au serveur impossible. Réessayez.'); }
+  catch (error) { if ((error as Error).name === 'AbortError') throw error; failedRequestId = requestId; throw new Error('Connexion au serveur impossible. Réessayez.'); }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
+    failedRequestId = typeof body.request_id === 'string' ? body.request_id : requestId;
     if (response.status === 401) window.dispatchEvent(new Event('hub:unauthorized'));
     const detailCodes = Array.isArray(body.error?.details) ? body.error.details.flatMap((detail: unknown) =>
       typeof detail === 'object' && detail !== null && 'code' in detail && typeof detail.code === 'string' ? [detail.code] : []) : [];

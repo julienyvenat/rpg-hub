@@ -49,7 +49,8 @@ def register_frontend(app, settings):
             raise AccountError('frontend_not_built', 503)
         return FileResponse(directory/'index.html', headers=headers)
 
-    for path in ('/', '/login', '/register', '/dashboard', '/play/new'):
+    for path in ('/', '/login', '/register', '/dashboard', '/play/new', '/prepare', '/profile/claude',
+                 '/profile/universes', '/profile/limits', '/comment-jouer', '/how-to-play'):
         app.add_api_route(path, index, methods=['GET'], include_in_schema=False)
 
     @app.get('/campaigns/{ident}', include_in_schema=False)

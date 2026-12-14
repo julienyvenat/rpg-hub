@@ -175,13 +175,15 @@ test('a player creates a character from « Rejoindre », comes back preselected,
     return player.url();
   }
   const seatURL = await join();
-  // « Pas à pas » et « Décris ton personnage » : rpg-characters reçoit la campagne et l'adresse de retour.
-  for (const [name, path] of [['Pas à pas', '/characters/new'], ['Décris ton personnage', '/characters/describe']]) {
-    const link = player.getByRole('link', {name, exact: true});
+  // Création pas à pas ou en une phrase : rpg-characters reçoit la campagne et le chemin de retour (PRS-10).
+  const ways: [RegExp, string][] = [[/Créer un nouveau personnage pas à pas|Create a new character step by step/, '/characters/new'],
+    [/Décris ton personnage en une phrase|Describe your character in one sentence/, '/characters/describe']];
+  for (const [name, path] of ways) {
+    const link = player.getByRole('link', {name});
     expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(40);
     const url = new URL((await link.getAttribute('href'))!);
     expect(url.origin + url.pathname).toBe('https://characters.jdr.yvenat.eu' + path);
-    expect(url.searchParams.get('return_to')).toBe(seatURL);
+    expect(url.searchParams.get('return_to')).toBe(new URL(seatURL).pathname);
     expect(url.searchParams.get('universe_ref')).toBe('codex:universe/demo');
     expect(url.searchParams.get('edition_id')).toBe('dnd5e-srd-5.2.1');
     expect(url.searchParams.get('campaign_ref')).toMatch(/^campaign\//);
@@ -193,13 +195,13 @@ test('a player creates a character from « Rejoindre », comes back preselected,
   await playerContext.route('https://characters.jdr.yvenat.eu/**', route => {
     const url = new URL(route.request().url()); const step = url.pathname.match(/^\/characters\/([0-9a-f-]{36})\/portrait-step$/);
     if (step) prompts.push(url.searchParams.get('prompt')!);
-    return route.fulfill({status: 303, headers: {Location: url.searchParams.get('return_to')! + '?character='
+    return route.fulfill({status: 303, headers: {Location: new URL(seatURL).origin + url.searchParams.get('return_to')! + '?character='
       + encodeURIComponent(step ? 'characters:character/' + step[1] : lyra)}});
   });
-  for (const name of ['Pas à pas', 'Décris ton personnage']) {
+  for (const [name] of ways) {
     await player.goto(seatURL); await expect(player.getByLabel(/^Kael/)).toBeVisible({timeout: 20000});
     await expect(player.getByLabel(/^Lyra/)).not.toBeChecked();
-    await player.getByRole('link', {name, exact: true}).click();
+    await player.getByRole('link', {name}).click();
     await expect(player).toHaveURL(seatURL + '?character=' + encodeURIComponent(lyra));
     await expect(player.getByLabel(/^Lyra/)).toBeChecked({timeout: 20000});
     await expect(player.getByLabel(/^Kael/)).not.toBeChecked();

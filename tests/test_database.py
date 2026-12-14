@@ -9,6 +9,14 @@ from rpg_hub.config import Settings
 from rpg_hub.core.accounts import User, database_engine
 from rpg_hub.migrations import TABLES, hub_metadata, upgrade_database
 
+HEAD = '0015'
+CLAUDE_TABLES = {'claudepreference', 'claudeclient', 'claudegrant', 'claudetoken', 'claudecode', 'claudeplayerhelp'}
+UNIVERSE_TABLES = {'universecocreator', 'universeinvitation'}
+PROVIDER_TABLES = {'providercredential', 'providerconsent', 'campaignaiconfig', 'providerlimit', 'provideruse',
+                   'provideralert'}
+ONBOARDING_TABLES = {'hostonboarding'}
+HEALTH_TABLES = {'healthnotice', 'playerreport'}
+
 
 def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(tmp_path):
     engine = database_engine('sqlite:///'+str(tmp_path/'hub.sqlite'))
@@ -17,9 +25,21 @@ def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(
         upgrade_database(engine)
         # 0004 (lot 3) : salon de partie et sièges, hors du socle adopté par --baseline-existing ; 0005 : version
         # d'univers des campagnes (mémoire de campagne, lot 4).
-        assert set(inspect(engine).get_table_names()) == TABLES | {'alembic_version', 'gamelobby', 'lobbyseat'}
+        # 0006 (« Claude comme MJ ») : option du membre, clients OAuth, connexions, jetons, codes, aide du joueur.
+        # 0007 (table v1.2) : réglages de la partie choisis au lancement (colonne settings du salon).
+        # 0008 : entrées de la mémoire de campagne (lot 0).
+        # 0009 (« Créer un univers par chat ») : co-créateurs des univers et invitations.
+        # 0010 (fournisseurs d'IA, lots 0 et 1) : clés des membres, accords, configuration du MJ IA de la partie.
+        # 0011 (fournisseurs d'IA, lot 2) : plafonds des membres, consommation de leurs clés, alertes à 80 %.
+        # 0012 (parcours jusqu'à la première séance, lot 3) : progression de l'assistant de l'hôte.
+        # 0013 (page santé, lot 3) : message manuel de l'admin.
+        # 0014 (garde-fous de table, lot 0) : limites privées des joueurs.
+        # 0015 (messages d'erreur guidés, lots 3 et 4) : remplaçant de l'hôte, signalements des joueurs.
+        assert set(inspect(engine).get_table_names()) == (TABLES | {'alembic_version', 'gamelobby', 'lobbyseat', 'memoryentry'}
+                                                          | CLAUDE_TABLES | UNIVERSE_TABLES | PROVIDER_TABLES
+                                                          | ONBOARDING_TABLES | HEALTH_TABLES | {'playerlimits'})
         with engine.connect() as db:
-            assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == '0005'
+            assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == HEAD
         assert 'universe_version' in {column['name'] for column in inspect(engine).get_columns('campaign')}
         app = create_app(Settings(tmp_path/'data', str(engine.url)))
         app.state.accounts.close()
@@ -74,7 +94,7 @@ def test_presence_migration_preserves_existing_code_and_clients(tmp_path):
 @pytest.mark.parametrize('lot3_first', [False, True])
 def test_both_published_0003_revisions_reach_the_same_head(tmp_path, lot3_first):
     """La prod NAS est en 0003 = all_campaigns ; une base qui a reçu le lot 3 avant la réconciliation est en
-    0003 = salon. Les deux rejoignent la tête (0005) avec le même schéma, sans perdre les clients machine ni les salons."""
+    0003 = salon. Les deux rejoignent la tête (HEAD) avec le même schéma, sans perdre les clients machine ni les salons."""
     from alembic import command
     from alembic.config import Config
     from rpg_hub import migrations
@@ -97,6 +117,6 @@ def test_both_published_0003_revisions_reach_the_same_head(tmp_path, lot3_first)
     assert 'all_campaigns' in columns
     assert {'gamelobby','lobbyseat'} <= set(inspect(engine).get_table_names())
     with engine.connect() as db:
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == '0005'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == HEAD
         assert db.execute(text("SELECT all_campaigns FROM serviceclient WHERE service='table'")).scalar() in (0, False)
     engine.dispose()

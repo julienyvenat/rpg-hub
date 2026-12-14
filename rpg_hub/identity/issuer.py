@@ -26,15 +26,22 @@ from rpg_hub.core.observability import LOGGER
 from .claims import validate_claims
 
 SCOPES = {
- 'rules': {'read','write'}, 'media': {'read','generate'}, 'characters': {'read','write','state','grant'},
- 'codex': {'read','write','reveal'}, 'gm-agents': {'read','write','run'},
+ 'rules': {'read','write'}, 'media': {'read','generate','prepare'}, 'characters': {'read','write','state','grant'},
+ 'codex': {'read','write','reveal','prepare'}, 'gm-agents': {'read','write','run','launch_check'},
  'hub': {'read','write','state','append','membership','admin'}, 'table': {'read','write','state'},
 }
 SERVICE_NAMES = frozenset(SCOPES)
+# Autorités d'opérateur de confiance, jamais émises à un humain ni à un client d'interface : codex:prepare (agent de
+# préparation du scénario de rpg-gm-agents, toute la file du Studio) et media:prepare (médias de cette préparation,
+# hors campagne : génération par rpg-gm-agents, lecture et remplacement par le Studio du codex) ne s'accordent qu'à un
+# compte de service. gm-agents:launch_check (garde-fous GF-6) n'est signé que par le hub lui-même, pour le contrôle des
+# limites du salon (verdict gardé par groupe) : un hôte qui l'appelait directement désignerait le dernier arrivé.
+SERVICE_ONLY = frozenset({'prepare', 'launch_check'})
 
 
 def human_scopes(service, requested, campaigns):
-    """The grant scope is issued only to current human campaign GMs."""
+    """The grant scope is issued only to current human campaign GMs; service-only scopes never."""
+    requested = [scope for scope in requested if scope.split(':', 1)[1] not in SERVICE_ONLY]
     if service == 'characters' and 'gm' not in campaigns.values():
         return [scope for scope in requested if scope != 'characters:grant']
     return list(requested)
@@ -99,6 +106,14 @@ class Issuer:
         self.accounts,self.settings = accounts,settings
         self.key_dir = settings.data_dir / 'identity-private'
         self.membership = membership or (lambda session, user: {})
+        # Univers co-créés (core.universes), ajoutés aux seuls jetons du codex : le codex revérifie le rôle courant.
+        self.universes = lambda session, user: {}
+
+    def codex_claims(self, session, user, audience):
+        if audience != 'rpg-codex':
+            return None
+        universes = self.universes(session, user)
+        return {'universes': universes} if universes else None
 
     def rotate(self):
         self.key_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -140,7 +155,7 @@ class Issuer:
         keys=session.exec(select(SigningKey).order_by(SigningKey.kid)).all()
         return {'keys':[k.public_jwk for k in keys if k.active or k.retired_at is not None and k.retired_at>time()-1200]}
 
-    def sign(self, session, *, subject, use, audience, scopes, roles, campaigns, presence=None):
+    def sign(self, session, *, subject, use, audience, scopes, roles, campaigns, presence=None, extra=None, ttl=None):
         keys=session.exec(select(SigningKey).where(SigningKey.active==True)).all()
         if len(keys)!=1:
             raise AccountError('issuer_unavailable',503)
@@ -157,9 +172,11 @@ class Issuer:
         timestamp=int(time())
         claims={'iss':self.settings.origin,'aud':audience,'sub':subject,'token_use':use,'scope':scopes,
                 'roles':roles,'campaigns':campaigns,'iat':timestamp,'nbf':timestamp,
-                'exp':timestamp+(900 if use=='user' else 300),'jti':str(uuid4())}
+                'exp':timestamp+min(ttl or 900, 900 if use=='user' else 300),'jti':str(uuid4())}
         if presence is not None:
             claims.update(presence)
+        if extra is not None:
+            claims.update(extra)
         validate_claims(claims)
         return {'access_token':jwt.encode(claims,key,algorithm='RS256',headers={'typ':'at+jwt','kid':record.kid}),
                 'token_type':'Bearer','expires_in':claims['exp']-timestamp}
@@ -185,7 +202,8 @@ class Issuer:
             scopes=human_scopes(service,
                 [service+':'+s for s in sorted(SCOPES[service]-{'admin','membership'})], campaigns)
             return self.sign(session,subject=user.id,use='user',audience=audience,scopes=scopes,
-                             roles=[user.global_role],campaigns=campaigns)
+                             roles=[user.global_role],campaigns=campaigns,
+                             extra=self.codex_claims(session,user,audience))
 
     def register_service(self, admin, cookie, service, grants, campaigns, global_membership=False, all_campaigns=False):
         return self.provision_service(service,grants,campaigns,global_membership,all_campaigns,via='admin',
@@ -300,7 +318,7 @@ class Issuer:
                     raise AccountError('invalid_redirect',422)
             record=UIClient(client_id=client_id,redirect_uri=redirect_uri,
                             audience='rpg-hub' if client_id=='table-presence' else 'rpg-'+client_id,
-                            scopes=['hub:state'] if client_id=='table-presence' else [client_id+':'+s for s in sorted(SCOPES[client_id])])
+                            scopes=['hub:state'] if client_id=='table-presence' else [client_id+':'+s for s in sorted(SCOPES[client_id]-SERVICE_ONLY)])
             session.merge(record);session.commit()
 
     def presence_binding(self, session, user, session_ref, browser_hash):
@@ -371,6 +389,7 @@ class Issuer:
             campaigns=self.membership(session,user)
             result=self.sign(session,subject=user.id,use='user',audience=client.audience,
                              scopes=human_scopes(client_id,client.scopes,campaigns),
-                             roles=[user.global_role],campaigns=campaigns,presence=presence)
+                             roles=[user.global_role],campaigns=campaigns,presence=presence,
+                             extra=self.codex_claims(session,user,client.audience))
             record.used=True;session.add(record);session.commit()
             return result

@@ -2,6 +2,7 @@
 from sqlmodel import Session
 
 from rpg_hub.core.accounts import AccountError, User, BrowserSession, now, utc
+from rpg_hub.core.observability import bind
 from .issuer import ServiceClient
 from .claims import InvalidIdentity, verify_token
 
@@ -29,6 +30,7 @@ class HubIdentity:
         except InvalidIdentity:
             raise AccountError('unauthorized', 401) from None
         self.current(actor)
+        bind(user_id=actor['sub'])
         if actor.get('purpose') is not None:
             if not allow_presence:
                 raise AccountError('forbidden',403)

@@ -148,20 +148,20 @@ avec leurs grants (voir plus bas pourquoi) :
 ```
 docker exec $HUB rpg-hub register-service-client table --secret-file /tmp/table.secret \
   --global-membership --all-campaigns \
-  --grants '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-media":["media:read"],"rpg-characters":["characters:read"],"rpg-codex":["codex:read"],"rpg-rules":["rules:read"],"rpg-gm-agents":["gm-agents:run"]}'
+  --grants '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-media":["media:read"],"rpg-characters":["characters:read"],"rpg-codex":["codex:read","codex:write"],"rpg-rules":["rules:read"],"rpg-gm-agents":["gm-agents:run"]}'
 (umask 077; docker exec $HUB cat /tmp/table.secret > /chemin/prive/table-hub.secret) && docker exec $HUB rm /tmp/table.secret
 sudo chown $TABLE_UID /chemin/prive/table-hub.secret   # le service lit son fichier (mode 600)
 
 docker exec $HUB rpg-hub register-service-client gm-agents --secret-file /tmp/gm-agents.secret \
   --global-membership --all-campaigns \
-  --grants '{"rpg-hub":["hub:read","hub:membership"],"rpg-rules":["rules:read","rules:write"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write"],"rpg-media":["media:read","media:generate"],"rpg-table":["table:read","table:state","table:write"]}'
+  --grants '{"rpg-hub":["hub:read","hub:membership","hub:append"],"rpg-rules":["rules:read","rules:write"],"rpg-characters":["characters:read","characters:state"],"rpg-codex":["codex:read","codex:write","codex:prepare"],"rpg-media":["media:read","media:generate","media:prepare"],"rpg-table":["table:read","table:state","table:write"]}'
 # puis copier le secret vers GM_AGENTS_HUB_SECRET (.env) et supprimer /tmp/gm-agents.secret
 
 docker exec $HUB rpg-hub register-service-client media --secret-file /tmp/media.secret \
   --global-membership --all-campaigns --grants '{"rpg-hub":["hub:membership"]}'
 
 docker exec $HUB rpg-hub register-service-client codex --secret-file /tmp/codex.secret \
-  --global-membership --all-campaigns --grants '{"rpg-hub":["hub:membership"]}'
+  --global-membership --all-campaigns --grants '{"rpg-hub":["hub:membership"],"rpg-media":["media:read","media:prepare"]}'
 
 docker exec $HUB rpg-hub register-service-client characters --secret-file /tmp/characters.secret \
   --global-membership --all-campaigns \
@@ -190,7 +190,8 @@ Grants retenus (déduits des demandes réelles de chaque service) :
   `membership`, `append` (membres, journal) ; `media/characters/codex/rules:read`
   (lectures de sources) ; `gm-agents:run` (relais d'actions).
 - **gm-agents** (`mcp_clients/registry.py`, `auth.py`, `table_bridge.py`, `table_dice.py`) :
-  hub `read`, `membership` ; `rules:read|write` (proposer des traductions, lot 7) ; `characters:read|state` ; `codex:read|write` ;
+  hub `read`, `membership`, `append` (mémoire de campagne : `record_memory`) ; `rules:read|write` (proposer des traductions, lot 7) ; `characters:read|state` ; `codex:read|write|prepare` (`prepare` : agent de préparation du scénario, file du
+  Studio de tous les univers ; scope réservé aux services, jamais émis à un humain ni à un client d'interface) ;
   `media:read|generate` ; `table:read|state|write`. `characters:grant` n'est pas demandé
   par le code : non accordé (principe du moindre privilège).
 - **media** (`core/membership.py`) : uniquement `hub:membership` (contrôle d'appartenance

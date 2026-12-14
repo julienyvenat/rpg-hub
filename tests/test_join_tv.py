@@ -120,12 +120,12 @@ def test_seat_links_to_character_creation_with_return_to(hub):
     app, fake, c = hub
     game, ident = launch(c['hote'])
     join(c['alice'], game)
-    create = c['alice'].get(f'/api/v1/games/{ident}/seat').json()['create']
-    for key, path in (('step_by_step_url', '/characters/new'), ('describe_url', '/characters/describe')):
-        url = urlsplit(create[key])
+    seat = c['alice'].get(f'/api/v1/games/{ident}/seat').json()
+    for key, path in (('create_url', '/characters/new'), ('describe_url', '/characters/describe')):
+        url = urlsplit(seat[key])
         assert url.scheme + '://' + url.netloc + url.path == 'https://characters.jdr.yvenat.eu' + path
         assert parse_qs(url.query) == {'campaign_ref': [game['campaign_id']], 'universe_ref': ['codex:universe/demo'],
-                                       'edition_id': [RULES_EDITION], 'return_to': [ORIGIN + f'/games/{ident}/seat']}
+                                       'edition_id': [RULES_EDITION], 'return_to': [f'/games/{ident}/seat']}
 
 
 def test_scenario_pregen_is_created_in_the_players_name_and_stays_theirs(hub):
@@ -153,7 +153,7 @@ def test_scenario_pregen_is_created_in_the_players_name_and_stays_theirs(hub):
     step = urlsplit(seated.json()['portrait_step_url'])
     assert step.path == '/characters/' + sheet['id'].split('/')[1] + '/portrait-step'
     assert parse_qs(step.query) == {'lang': ['fr'], 'prompt': ['Naine en armure, lanterne à la main'],
-                                    'return_to': parse_qs(urlsplit(seated.json()['create']['step_by_step_url']).query)['return_to']}
+                                    'return_to': parse_qs(urlsplit(seated.json()['create_url']).query)['return_to']}
     assert c['alice'].get(f'/api/v1/games/{ident}/seat').json().get('portrait_step_url') is None
     # Le scénario est lu dans la version d'univers de la campagne, avec le jeton de l'hôte (pas celui du joueur) ;
     # la fiche, elle, est créée avec celui du joueur.
@@ -242,7 +242,7 @@ def test_universe_without_rules_plays_with_text_sheets(hub):
     join(c['alice'], game)
     seat = c['alice'].get(f'/api/v1/games/{ident}/seat').json()
     assert seat['sheet_mode'] == 'text' and [p['id'] for p in seat['pregens']] == ['conteuse']
-    assert 'edition_id=' + TEXT_EDITION in seat['create']['step_by_step_url']
+    assert 'edition_id=' + TEXT_EDITION in seat['create_url']
     seated = c['alice'].put(f'/api/v1/games/{ident}/seat', json={'pregen': 'conteuse'})
     assert seated.status_code == 200, seated.text
     [sheet] = fake.sheets.values()

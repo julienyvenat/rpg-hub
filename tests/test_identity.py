@@ -267,3 +267,34 @@ def test_presence_claims_are_checked_on_top_of_rpg_kit(setup):
             validate_claims(claims|presence|bad)
     with pytest.raises(InvalidIdentity):
         validate_claims(claims|{'browser_ref':'a'*64})
+
+
+def test_codex_prepare_scope_is_service_only(setup):
+    """Préparation du scénario : codex:prepare ne va qu'au compte de service de l'agent, jamais à un humain ni au Studio."""
+    app, admin, cookie = setup
+    issuer = app.state.issuer
+    human = verify(app, issuer.user_token(cookie, 'rpg-codex')['access_token'], 'rpg-codex')
+    assert 'codex:write' in human['scope'] and 'codex:prepare' not in human['scope']
+    redirect = 'https://codex.test/auth/callback'
+    issuer.register_ui(admin.id, cookie, 'codex', redirect)
+    verifier = 'v' * 64
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
+    code = issuer.authorize(cookie, 'codex', redirect, challenge)
+    studio = verify(app, issuer.exchange(code, 'codex', redirect, verifier)['access_token'], 'rpg-codex')
+    assert 'codex:prepare' not in studio['scope']
+    secret = issuer.register_service(admin.id, cookie, 'gm-agents', {'rpg-codex': ['codex:read', 'codex:prepare']}, {})
+    machine = verify(app, issuer.service_token('gm-agents', secret, 'rpg-codex', ['codex:prepare'])['access_token'],
+                     'rpg-codex')
+    assert machine['token_use'] == 'service' and machine['scope'] == ['codex:prepare']
+
+
+def test_media_prepare_scope_is_service_only(setup):
+    """Médias de préparation (rpg-media, hors campagne) : media:prepare ne va qu'aux comptes de service."""
+    app, admin, cookie = setup
+    issuer = app.state.issuer
+    human = verify(app, issuer.user_token(cookie, 'rpg-media')['access_token'], 'rpg-media')
+    assert 'media:generate' in human['scope'] and 'media:prepare' not in human['scope']
+    secret = issuer.register_service(admin.id, cookie, 'codex', {'rpg-media': ['media:read', 'media:prepare']}, {})
+    machine = verify(app, issuer.service_token('codex', secret, 'rpg-media', ['media:read', 'media:prepare'])['access_token'],
+                     'rpg-media')
+    assert machine['token_use'] == 'service' and machine['scope'] == ['media:read', 'media:prepare']

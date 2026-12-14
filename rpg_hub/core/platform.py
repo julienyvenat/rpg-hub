@@ -18,8 +18,9 @@ from rpg_hub.identity.issuer import SCOPES, ServiceClient, human_scopes
 # Services de la plateforme qui reçoivent l'autorité « gm » sur chaque partie lancée depuis le hub (P-2) :
 # sans elle, le MJ IA, la table et les fiches ne pourraient pas lire la nouvelle campagne.
 PLATFORM_SERVICES = ('table', 'gm-agents', 'characters', 'codex', 'media')
-# Services du codex autorisés à lire l'univers pour la campagne (lecture seule).
-CODEX_READERS = ('service/table', 'service/gm-agents', 'service/characters')
+# Délégations du codex sur l'univers de la campagne. La table écrit aussi : ce que le MJ improvise depuis sa vue (PNJ, lieu,
+# scène) est réintégré dans la version de la campagne, marqué « improvisé », et l'usage du scénario y est suivi (PS-13, PS-15).
+CODEX_GRANTS = {'service/table': ['read', 'write'], 'service/gm-agents': ['read'], 'service/characters': ['read']}
 # Éditions dont rpg-characters sait calculer la fiche ; les autres univers jouent en fiche texte seule (R-4).
 MECHANICS_EDITIONS = tuple(e.strip() for e in os.environ.get('HUB_MECHANICS_EDITIONS', 'dnd5e-srd-5.2.1').split(',')
                            if e.strip())
@@ -63,7 +64,8 @@ class Platform:
             scopes = human_scopes(service, [service + ':' + s for s in sorted(SCOPES[service] - {'admin', 'membership'})],
                                   campaigns)
             return self.issuer.sign(session, subject=user.id, use='user', audience='rpg-' + service, scopes=scopes,
-                                    roles=[user.global_role], campaigns=campaigns)['access_token']
+                                    roles=[user.global_role], campaigns=campaigns,
+                                    extra=self.issuer.codex_claims(session, user, 'rpg-' + service))['access_token']
 
     def grant_services(self, campaign_id):
         """Donne aux clients machine de la plateforme l'autorité « gm » sur la campagne (idempotent)."""
@@ -78,8 +80,10 @@ class Platform:
             session.commit()
 
     # ---- transport ----
-    def call(self, service, method, path, user_id, request_id, *, body=None, params=None, anonymous=False, refuse=None):
-        """`refuse(status, raw)` traduit un refus amont précis (code TV inconnu…) avant le classement générique."""
+    def call(self, service, method, path, user_id, request_id, *, body=None, params=None, anonymous=False, accept=(),
+             refuse=None):
+        """`accept` : statuts d'erreur attendus, rendus comme `None` au lieu d'une erreur (fiche déjà là, univers absent).
+        `refuse(status, raw)` traduit un refus amont précis (code TV inconnu…) avant le classement générique."""
         headers = {'X-Request-ID': request_id, 'Accept': 'application/json'}
         if not anonymous:
             headers['Authorization'] = 'Bearer ' + self.token(user_id, service)
@@ -93,6 +97,8 @@ class Platform:
                         raw.extend(chunk)
                         if len(raw) > 1024 * 1024:
                             raise ValueError()
+                    if response.status_code in accept:
+                        return None
                     error = refuse(response.status_code, bytes(raw)) if refuse else None
                     if error is False:  # refus attendu et sans conséquence (déjà fait, absent…)
                         return {}
@@ -130,13 +136,13 @@ class Platform:
 
     def bind_universe(self, user_id, universe_ref, campaign_id, request_id, version_from='base'):
         """Rattache la campagne à l'univers, avec SA version de l'univers (MC-12, MC-13 : copiée de la base ou de la
-        version d'une campagne précédente), et autorise table, MJ IA et fiches à la lire (idempotent côté codex)."""
+        version d'une campagne précédente), et autorise table, MJ IA et fiches à la lire, la table à y improviser (idempotent côté codex)."""
         slug = universe_ref.split('/')[-1]
         self.call('codex', 'POST', f'/api/v1/universes/{slug}/campaigns', user_id, request_id,
                   body={'campaign_ref': campaign_id, 'version_from': version_from})
-        for service_sub in CODEX_READERS:
+        for service_sub, operations in CODEX_GRANTS.items():
             self.call('codex', 'POST', f'/api/v1/universes/{slug}/service-grants', user_id, request_id,
-                      body={'service_sub': service_sub, 'campaign_ref': campaign_id, 'operations': ['read']})
+                      body={'service_sub': service_sub, 'campaign_ref': campaign_id, 'operations': operations})
 
     def scenario(self, user_id, campaign, scenario_ref, request_id, lang='fr'):
         """Le scénario de la partie, dans la version d'univers de SA campagne (MC-12), lu avec le jeton de l'hôte."""
@@ -145,9 +151,10 @@ class Platform:
                          params={'lang': lang, 'campaign_ref': campaign.id})
 
     # ---- table ----
-    def prepare(self, user_id, session_id, lang, request_id):
+    def prepare(self, user_id, session_id, lang, request_id, settings=None):
+        body = {'lang': lang} | ({'settings': settings} if settings else {})
         return self.call('table', 'POST', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/prepare',
-                         user_id, request_id, body={'lang': lang})
+                         user_id, request_id, body=body)
 
     def preparation(self, user_id, session_id, request_id):
         return self.call('table', 'GET', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/prepare',
@@ -178,6 +185,33 @@ class Platform:
         """Détacher deux fois revient au même : une télé déjà partie (404) n'est pas une erreur."""
         self.call('table', 'DELETE', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/tv-pairings/' + tv_id,
                   user_id, request_id, refuse=lambda status, raw: False if status == 404 else None)
+
+    # ---- démo (CDC Parcours, lot 4) ----
+    def demo_package(self, user_id, request_id):
+        return self.call('codex', 'GET', '/api/v1/demo', user_id, request_id)
+
+    def seed_demo(self, user_id, slug, package, request_id):
+        """Univers de démo du MJ de la démo et ses fiches, depuis le paquet du codex (idempotent, comme `preprod seed`)."""
+        universe = 'universe/' + slug
+        if self.call('codex', 'GET', '/api/v1/universes/' + slug, user_id, request_id, accept=(404,)) is None:
+            self.call('codex', 'POST', '/api/v1/universes', user_id, request_id, body={
+                'id': universe, 'owner_sub': user_id, 'edition_id': package['universe']['edition_id'],
+                'name': package['universe']['name'], 'description': package['universe']['description']})
+        for entity in package['entities']:
+            self.call('codex', 'POST', f'/api/v1/universes/{slug}/entities', user_id, request_id, accept=(409,),
+                      body={'universe_id': universe, 'visibility': 'gm', 'data': {}, **entity})
+
+    def create_demo_pregen(self, user_id, campaign, character, request_id):
+        """Personnage prêt de la démo : fiche niveau 1 calculée par characters depuis le profil du paquet, initialisée."""
+        from uuid import uuid4
+        created = self.call('characters', 'POST', '/api/v1/characters/pregen', user_id, request_id, body={
+            'name': character['name'], 'universe_ref': campaign.universe_ref, 'campaign_ref': campaign.id,
+            'edition_id': campaign.edition_id, 'expected_version': 0, 'operation_id': str(uuid4()),
+            'build': character['build']})
+        self.call('characters', 'POST', '/api/v1/characters/' + created['id'].split('/')[-1] + '/state', user_id,
+                  request_id, body={'kind': 'initialize', 'expected_version': created['version'],
+                                    'operation_id': str(uuid4())})
+        return 'characters:' + created['id']
 
     # ---- characters ----
     def characters(self, user_id, request_id):

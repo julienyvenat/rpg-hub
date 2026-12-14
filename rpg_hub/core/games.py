@@ -5,15 +5,19 @@ point unique « prépare-toi » (OT-1) : à la création (salle, avant le démar
 Chaque étape est idempotente et peut donc être rejouée sans effet de bord. La télé affiche son code et l'hôte la
 rattache depuis le salon (P-5) ; le hub ne fait que relayer, avec le jeton de l'hôte, l'appariement tenu par la table.
 """
-from urllib.parse import urlencode
 from datetime import datetime, timedelta
+import hashlib
 import secrets
+from urllib.parse import urlencode
 
 from sqlalchemy import Column, JSON
 from sqlmodel import Field, Session, SQLModel, select
 
 from .accounts import AccountError, User, now, utc
 from .campaigns import Campaign, Membership
+from .limits import THEMES
+from .observability import bind
+from .onboarding import game_progress
 from .sessions import GameSession, SessionParticipant
 
 PRESENCE = timedelta(seconds=90)
@@ -31,7 +35,15 @@ class GameLobby(SQLModel, table=True):
     join_token: str = Field(unique=True, index=True)
     lang: str = 'fr'
     table: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    # Réglages choisis au lancement (H-7) : délai de retour au scénario (PS-17), aide du joueur pour tous (CM-24).
+    # Transmis à la table par « prépare-toi » ; la table les applique une fois, puis l'hôte les modifie dans sa console.
+    settings: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    # Garde-fous (GF-6) : dernier verdict du contrôle des limites et empreinte du groupe contrôlé (voir run_limits_check).
+    limits_check: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     created_at: datetime
+    # Remplaçant de l'hôte (messages d'erreur guidés, ME-15) : un joueur de la partie, désigné à l'avance par l'hôte.
+    # Sans lui, la table donne les boutons de l'hôte au premier joueur arrivé.
+    substitute_id: str | None = None
 
 
 class LobbySeat(SQLModel, table=True):
@@ -63,14 +75,26 @@ def compatible(sheets, actor, campaign, hide_continued=True):
     return [c for c in sheets if 'characters:' + c['id'] not in continued]
 
 
+def creation_urls(characters, campaign, session_id):
+    """rpg-characters préremplit la campagne (univers et édition : fiche texte seul hors règles, R-4), passe par l'étape
+    portrait (R-3) et revient sur /games/<uuid>/seat?character=<ref> après la création (PRS-10)."""
+    back = urlencode({'campaign_ref': campaign.id, 'universe_ref': campaign.universe_ref, 'edition_id': campaign.edition_id,
+                      'return_to': seat_path(session_id)})
+    return {'create_url': characters + '/characters/new?' + back, 'describe_url': characters + '/characters/describe?' + back}
+
+
+def seat_path(session_id):
+    return '/games/' + session_id.split('/')[-1] + '/seat'
+
+
 class Games:
-    def __init__(self, accounts, campaigns, sessions, platform, dependencies, origin=''):
+    def __init__(self, accounts, campaigns, sessions, platform, dependencies, providers=None):
         self.accounts, self.campaigns, self.sessions = accounts, campaigns, sessions
-        self.platform, self.dependencies, self.origin = platform, dependencies, origin
+        self.platform, self.dependencies, self.providers = platform, dependencies, providers
 
     # ---- hôte ----
     def create(self, actor, *, universe_ref, edition_id, scenario, gm_type, names, expected_players, lang, request_id,
-               universe_version='base'):
+               universe_version='base', settings=None, ai=None):
         if actor['token_use'] != 'user':
             raise AccountError('forbidden', 403)
         self.dependencies.universe(universe_ref, edition_id, actor, request_id)
@@ -83,7 +107,12 @@ class Games:
                              scenario_ref=scenario['id'] if scenario else None,
                              scenario_name=scenario['name'] if scenario else None,
                              expected_players=expected_players, join_token=secrets.token_urlsafe(24), lang=lang,
-                             created_at=now()))
+                             settings=settings, created_at=now()))
+            db.flush()
+            if gm_type == 'ai' and ai is not None:
+                # FIP-1, FIP-11 : façon et modèle choisis par l'hôte, fournisseur par défaut l'hôte lui-même ; son accord
+                # est demandé comme pour tout membre désigné (FIP-12).
+                self.providers.configure(db, actor, db.get(Campaign, campaign.id), mode=ai['mode'], model=ai.get('model'))
             db.commit()
         # Salle et adresse de la télé dès le salon ; un échec ici est affiché, l'hôte réessaie.
         self.prepare(actor, game.id, request_id)
@@ -108,7 +137,7 @@ class Games:
             self.platform.bind_universe(actor['sub'], campaign.universe_ref, campaign.id, request_id,
                                         campaign.universe_version or 'base')
             step = 'table'
-            table = self.platform.prepare(actor['sub'], session_id, lobby.lang, request_id)
+            table = self.platform.prepare(actor['sub'], session_id, lobby.lang, request_id, settings=lobby.settings)
             result = {key: table.get(key) for key in ('status', 'table_ready', 'ai_gm', 'error_code', 'tv_url',
                                                        'roster')}
         except AccountError as error:
@@ -148,9 +177,96 @@ class Games:
                 raise AccountError('invalid_transition', 409)
             if not any(p['status'] == 'ready' for p in self.players(db, campaign, lobby)):
                 raise AccountError('no_ready_player', 409)
+        # Sans accord du fournisseur principal, la séance refuse de passer en cours (Providers.guard_start).
         if game.state == 'open':
             self.sessions.update(actor, session_id, game.version, state='running')
         return self.prepare(actor, session_id, request_id)
+
+    def limits_check(self, actor, session_id):
+        """Garde-fous GF-6 : dernier verdict du contrôle des limites pour l'hôte (`waiting` tant qu'il n'a pas été fait),
+        et `stale` quand le groupe a changé depuis. Ne relance jamais le contrôle."""
+        if actor['token_use'] != 'user':
+            raise AccountError('forbidden', 403)
+        with Session(self.accounts.engine) as db:
+            _, campaign, lobby = self.host(db, actor, session_id)
+            group = self.limits_group(db, campaign)
+        if not lobby.scenario_ref:
+            return {'status': 'no_scenario', 'warnings': [], 'complete': True}
+        return self.limits_view(lobby.limits_check, group)
+
+    def run_limits_check(self, actor, session_id, request_id):
+        """L'hôte apprend quels thèmes du scénario heurtent la ligne d'un joueur, sans savoir de qui (GF-6). Le contrôle,
+        fait par gm-agents, porte sur tout le groupe ; il n'est refait que si le groupe n'a pas changé (après une
+        adaptation du scénario) : refait après une arrivée ou un départ, il désignerait ce joueur. Un contrôle en panne
+        (rien de vérifié) peut toujours être refait. En panne, le salon le dit et la partie continue."""
+        if actor['token_use'] != 'user':
+            raise AccountError('forbidden', 403)
+        with Session(self.accounts.engine) as db:
+            _, campaign, lobby = self.host(db, actor, session_id)
+            group = self.limits_group(db, campaign)
+            if not self.players(db, campaign, lobby):
+                raise AccountError('no_player', 409)
+        if not lobby.scenario_ref:
+            return {'status': 'no_scenario', 'warnings': [], 'complete': True}
+        previous = lobby.limits_check
+        if previous and previous['status'] == 'checked' and previous['group'] != group:
+            return self.limits_view(previous, group)
+        try:
+            data = self.dependencies.launch_check(campaign.id, lobby.scenario_ref, lobby.lang, actor, request_id)
+            warnings = [w['theme'] for w in data['warnings'] if isinstance(w, dict)]
+            status, free_text = data['status'], data.get('free_text')
+        except Exception:
+            status, warnings, free_text = 'unavailable', [], None
+        lang = lobby.lang if lobby.lang in ('en', 'fr') else 'en'
+        result = {'status': status if status in ('checked', 'unavailable') else 'unavailable',
+                  'warnings': [{'theme': t, 'label': THEMES[t][lang]} for t in THEMES if t in warnings],
+                  # Le contrôle a pu tout vérifier (faux aussi quand le petit modèle de gm-agents est en panne).
+                  'complete': status == 'checked' and free_text in ('none', 'checked'), 'group': group}
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            stored = db.get(GameLobby, session_id)
+            stored.limits_check = result
+            db.add(stored)
+            db.commit()
+        return self.limits_view(result, group)
+
+    @staticmethod
+    def limits_group(db, campaign):
+        """Empreinte des membres actifs dont les limites sont comparées (mêmes membres que Limits.table)."""
+        members = db.exec(select(Membership.user_id).join(User, User.id == Membership.user_id).where(
+            Membership.campaign_id == campaign.id, Membership.active == True, User.active == True)).all()
+        return hashlib.sha256('\n'.join(sorted(members)).encode()).hexdigest()
+
+    @staticmethod
+    def limits_view(stored, group):
+        if not stored:
+            return {'status': 'waiting', 'warnings': [], 'complete': False}
+        return {key: stored[key] for key in ('status', 'warnings', 'complete')} | {'stale': stored['group'] != group}
+
+    def configure_ai(self, actor, session_id, **choice):
+        """FIP-2 : l'hôte change la façon, le modèle, le fournisseur ou la relève entre deux séances, depuis le salon ;
+        la configuration vaut pour toutes les séances de la campagne."""
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            _, campaign, _ = self.host(db, actor, session_id)
+            if campaign.gm_type != 'ai':
+                raise AccountError('invalid_ai_config', 422)
+            self.providers.configure(db, actor, campaign, **choice)
+            db.commit()
+
+    def set_substitute(self, actor, session_id, user_id):
+        """ME-15 : l'hôte désigne (ou retire) son remplaçant, un joueur actif de la partie autre que lui."""
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            _, campaign, lobby = self.host(db, actor, session_id)
+            if user_id is not None:
+                member, user = db.get(Membership, (campaign.id, user_id)), db.get(User, user_id)
+                if user_id == lobby.host_id or member is None or not member.active or member.role != 'player' \
+                        or user is None or not user.active:
+                    raise AccountError('invalid_substitute', 422)
+            lobby.substitute_id = user_id
+            db.add(lobby)
+            db.commit()
 
     def players(self, db, campaign, lobby):
         current = now()
@@ -174,13 +290,19 @@ class Games:
             game, campaign, lobby = self.host(db, actor, session_id)
             players = self.players(db, campaign, lobby)
             table = lobby.table or {}
+            # Sans configuration (parties d'avant les fournisseurs, préprod), le fournisseur reste celui de gm-agents.
+            ai = self.providers.game_view(db, game, campaign) if self.providers is not None and campaign.gm_type == 'ai' else None
+            can_start = game.state in ('open', 'running') and any(p['status'] == 'ready' for p in players) \
+                and (game.state == 'running' or ai is None or ai['ready'])
             return {'session_id': game.id, 'campaign_id': campaign.id, 'name': game.names.get(lobby.lang) or
                     game.names.get('en') or game.names.get('fr'), 'state': game.state, 'version': game.version,
                     'gm_type': campaign.gm_type, 'universe_ref': campaign.universe_ref,
                     'scenario': {'id': lobby.scenario_ref, 'name': lobby.scenario_name} if lobby.scenario_ref else None,
                     'expected_players': lobby.expected_players, 'join_token': lobby.join_token,
-                    'players': players, 'table': table,
-                    'can_start': game.state in ('open', 'running') and any(p['status'] == 'ready' for p in players)}
+                    'settings': lobby.settings or None, 'substitute_id': lobby.substitute_id,
+                    'players': players, 'table': table, 'ai': ai, 'can_start': can_start,
+                    # Barre de progression de l'assistant de l'hôte (parcours, PRS-5).
+                    'progress': game_progress(players, lobby.expected_players, ai, can_start)}
 
     def hosted(self, actor):
         """Les parties pas encore finies que l'on anime encore (page `/tv/:code` du QR de la télé)."""
@@ -238,6 +360,7 @@ class Games:
             if db.get(LobbySeat, (lobby.session_id, user.id)) is None:
                 db.add(LobbySeat(session_id=lobby.session_id, user_id=user.id, joined_at=now()))
             db.commit()
+            bind(session_id=lobby.session_id)
             return lobby.session_id
 
     def seat_context(self, actor, session_id):
@@ -263,19 +386,13 @@ class Games:
                 values = {}
         return values or usable(fallback(), mode)
 
-    def seat_url(self, game):
-        return self.origin + '/games/' + game.id.removeprefix('session/') + '/seat'
-
-    def create_links(self, game, campaign):
-        """R-1/R-2 : créer un personnage chez rpg-characters puis revenir sur ce siège (`return_to`)."""
-        query = urlencode({'campaign_ref': campaign.id, 'universe_ref': campaign.universe_ref,
-                           'edition_id': campaign.edition_id, 'return_to': self.seat_url(game)})
-        base = self.platform.origins['characters'] + '/characters/'
-        return {'step_by_step_url': base + 'new?' + query, 'describe_url': base + 'describe?' + query}
-
     def player_view(self, actor, session_id, request_id):
         from .pregens import catalogue
         game, campaign, lobby, seat, member, status = self.seat_context(actor, session_id)
+        with Session(self.accounts.engine) as db:
+            ai = self.providers.game_view(db, game, campaign) if self.providers is not None and campaign.gm_type == 'ai' else None
+            progress = game_progress(self.players(db, campaign, lobby), lobby.expected_players, ai, False)
+            provider = self.providers.public_view(db, game, campaign) if self.providers is not None else None
         try:
             characters = [{'ref': 'characters:' + c['id'], 'name': c.get('name'),
                            'in_campaign': c.get('campaign_ref') == campaign.id,
@@ -288,13 +405,18 @@ class Games:
             mode = self.platform.sheet_mode(campaign, request_id)
         except AccountError:
             mode = 'rules'
-        return {'session_id': game.id, 'name': game.names.get(lobby.lang) or game.names.get('en') or game.names.get('fr'),
+        return {'session_id': game.id, 'campaign_id': campaign.id, 'name': game.names.get(lobby.lang) or game.names.get('en') or game.names.get('fr'),
                 'state': game.state, 'gm_type': campaign.gm_type, 'universe_ref': campaign.universe_ref,
                 'scenario': {'id': lobby.scenario_ref, 'name': lobby.scenario_name} if lobby.scenario_ref else None,
                 'status': status, 'character_ref': member.character_ref, 'private_audio': seat.private_audio,
                 'characters': characters, 'characters_unavailable': unavailable, 'sheet_mode': mode,
                 'pregens': catalogue(self.pregens(campaign, lobby, mode, request_id)),
-                'create': self.create_links(game, campaign)}
+                # PRS-5 : la part de chacun dans la barre de progression (le joueur n'a pas le pouvoir de lancer).
+                'progress': {key: progress[key] for key in ('accounts', 'characters', 'provider', 'all_ready')},
+                # FIP-21, FIP-22 : qui fait tourner le MJ IA et à qui partent les échanges, sans montant (FIP-23).
+                'ai_provider': provider,
+                # PRS-10 : création guidée ou en une phrase dans rpg-characters, qui revient sur cette place.
+                **creation_urls(self.platform.origins['characters'], campaign, game.id)}
 
     def seat(self, actor, session_id, *, character_ref=None, pregen=None, private_audio=False, request_id):
         """R-1 : un seul envoi — perso (existant compatible ou prêt-à-jouer) et audio privé (COM-5).
@@ -344,6 +466,6 @@ class Games:
         # préremplie ; le joueur lance la génération, l'image est associée à sa fiche, puis il revient sur ce siège.
         view['portrait_step_url'] = (self.platform.origins['characters'] + '/characters/'
                                      + character_ref.split('/')[-1] + '/portrait-step?' + urlencode(
-                                         {'lang': 'fr', 'prompt': prompt, 'return_to': self.seat_url(game)})
+                                         {'lang': 'fr', 'prompt': prompt, 'return_to': seat_path(game.id)})
                                      if prompt else None)
         return view

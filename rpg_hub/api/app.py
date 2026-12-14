@@ -1,6 +1,9 @@
 from contextlib import asynccontextmanager
+import hmac
 import logging
+import os
 import re
+import threading
 import time
 import unicodedata
 from uuid import UUID, uuid4
@@ -10,12 +13,16 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import text
+from sqlmodel import Session, select
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.routing import Match
 
 from rpg_hub.config import Settings
 from rpg_hub.core.accounts import AccountError, Accounts, csrf
+from rpg_hub.core.sessions import GameSession
+from rpg_hub.core.observability import CONTEXT, LOGGER, RING, STARTED_AT, begin, propagate_request_id
 
 HTTP_CODES={400:"bad_request",401:"unauthorized",403:"forbidden",404:"not_found",
             409:"conflict",422:"validation_error",429:"rate_limited",500:"internal_error",503:"service_unavailable"}
@@ -60,8 +67,9 @@ def user_view(user):
     return {"id":user.id,"username":user.username,"role":user.global_role}
 
 
-def create_app(settings=None,*,dependencies=None,platform=None):
+def create_app(settings=None,*,dependencies=None,platform=None,provider_transport=None,sante_transport=None):
     settings=settings or Settings.from_env()
+    propagate_request_id()
     settings.data_dir.mkdir(parents=True,exist_ok=True)
     if settings.data_dir.is_symlink():
         raise ValueError("Invalid hub data directory")
@@ -104,16 +112,20 @@ def create_app(settings=None,*,dependencies=None,platform=None):
         except ValueError:
             ident=str(uuid4())
         request.state.request_id=ident
+        context_token=begin(ident)
         start=time.monotonic()
         try:
-            response=error(request,'validation_error',422) if invalid_query(request) else await call_next(request)
-        except Exception:
-            response=error(request,"internal_error",500)
-        response.headers["X-Request-ID"]=ident
-        if request.url.path!="/.well-known/jwks.json":
-            response.headers["Cache-Control"]="no-store"
-        logging.getLogger("rpg.hub").info("http_request",extra={"event":"http_request","request_id":ident,
-            "method":request.method,"status":response.status_code,"duration_ms":round((time.monotonic()-start)*1000,2)})
+            try:
+                response=error(request,'validation_error',422) if invalid_query(request) else await call_next(request)
+            except Exception:
+                response=error(request,"internal_error",500)
+            response.headers["X-Request-ID"]=ident
+            if request.url.path!="/.well-known/jwks.json":
+                response.headers["Cache-Control"]="no-store"
+            LOGGER.info("http_request",extra={"event":"http_request","request_id":ident,"health_probe":request.url.path.startswith("/healthz"),
+                "method":request.method,"status":response.status_code,"duration_ms":round((time.monotonic()-start)*1000,2)})
+        finally:
+            CONTEXT.reset(context_token)
         return response
 
     @app.exception_handler(AccountError)
@@ -144,14 +156,73 @@ def create_app(settings=None,*,dependencies=None,platform=None):
     def ip(request):
         return request.client.host if request.client else "unknown"
 
+    # Page santé, lot 1 : réglages lus à la création ; jeton vide = ni métriques ni journaux.
+    version=os.environ.get("RPG_VERSION") or None
+    sante_token=os.environ.get("RPG_SANTE_TOKEN","")
+    checked={"at":None,"database":None}
+    check_lock=threading.Lock()
+
+    def sante_allowed(request):
+        sent=request.headers.get("X-Sante-Token","")
+        return bool(sante_token) and hmac.compare_digest(sent.encode(),sante_token.encode())
+
+    def database_status():
+        # Gardé 10 s : des sondes rapprochées ne touchent la base qu'une fois. Aucun texte d'exception rendu.
+        with check_lock:
+            if checked["at"] is None or time.monotonic()-checked["at"]>=10:
+                start=time.monotonic()
+                try:
+                    with accounts.engine.connect() as connection:
+                        connection.execute(text("SELECT 1"))
+                    status="ok"
+                except Exception:
+                    status="down"
+                checked["database"]={"status":status,"latency_ms":int((time.monotonic()-start)*1000)}
+                checked["at"]=time.monotonic()
+            return dict(checked["database"])
+
+    def running_sessions():
+        # Page santé, lot 4 : parties en cours, nommées dans les alertes urgentes du collecteur. Base injoignable : rien.
+        try:
+            with Session(accounts.engine) as db:
+                rows=db.exec(select(GameSession).where(GameSession.state=="running").order_by(GameSession.id).limit(200)).all()
+        except Exception as exc:
+            LOGGER.warning("health_sessions_failed",extra={"event":"health_sessions_failed","error_type":type(exc).__name__})
+            return None
+        def name(names):
+            names=names or {}
+            return next((value[:100] for value in (names.get("fr"),*names.values()) if isinstance(value,str) and value),None)
+        return [{"session_id":row.id,"name":name(row.names)} for row in rows]
+
     @app.get("/healthz")
-    def health():
-        return {"status":"ok","service":"rpg-hub"}
+    def health(request:Request):
+        dependencies={"database":database_status()}
+        body={"status":"ok" if all(item["status"]=="ok" for item in dependencies.values()) else "degraded",
+              "service":"rpg-hub","version":version,"started_at":STARTED_AT,"dependencies":dependencies}
+        if sante_allowed(request):
+            sessions=running_sessions() if dependencies["database"]["status"]=="ok" else None
+            body["metrics"]={} if sessions is None else {"sessions":sessions}
+        return body
+
+    @app.get("/healthz/journaux",include_in_schema=False)
+    def health_logs(request:Request):
+        if not sante_allowed(request):
+            raise HTTPException(404)
+        try:
+            after=int(request.query_params.get("after","0"))
+            limit=int(request.query_params.get("limit","1000"))
+        except ValueError:
+            raise RequestValidationError([]) from None
+        if after<0 or not 1<=limit<=5000:
+            raise RequestValidationError([])
+        return Response(content=RING.read(after,limit),media_type="application/json")
 
     @app.post("/api/v1/auth/register",dependencies=[Depends(origin)],status_code=201)
     def register(body:Registration,request:Request):
         accounts.throttle("register",body.username,ip(request))
-        return user_view(accounts.register(body.username,body.password,body.invitation))
+        user=accounts.register(body.username,body.password,body.invitation)
+        app.state.onboarding.start(user.id)  # parcours : l'assistant « Préparer ta première partie » s'ouvre à la première connexion
+        return user_view(user)
 
     @app.post("/api/v1/auth/login",dependencies=[Depends(origin)])
     def login(body:Credentials,request:Request,response:Response):
@@ -209,14 +280,28 @@ def create_app(settings=None,*,dependencies=None,platform=None):
     register_identity(app,accounts,settings,Input,mutation)
     from rpg_hub.api.campaigns import register_campaigns
     register_campaigns(app,accounts,settings,Input,dependencies)
+    from rpg_hub.identity.claude_routes import register_claude
+    register_claude(app,accounts,settings,Input,mutation)
     from rpg_hub.api.choices import register_choices
     register_choices(app)
+    from .providers import register_providers
+    register_providers(app,accounts,settings,Input,mutation,transport=provider_transport)
     from .sessions import register_sessions
     register_sessions(app,accounts,settings,Input)
     from .games import register_games
     register_games(app,accounts,settings,Input,platform)
+    from .onboarding import register_onboarding
+    register_onboarding(app,accounts,settings,Input)
+    from .universes import register_universes
+    register_universes(app,accounts,settings,Input,mutation)
     from .journal import register_journal
     register_journal(app,accounts,Input)
+    from .memory import register_memory
+    register_memory(app,accounts)
+    from .limits import register_limits
+    register_limits(app,accounts,settings,mutation)
+    from .sante import register_sante
+    register_sante(app,accounts,settings,Input,mutation,transport=sante_transport)
     from .frontend import register_frontend
     register_frontend(app,settings)
     from mcp.server.transport_security import TransportSecuritySettings

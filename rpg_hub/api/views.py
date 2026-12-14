@@ -89,6 +89,22 @@ class PresenceView(View):
     last_seen: datetime
 
 
+class AiProviderView(View):
+    """FIP-21 à FIP-23 : qui fait tourner le MJ IA (façon, modèle, membre) et à qui partent les échanges ; aucun montant."""
+    mode: Literal['claude_api', 'openrouter', 'claude_subscription']
+    model: str | None
+    model_name: str | None
+    member: str | None
+    user_id: str
+    recipient: Literal['anthropic', 'openrouter']
+    accepted: bool
+
+
+class HostView(View):
+    user_id: str
+    substitute_id: str | None = None
+
+
 class SessionContext(View):
     session: SessionView
     campaign_ref: str
@@ -96,10 +112,14 @@ class SessionContext(View):
     edition_id: str
     gm_type: Literal['human','ai']
     viewer_role: Literal['gm','player']
+    scenario_ref: str | None = None  # scénario choisi au lancement de la partie (déjà visible dans le salon)
+    demo: bool = False  # partie de démo du hub : seule partie que le faux fournisseur de gm-agents joue en production
     participants: list[PresenceView]
     total: int
     limit: int
     offset: int
+    ai_provider: AiProviderView | None = None
+    host: HostView | None = None  # hôte de la partie et remplaçant désigné (messages d'erreur guidés, ME-15)
 
 
 class LogView(View):
@@ -121,3 +141,57 @@ class LogPage(View):
     total: int
     limit: int
     offset: int
+
+
+MemoryKind=Literal['fact','npc','promise','lead','place_visited','place_missed','summary']
+
+
+class MemoryView(View):
+    id: str
+    campaign_ref: str
+    session_ref: str|None
+    scene_ref: str|None
+    kind: MemoryKind
+    title: str
+    text: str
+    attitude: Literal['hostile','indifferent','friendly']|None
+    subject_ref: str|None
+    status: Literal['open','closed']
+    lang: Literal['en','fr']
+    key: str|None
+    source: Literal['ai','gm']
+    gm_corrected: bool
+    removed: bool
+    ai_pending: dict|None
+    created_by: str
+    updated_by: str
+    created_at: datetime
+    updated_at: datetime
+    version: int
+
+
+class MemoryPage(View):
+    items: list[MemoryView]
+    total: int
+    limit: int
+    offset: int
+
+
+class MemoryRecorded(View):
+    entry: MemoryView
+    outcome: Literal['created','updated','unchanged','protected']
+
+
+class MemoryStatusCount(View):
+    open: int
+    closed: int
+
+
+class MemoryOverview(View):
+    campaign_ref: str
+    counts: dict[MemoryKind,MemoryStatusCount]
+    open_leads: list[MemoryView]
+    open_promises: list[MemoryView]
+    missed_places: list[MemoryView]
+    npcs: list[MemoryView]
+    latest_summary: MemoryView|None
