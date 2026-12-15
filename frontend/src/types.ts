@@ -43,3 +43,5 @@ export const aiModes: Record<AiMode, string> = {claude_subscription: 'Abonnement
 export const consentNames: Record<AiRequest['status'], string> = {requested: 'Accord demandé', accepted: 'Accord donné', refused: 'Refusé', withdrawn: 'Accord retiré'};
 export type OnboardingStep = 'account' | 'universe' | 'gm' | 'invites';
 export type Onboarding = {status: 'none' | 'active' | 'dismissed' | 'done'; step: OnboardingStep; universe_source: 'demo' | 'existing' | null; universe_ref: string | null; edition_id: string | null; scenario: {id: string; name: string} | null; gm_type: 'human' | 'ai' | null; ai: {mode: AiMode; model: string | null} | null; expected_players: number; session_id: string | null; demo: {universe_ref: string; edition_id: string | null; scenario: {id: string; name: string}} | null; game: GameLobby | null};
+/** Accès rapide (ART-2, ART-3) : `GET /api/v1/games/current`. */
+export type CurrentGame = {session_id: string; campaign_id: string; name: string | null; state: 'open' | 'running'; gm_type: 'human' | 'ai'; role: 'gm' | 'player'; host: boolean; character_ref: string | null; last_seen: string | null; table_url: string | null; resume_url: string};

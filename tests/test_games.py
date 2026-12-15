@@ -371,3 +371,41 @@ def test_bind_universe_lets_the_table_improvise_in_the_campaign_version():
     assert calls[0] == ('codex', 'POST', '/api/v1/universes/phare/campaigns', {'campaign_ref': 'campaign/c1', 'version_from': 'base'})
     grants = {body['service_sub']: body['operations'] for _, _, path, body in calls[1:] if path.endswith('/service-grants')}
     assert grants == {'service/table': ['read', 'write'], 'service/gm-agents': ['read'], 'service/characters': ['read']}
+
+
+def test_current_games_put_running_first_with_resume_and_direct_links(hub):
+    """ART-2, ART-3 : les parties en cours du compte, « Reprendre » vers sa place et lien direct vers la table."""
+    app, platform = hub
+    with TestClient(app, base_url=ORIGIN) as host:
+        player, other, intruder = (TestClient(app, base_url=ORIGIN) for _ in range(3))
+        hh, ph, bh, ih = login(host, 'hote'), login(player, 'alice'), login(other, 'bob'), login(intruder, 'intrus')
+        game = launch(host, hh, name='Les Brumes du phare')
+        ident = game['session_id'].removeprefix('session/')
+        player.post('/api/v1/join', json={'token': game['join_url'].rsplit('/', 1)[1]}, headers=ph)
+        [lobby] = host.get('/api/v1/games/current').json()['items']
+        assert lobby == {'session_id': game['session_id'], 'campaign_id': game['campaign_id'], 'name': 'Les Brumes du phare',
+                         'state': 'open', 'gm_type': 'ai', 'role': 'gm', 'host': True, 'character_ref': None,
+                         'last_seen': None, 'table_url': None, 'resume_url': '/games/' + ident}
+        [seat] = player.get('/api/v1/games/current').json()['items']
+        assert seat['role'] == 'player' and seat['host'] is False and seat['resume_url'] == f'/games/{ident}/seat'
+        player.put(f'/api/v1/games/{ident}/seat', json={'pregen': 'guerriere-naine'}, headers=ph)
+        platform.running = True
+        assert host.post(f'/api/v1/games/{ident}/start', headers=hh).status_code == 200
+        # Une partie de Bob où Alice n'est pas : invisible pour elle, en tête pour Bob une fois lancée.
+        other_game = launch(other, bh, name='Ailleurs')
+        [running] = player.get('/api/v1/games/current').json()['items']
+        table = 'https://table.test/sessions/' + ident
+        assert running['state'] == 'running' and running['table_url'] == running['resume_url'] == table
+        assert running['character_ref'] and running['last_seen'] is not None
+        assert [g['session_id'] for g in host.get('/api/v1/games/current').json()['items']] == [game['session_id']]
+        assert intruder.get('/api/v1/games/current').json() == {'items': []}
+        # En cours avant ouvertes ; un membre exclu ne voit plus la partie.
+        other.post('/api/v1/join', json={'token': game['join_url'].rsplit('/', 1)[1]}, headers=bh)
+        assert [g['session_id'] for g in other.get('/api/v1/games/current').json()['items']] == [
+            game['session_id'], other_game['session_id']]
+        with Session(app.state.accounts.engine) as db:
+            bob = db.get(Membership, (game['campaign_id'], other.get('/api/v1/auth/me').json()['user']['id']))
+            bob.active = False; db.add(bob)
+            row = db.get(GameSession, other_game['session_id']); row.state = 'closed'; db.add(row); db.commit()
+        assert other.get('/api/v1/games/current').json() == {'items': []}
+        assert TestClient(app, base_url=ORIGIN).get('/api/v1/games/current').status_code == 401

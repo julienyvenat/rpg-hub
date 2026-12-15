@@ -1,0 +1,28 @@
+import {useState} from 'react';
+import {Link} from 'react-router-dom';
+import {useResource} from '../hooks/useResource';
+import type {CurrentGame} from '../types';
+import {makeText, useLang} from '../utils/i18n';
+const text = makeText({
+  title: 'Parties en cours', resume: 'Reprendre', running: 'En cours', open: 'Avant le départ', gm: 'MJ', host: 'Hôte', player: 'Joueur',
+  aiGm: 'MJ IA', humanGm: 'MJ humain', link: 'Lien direct de la partie', copy: 'Copier le lien direct', copied: 'Lien copié',
+  linkHelp: "Garde ce lien en favori ou ajoute-le à l'écran d'accueil de ton téléphone : il ouvre la partie sans passer par le hub.",
+}, {
+  title: 'Games in progress', resume: 'Resume', running: 'In progress', open: 'Before the start', gm: 'GM', host: 'Host', player: 'Player',
+  aiGm: 'AI GM', humanGm: 'Human GM', link: 'Direct link to the game', copy: 'Copy the direct link', copied: 'Link copied',
+  linkHelp: 'Bookmark this link or add it to your phone home screen: it opens the game without going through the hub.',
+});
+/** Accès rapide (ART-2, ART-3) : en tête de l'accueil, « Reprendre » mène à sa place ; le lien direct ouvre la table. */
+export function CurrentGames() {
+  const {data} = useResource<{items: CurrentGame[]}>('/games/current'); const t = text(useLang());
+  const [copied, setCopied] = useState('');
+  if (!data?.items.length) return null;
+  return <section className="panel" aria-labelledby="current-games"><h2 id="current-games">{t('title')}</h2><div className="grid">{data.items.map(g => <article className="card" key={g.session_id}>
+    <span className={'badge status-'+g.state}>{t(g.state)}</span><h3>{g.name || g.session_id}</h3>
+    <p>{t(g.host ? 'host' : g.role === 'gm' ? 'gm' : 'player')} · {t(g.gm_type === 'ai' ? 'aiGm' : 'humanGm')}</p>
+    {/^https?:\/\//.test(g.resume_url) ? <a className="button" href={g.resume_url}>{t('resume')} →</a> : <Link className="button" to={g.resume_url}>{t('resume')} →</Link>}
+    {g.table_url && <><label>{t('link')}<input readOnly value={g.table_url} onFocus={e => e.currentTarget.select()}/></label>
+      <button type="button" className="secondary" onClick={() => {void navigator.clipboard?.writeText(g.table_url!).then(() => setCopied(g.session_id));}}>{copied === g.session_id ? t('copied') : t('copy')}</button>
+      <small>{t('linkHelp')}</small></>}
+  </article>)}</div></section>;
+}
