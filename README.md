@@ -1,6 +1,6 @@
 # rpg-hub
 
-[![tests](https://github.com/julienyvenat/rpg-hub/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/julienyvenat/rpg-hub/actions/workflows/tests.yml)
+[![tests](https://github.com/julienyvenat/rpg-hub/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/julienyvenat/rpg-hub/actions/workflows/tests.yml) [![verifications](https://github.com/julienyvenat/rpg-hub/actions/workflows/verifications.yml/badge.svg?branch=main)](https://github.com/julienyvenat/rpg-hub/actions/workflows/verifications.yml)
 
 Comptes, identité/SSO, campagnes, sessions et journal : FastAPI/SQLModel,
 frontend React intégré, MCP HTTP `/mcp` et stdio.
