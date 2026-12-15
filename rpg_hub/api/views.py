@@ -127,6 +127,7 @@ class SessionContext(View):
     offset: int
     ai_provider: AiProviderView | None = None
     host: HostView | None = None  # hôte de la partie et remplaçant désigné (messages d'erreur guidés, ME-15)
+    viewer_character_ref: str | None = None  # fiche assignée au lecteur humain (accès rapide, ART-1)
 
 
 class LogView(View):

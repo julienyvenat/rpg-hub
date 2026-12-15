@@ -388,6 +388,8 @@ def test_current_games_put_running_first_with_resume_and_direct_links(hub):
                          'last_seen': None, 'table_url': None, 'resume_url': '/games/' + ident}
         [seat] = player.get('/api/v1/games/current').json()['items']
         assert seat['role'] == 'player' and seat['host'] is False and seat['resume_url'] == f'/games/{ident}/seat'
+        # Contexte de séance : sa propre fiche assignée, pour que la table rejoigne sa place sans clic (ART-1).
+        assert player.get(f'/api/v1/sessions/{ident}/context').json()['viewer_character_ref'] is None
         player.put(f'/api/v1/games/{ident}/seat', json={'pregen': 'guerriere-naine'}, headers=ph)
         platform.running = True
         assert host.post(f'/api/v1/games/{ident}/start', headers=hh).status_code == 200
@@ -397,12 +399,16 @@ def test_current_games_put_running_first_with_resume_and_direct_links(hub):
         table = 'https://table.test/sessions/' + ident
         assert running['state'] == 'running' and running['table_url'] == running['resume_url'] == table
         assert running['character_ref'] and running['last_seen'] is not None
+        assert player.get(f'/api/v1/sessions/{ident}/context').json()['viewer_character_ref'] == running['character_ref']
+        assert host.get(f'/api/v1/sessions/{ident}/context').json()['viewer_character_ref'] is None
         assert [g['session_id'] for g in host.get('/api/v1/games/current').json()['items']] == [game['session_id']]
         assert intruder.get('/api/v1/games/current').json() == {'items': []}
         # En cours avant ouvertes ; un membre exclu ne voit plus la partie.
         other.post('/api/v1/join', json={'token': game['join_url'].rsplit('/', 1)[1]}, headers=bh)
-        assert [g['session_id'] for g in other.get('/api/v1/games/current').json()['items']] == [
-            game['session_id'], other_game['session_id']]
+        late = other.get('/api/v1/games/current').json()['items']
+        assert [g['session_id'] for g in late] == [game['session_id'], other_game['session_id']]
+        # Sans personnage, « Reprendre » mène d'abord à sa place sur le hub ; le lien direct reste la table.
+        assert late[0]['resume_url'] == f'/games/{ident}/seat' and late[0]['table_url'] == table
         with Session(app.state.accounts.engine) as db:
             bob = db.get(Membership, (game['campaign_id'], other.get('/api/v1/auth/me').json()['user']['id']))
             bob.active = False; db.add(bob)

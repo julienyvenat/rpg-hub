@@ -72,8 +72,13 @@ qui restent après la clôture. MJ humain de la campagne ou service alloué (`hu
 `{session_id, campaign_id, name, state, gm_type, role, host, character_ref, last_seen, table_url, resume_url}`.
 Rien d'une campagne dont on n'est pas membre actif ; un membre exclu ne voit plus la partie. `table_url` (session
 `running`) est le **lien direct** de la partie, construit depuis `HUB_TABLE_ORIGIN` comme le lien de lancement ;
-`resume_url` (« Reprendre », ART-2) vaut ce lien quand la partie tourne, sinon le salon de l'hôte `/games/<uuid>`, la
+`resume_url` (« Reprendre », ART-2) vaut ce lien quand la partie tourne (sauf pour un joueur encore sans personnage,
+envoyé à sa place sur le hub), sinon le salon de l'hôte `/games/<uuid>`, la
 place du joueur `/games/<uuid>/seat` ou le lobby `/sessions/<uuid>/lobby` d'une séance sans salon. L'accueil
 (`/dashboard`) affiche ces parties en tête, FR + EN, avec le lien direct à copier (favori, écran d'accueil du
 téléphone, ART-3). La table exige toujours une session : sans elle, le lien passe par la connexion du hub puis revient
 à la partie (rpg-table `docs/browser.md`, « Accès rapide »).
+
+Le contexte de séance porte `viewer_character_ref` : la fiche assignée au lecteur humain (`null` pour un MJ, un joueur
+sans personnage ou un jeton machine). Rien d'un autre compte. La table s'en sert pour rejoindre sans clic la place d'un
+joueur déjà assis ; sans fiche assignée, elle le renvoie choisir son personnage plutôt que d'échouer.
