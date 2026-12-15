@@ -115,3 +115,21 @@ it('speaks English when asked, and the dashboard resumes an unfinished assistant
   expect(await screen.findByRole('heading', {name: 'Bonjour, alice.'})).toBeVisible();  // pas de nouvelle redirection
   expect(screen.getByRole('link', {name: 'Resume "Prepare your first game"'})).toHaveAttribute('href', '/prepare');
 });
+it('offers to pause the game the human GM already runs, then launches (ART-10)', async () => {
+  history.replaceState(null, '', '/prepare');
+  const partial = game({players: [{user_id: 'user/bob', username: 'bob', status: 'ready', character_ref: 'c'}], progress: progress({accounts: {done: 1, expected: 2}, characters: {done: 1, expected: 2}, present: 1, can_launch: true})});
+  hub(initial({step: 'invites', session_id: SESSION, gm_type: 'human', game: partial}));
+  let paused = false; const calls: string[] = [];
+  const base = globalThis.fetch as unknown as (path: string, options?: RequestInit) => Promise<Response>;
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (options?.method === 'POST') calls.push(path);
+    if (path.endsWith('/onboarding/launch') && !paused) return new Response(JSON.stringify({error: {code: 'conflict', details: [{code: 'gm_game_active', session_id: 'session/99999999-9999-9999-9999-999999999999', name: 'Les Brumes'}]}}), {status: 409});
+    if (path.endsWith('/99999999-9999-9999-9999-999999999999/pause')) {paused = true; return new Response('{"paused":true}');}
+    return base(path, options);
+  }));
+  render(<App/>);
+  fireEvent.click(await screen.findByRole('button', {name: 'Lancer quand même avec les présents (1)'}));
+  expect(await screen.findByText(/Tu mènes déjà « Les Brumes »/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: 'Mettre « Les Brumes » en pause et lancer celle-ci'}));
+  await waitFor(() => expect(calls.map(p => p.replace(/^.*\/v1/, ''))).toEqual(['/onboarding/launch', '/games/99999999-9999-9999-9999-999999999999/pause', '/onboarding/launch']));
+});

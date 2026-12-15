@@ -4,6 +4,11 @@ export class ApiError extends Error {
     super(messages[status] ?? 'Une erreur est survenue. Réessayez.');
   }
 }
+/** ART-10 : refus d'une deuxième partie active d'un MJ humain, avec la partie à mettre en pause. */
+export function gmGameActive(error: unknown): {session_id: string; name: string} | null {
+  const found = error instanceof ApiError ? error.details.find(d => typeof d === 'object' && d !== null && (d as {code?: unknown}).code === 'gm_game_active') as {session_id?: unknown; name?: unknown} | undefined : undefined;
+  return found && typeof found.session_id === 'string' ? {session_id: found.session_id, name: typeof found.name === 'string' && found.name ? found.name : found.session_id} : null;
+}
 /** Identifiant de la dernière requête en échec : « Signaler un problème » l'envoie pour relier les journaux (ME-9). */
 let failedRequestId: string | undefined;
 export const lastFailedRequestId = () => failedRequestId;

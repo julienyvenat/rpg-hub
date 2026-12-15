@@ -4,7 +4,7 @@ import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
 import {ActionForm, Feedback, field} from '../components/Feedback';
 import {TvBlock} from '../components/TvBlock';
-import {ApiError} from '../utils/api';
+import {gmGameActive} from '../utils/api';
 import {makeText, useLang} from '../utils/i18n';
 import {aiModes, consentNames, playerStatus, stateName, type AiDesignee, type AiMode, type AiModel, type GameLobby as Lobby} from '../types';
 const aiGm: Record<string, string> = {connected: 'MJ IA branché', waiting_start: 'MJ IA branché au démarrage', waiting_players: 'MJ IA en attente d\'un perso', failed: 'MJ IA non branché', not_needed: 'MJ humain'};
@@ -66,9 +66,8 @@ export default function GameLobby() {
   async function act(path: string, body?: unknown, method?: string) {
     setBusy(true); setActionError(''); setActive(null);
     try {await mutate(base+path, body, method); reload();} catch (err) {
-      const other = err instanceof ApiError ? err.details.find((d): d is {code: string; session_id: string; name: string} =>
-        typeof d === 'object' && d !== null && (d as {code?: unknown}).code === 'gm_game_active') : undefined;
-      if (other) setActive({session_id: other.session_id, name: other.name || other.session_id, retry: path});
+      const other = gmGameActive(err);
+      if (other) setActive({...other, retry: path});
       else setActionError((err as Error).message);
     } finally {setBusy(false);}
   }
