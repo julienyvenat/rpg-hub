@@ -74,7 +74,8 @@ Rien d'une campagne dont on n'est pas membre actif ; un membre exclu ne voit plu
 `running`) est le **lien direct** de la partie, construit depuis `HUB_TABLE_ORIGIN` comme le lien de lancement ;
 `resume_url` (« Reprendre », ART-2) vaut ce lien quand la partie tourne (sauf pour un joueur encore sans personnage,
 envoyé à sa place sur le hub), sinon le salon de l'hôte `/games/<uuid>`, la
-place du joueur `/games/<uuid>/seat` ou le lobby `/sessions/<uuid>/lobby` d'une séance sans salon. L'accueil
+place du joueur `/games/<uuid>/seat` ou le lobby `/sessions/<uuid>/lobby` (séance sans salon, ou MJ qui n'est pas
+l'hôte). Sans presse-papiers (HTTP simple, vieux navigateur intégré), « Copier » sélectionne le lien et le dit. L'accueil
 (`/dashboard`) affiche ces parties en tête, FR + EN, avec le lien direct à copier (favori, écran d'accueil du
 téléphone, ART-3). La table exige toujours une session : sans elle, le lien passe par la connexion du hub puis revient
 à la partie (rpg-table `docs/browser.md`, « Accès rapide »).

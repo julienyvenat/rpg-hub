@@ -40,3 +40,12 @@ it('speaks English and hides the section without a game in progress', async () =
   await screen.findByRole('heading', {name: 'Vos campagnes'});
   expect(screen.queryByRole('region', {name: 'Games in progress'})).toBeNull();
 });
+it('selects the direct link when the phone cannot copy it (no clipboard)', async () => {
+  localStorage.setItem('hub-lang', 'fr'); history.replaceState(null, '', '/dashboard'); stub([running]);
+  Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true});
+  render(<App/>);
+  fireEvent.click(await screen.findByRole('button', {name: 'Copier le lien direct'}));
+  expect(await screen.findByRole('button', {name: 'Lien sélectionné : copie-le'})).toBeInTheDocument();
+  const field = screen.getByLabelText('Lien direct de la partie') as HTMLInputElement;
+  expect(document.activeElement).toBe(field);
+});

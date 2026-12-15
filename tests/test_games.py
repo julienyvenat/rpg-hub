@@ -388,6 +388,19 @@ def test_current_games_put_running_first_with_resume_and_direct_links(hub):
                          'last_seen': None, 'table_url': None, 'resume_url': '/games/' + ident}
         [seat] = player.get('/api/v1/games/current').json()['items']
         assert seat['role'] == 'player' and seat['host'] is False and seat['resume_url'] == f'/games/{ident}/seat'
+        # Un MJ qui n'est pas l'hôte n'a ni place de joueur ni salon d'hôte : il va au lobby de la séance.
+        alice_id = player.get('/api/v1/auth/me').json()['user']['id']
+        with Session(app.state.accounts.engine) as db:
+            member = db.get(Membership, (game['campaign_id'], alice_id)); member.role = 'gm'; db.add(member); db.commit()
+        [cogm] = player.get('/api/v1/games/current').json()['items']
+        assert cogm['role'] == 'gm' and cogm['host'] is False and cogm['resume_url'] == f'/sessions/{ident}/lobby'
+        with Session(app.state.accounts.engine) as db:
+            member = db.get(Membership, (game['campaign_id'], alice_id)); member.role = 'player'; db.add(member); db.commit()
+        # Un jeton machine n'a pas de parties en cours.
+        with pytest.raises(AccountError) as refused:
+            app.state.games.current({'sub': 'service/table', 'token_use': 'service', 'scope': ['hub:read'],
+                                     'campaigns': {}}, 'https://table.test')
+        assert refused.value.status == 403
         player.put(f'/api/v1/games/{ident}/seat', json={'pregen': 'guerriere-naine'}, headers=ph)
         platform.running = True
         assert host.post(f'/api/v1/games/{ident}/start', headers=hh).status_code == 200
@@ -397,7 +410,8 @@ def test_current_games_put_running_first_with_resume_and_direct_links(hub):
         table = 'https://table.test/sessions/' + ident
         assert running['state'] == 'running' and running['table_url'] == running['resume_url'] == table
         assert running['character_ref'] and running['last_seen'] is not None
-        assert [g['session_id'] for g in host.get('/api/v1/games/current').json()['items']] == [game['session_id']]
+        assert [(g['session_id'], g['resume_url']) for g in host.get('/api/v1/games/current').json()['items']] == [
+            (game['session_id'], table)]  # l'hôte d'une partie lancée va à la table, pas au salon
         assert intruder.get('/api/v1/games/current').json() == {'items': []}
         # En cours avant ouvertes ; un membre exclu ne voit plus la partie.
         other.post('/api/v1/join', json={'token': game['join_url'].rsplit('/', 1)[1]}, headers=bh)

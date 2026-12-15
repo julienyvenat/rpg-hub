@@ -320,7 +320,8 @@ class Games:
         """ART-2, ART-3 : les parties ouvertes ou en cours dont on est membre actif, les plus récentes d'abord.
 
         `resume_url` mène à sa place : la table quand la partie tourne (c'est aussi le lien direct), sinon le salon de
-        l'hôte ou la place du joueur sur le hub. Aucune partie d'une campagne dont on n'est pas membre actif."""
+        l'hôte, la place du joueur sur le hub (aussi quand il n'a pas encore de personnage) ou, pour un MJ qui n'est pas
+        l'hôte, le lobby de la séance. Aucune partie d'une campagne dont on n'est pas membre actif."""
         if actor['token_use'] != 'user':
             raise AccountError('forbidden', 403)
         with Session(self.accounts.engine) as db:
@@ -343,8 +344,9 @@ class Games:
                           'character_ref': member.character_ref,
                           'last_seen': utc(seen.last_seen).isoformat().replace('+00:00', 'Z') if seen else None,
                           'table_url': table_url,
-                          'resume_url': ('/games/' + ident if host else seat_path(game.id)) if lobby and (
-                              not table_url or member.role == 'player' and not member.character_ref)
+                          'resume_url': '/games/' + ident if lobby and host and not table_url
+                          else seat_path(game.id) if lobby and member.role == 'player' and not (
+                              table_url and member.character_ref)
                           else table_url or '/sessions/' + ident + '/lobby'})
         items.sort(key=lambda g: (g['state'] == 'running', g['last_seen'] or ''), reverse=True)
         return items
