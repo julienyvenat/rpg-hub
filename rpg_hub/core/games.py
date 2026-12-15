@@ -130,9 +130,10 @@ class Games:
         """Tout ce qui manque, dans l'ordre : services autorisés, univers rattaché, puis « prépare-toi » de la table."""
         with Session(self.accounts.engine) as db:
             game, campaign, lobby = self.host(db, actor, session_id)
-        # ART-10 : « Réessayer » prépare une table qui n'existait pas encore ; elle ne doit pas en faire une deuxième
-        # partie active du même MJ humain.
-        self.single_active(actor, session_id, request_id)
+        # ART-10 : « Réessayer » d'une partie déjà en cours crée une table qui n'existait pas encore ; elle ne doit pas
+        # en faire une deuxième partie active du même MJ humain. Préparer une partie pas encore lancée reste libre.
+        if game.state == 'running':
+            self.single_active(actor, session_id, request_id)
         step = 'services'
         try:
             self.platform.grant_services(campaign.id)

@@ -93,7 +93,7 @@ de `script-src` ni de `style-src` : l'origine de la table (`HUB_TABLE_ORIGIN`) y
 
 **ART-10.** Un MJ humain (MJ actif d'une campagne `gm_type=human`) ne mène qu'une partie active à la fois. Avant de passer
 une séance à `running` (`POST /api/v1/games/{uuid}/start` ou `PATCH /api/v1/sessions/{uuid}` avec `state=running`) ou de la
-reprendre, et avant de relancer sa préparation (« Réessayer », `POST /api/v1/games/{uuid}/prepare`), le hub lit, au nom du MJ, le statut de la table de ses autres séances `running` à MJ humain
+reprendre, et avant de relancer la préparation d’une séance déjà `running` (« Réessayer », `POST /api/v1/games/{uuid}/prepare`), le hub lit, au nom du MJ, le statut de la table de ses autres séances `running` à MJ humain
 (`GET /lifecycle` de rpg-table, `docs/session-lifecycle.md`). Si l'une tourne encore (ni `paused` ni `ended`) : **409**,
 `details: [{code: "gm_game_active", session_id, name}]`, rien ne change. Le salon le dit et propose « Mettre « … » en
 pause et démarrer celle-ci ». Une table jamais préparée (404) ne compte pas. Une table injoignable donne **503** : jamais

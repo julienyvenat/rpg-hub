@@ -535,6 +535,9 @@ def test_retrying_the_preparation_does_not_make_a_second_active_game(hub):
         assert host.post(f'/api/v1/games/{one}/start', headers=hh).status_code == 200
         platform.lifecycles[first['session_id']] = None  # préparation en échec : aucune table
         assert host.post(f'/api/v1/games/{two}/start', headers=hh).status_code == 200
+        # Créer et préparer une autre partie, sans la lancer, reste possible pendant que la seconde tourne.
+        _, three = ready_game(host, hh, player, ph, gm_type='human', name='Troisième')
+        assert host.post(f'/api/v1/games/{three}/prepare', headers=hh).status_code == 200
         retried = host.post(f'/api/v1/games/{one}/prepare', headers=hh)
         assert retried.status_code == 409, retried.text
         assert retried.json()['error']['details'][0]['name'] == 'Seconde'
