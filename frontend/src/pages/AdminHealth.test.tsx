@@ -4,7 +4,8 @@ import App from '../App';
 afterEach(() => {vi.useRealTimers(); vi.unstubAllGlobals(); history.replaceState(null, '', '/'); localStorage.clear();});
 const REQUEST = 'b7c1a7e2-5f43-4a43-9a62-4e3a1f0b7c11';
 const measure = {ts: '2026-12-06T10:00:00.000Z', ok: true, latency_ms: 12, version: '3f2c1ab', started_at: '2026-12-06T08:00:00.000Z', dependencies: {database: {status: 'ok', latency_ms: 1}},
-  metrics: {connections: {active_sessions: 1, connections: 3, latency_ms_p50: 40, latency_ms_max: 90, sessions: [{session_id: 'session/6f1c', connections: 3, latency_ms_p50: 40}]}}};
+  metrics: {connections: {active_sessions: 1, connections: 3, latency_ms_p50: 40, latency_ms_max: 90, sessions: [{session_id: 'session/6f1c', connections: 3, latency_ms_p50: 40}]},
+    timings: {window_s: 3600, table_open: {target_ms: 3000, count: 3, p50_ms: 2500, max_ms: 4100, over_target: 1}, view_switch: {target_ms: 1000, count: 0, p50_ms: null, max_ms: null, over_target: 0}}}};
 const gm = {...measure, version: 'a1b2c3d', metrics: {ai_providers: [{provider: 'claude', kind: 'narration', session_id: null, calls: 12, errors: 1, slow: 0, relays: 0, last_error_at: null}]}};
 const overview = {collector: 'ok', status: {level: 'orange', message: {fr: 'La table de jeu est lente en ce moment.', en: 'The game table is slow right now.'}, notice: null, computed_at: '2026-12-06T10:00:00.000Z', services: {}},
   services: [{service: 'rpg-table', level: 'orange', reason: 'temps de réponse lent', last_measure: measure}, {service: 'rpg-gm-agents', level: 'green', reason: 'normal', last_measure: gm}],
@@ -128,4 +129,12 @@ it('lets a member report a problem from any hub page with an optional sentence',
   expect(sent?.body).toMatchObject({screen: 'hub', text: 'Je ne vois pas ma fiche.'});
   expect(sent?.body).not.toHaveProperty('session_id');
   expect(calls.some(c => c.path.includes('/admin/'))).toBe(false);
+});
+it('shows table opening and view switch times against their targets (ART-6, SA-10b)', async () => {
+  stub('admin');
+  history.replaceState(null, '', '/admin/sante');
+  render(<App/>);
+  const panel = await screen.findByRole('region', {name: 'Ouverture des tables et changements de vue'});
+  expect(within(panel).getByRole('row', {name: 'Ouverture d’une table 3 2,5 s 4,1 s 3 s 1'})).toBeVisible();
+  expect(within(panel).getByRole('row', {name: 'Changement de vue 0 — — 1 s 0'})).toBeVisible();
 });
