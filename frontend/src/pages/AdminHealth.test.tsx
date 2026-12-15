@@ -1,4 +1,4 @@
-import {render, screen, fireEvent, waitFor} from '@testing-library/react';
+import {render, screen, fireEvent, waitFor, within} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import App from '../App';
 afterEach(() => {vi.useRealTimers(); vi.unstubAllGlobals(); history.replaceState(null, '', '/'); localStorage.clear();});
@@ -8,7 +8,10 @@ const measure = {ts: '2026-12-06T10:00:00.000Z', ok: true, latency_ms: 12, versi
 const gm = {...measure, version: 'a1b2c3d', metrics: {ai_providers: [{provider: 'claude', kind: 'narration', session_id: null, calls: 12, errors: 1, slow: 0, relays: 0, last_error_at: null}]}};
 const overview = {collector: 'ok', status: {level: 'orange', message: {fr: 'La table de jeu est lente en ce moment.', en: 'The game table is slow right now.'}, notice: null, computed_at: '2026-12-06T10:00:00.000Z', services: {}},
   services: [{service: 'rpg-table', level: 'orange', reason: 'temps de réponse lent', last_measure: measure}, {service: 'rpg-gm-agents', level: 'green', reason: 'normal', last_measure: gm}],
-  backup: {at: '2026-12-06T03:00:00.000Z', ok: true, size_bytes: 5e6}, notice: null};
+  backup: {at: '2026-12-06T03:00:00.000Z', ok: true, size_bytes: 5e6}, notice: null,
+  ci: [{repo: 'rpg-hub', level: 'green', sha: 'a0cf8d30a7930000000000000000000000000000', url: 'https://github.com/julienyvenat/rpg-hub/commit/a0cf8d30a793/checks', checked_at: '2026-12-15T09:00:00.000Z', failed: [], running: [], error: null},
+    {repo: 'rpg-table', level: 'red', sha: '458fdbf422c50000000000000000000000000000', url: 'https://github.com/julienyvenat/rpg-table/commit/458fdbf422c5/checks', checked_at: '2026-12-15T09:00:00.000Z', running: [], error: 'GitHub : 403',
+      failed: [{name: 'pytest (1)', url: 'https://github.com/julienyvenat/rpg-table/actions/runs/9/job/7', message: 'tests/test_x.py:3 : FAILED tests/test_x.py::test_y'}, {name: 'rapides', url: 'javascript:alert(1)', message: null}]}]};
 const line = {timestamp: '2026-12-06T10:00:00.000Z', level: 'ERROR', service: 'rpg-table', event: 'ws_failed', request_id: REQUEST, session_id: 'session/6f1c'};
 function stub(role: string, status: unknown = {level: 'green', message: {fr: 'Tout fonctionne normalement.', en: 'Everything is working normally.'}, notice: null, computed_at: null}) {
   const calls: {path: string; method?: string; body?: unknown}[] = [];
@@ -46,6 +49,14 @@ it('shows services, AI providers, sessions and backups to the admin, follows a r
   expect(screen.getByText('claude')).toBeVisible();
   expect(screen.getByText(/Parties actives : 1 · connexions : 3/)).toBeVisible();
   expect(screen.getByText(/Dernière sauvegarde : .* · réussie · 5.0 Mo/)).toBeVisible();
+  // CI-8 / SA-10c : état de la CI de chaque dépôt, avec le test en échec et son lien vers GitHub.
+  const ci = screen.getByRole('region', {name: 'Intégration continue'});
+  expect(within(ci).getByRole('row', {name: /rpg-hub Verts a0cf8d30a793/})).toBeVisible();
+  const table = within(ci).getByRole('row', {name: /rpg-table Rouges 458fdbf422c5/});
+  expect(within(table).getByRole('link', {name: 'pytest (1)'})).toHaveAttribute('href', 'https://github.com/julienyvenat/rpg-table/actions/runs/9/job/7');
+  expect(within(table).getByText(/FAILED tests\/test_x.py::test_y/)).toBeVisible();
+  expect(within(table).queryByRole('link', {name: 'rapides'})).toBeNull();  // lien hors de GitHub : texte seul
+  expect(within(table).getByText(/dernier relevé raté \(GitHub : 403\)/)).toBeVisible();
   fireEvent.click(await screen.findByRole('button', {name: REQUEST.slice(0, 8)}));
   await waitFor(() => expect(calls.some(c => c.path.endsWith('/admin/health/logs?request_id='+REQUEST))).toBe(true));
   fireEvent.change(screen.getByLabelText('Message'), {target: {value: 'Maintenance ce soir'}});

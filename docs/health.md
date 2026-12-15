@@ -1,6 +1,6 @@
 # Page santé : page admin, voyant des membres et message manuel
 
-CDC « Page santé de la plateforme », lots 2 (SA-4 à SA-12) et 3 (SA-1 à SA-3). Le hub lit le collecteur `rpg-sante`
+CDC « Page santé de la plateforme », lots 2 (SA-4 à SA-12, SA-10c) et 3 (SA-1 à SA-3). Le hub lit le collecteur `rpg-sante`
 (rpg-platform `sante/README.md`), qui n'a aucune route publique ; il n'en garde rien en base, sauf le message manuel.
 
 ## Réglages
@@ -35,7 +35,7 @@ l'admin : seule sa session navigateur ouvre la page). Aucun outil MCP ni événe
 
 | Route | Rôle |
 |---|---|
-| `GET /api/v1/admin/health/overview` | voyant et raison par service, services (en ligne, temps de réponse, version, dernier redémarrage, base, mesures : stockage des médias, files, carte graphique, fournisseurs d'IA, parties et connexions), dernière sauvegarde, message manuel ; `collector: unavailable` si le collecteur ne répond pas |
+| `GET /api/v1/admin/health/overview` | voyant et raison par service, services (en ligne, temps de réponse, version, dernier redémarrage, base, mesures : stockage des médias, files, carte graphique, fournisseurs d'IA, parties et connexions), dernière sauvegarde, état de la CI de `main` par dépôt (`ci`, relayé de `GET /api/v1/ci` du collecteur ; `null` si le collecteur ne la donne pas ; CDC Intégration continue, CI-8, SA-10c), message manuel ; `collector: unavailable` si le collecteur ne répond pas |
 | `GET /api/v1/admin/health/logs?service=&level=&session_id=&user=&request_id=&since=&until=&limit=` | journaux du collecteur ; `user` = nom du compte du joueur (traduit en identifiant) ; `level` = gravité minimale ; 503 `health_unavailable` si le collecteur ne répond pas |
 | `PUT /api/v1/admin/health/notice` | `{text (1 à 500 caractères), ends_at (dans le futur)}` : publie ou remplace le message (CSRF) |
 | `DELETE /api/v1/admin/health/notice` | retire le message (CSRF) |
