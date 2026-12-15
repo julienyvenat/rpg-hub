@@ -82,8 +82,12 @@ class Sessions:
         if actor['token_use'] != 'user':
             raise AccountError('forbidden', 403)
         if state == 'running' and self.before_start is not None:
-            with Session(self.accounts.engine) as db:
-                self.member(db, actor, ident, gm=True)
+            with Session(self.accounts.engine) as db:  # transition invalide : son refus, sans appeler la table
+                game, _, _ = self.member(db, actor, ident, gm=True)
+                if game.version != version:
+                    raise AccountError('conflict', 409)
+                if NEXT_STATE.get(game.state) != state:
+                    raise AccountError('invalid_transition', 409)
             self.before_start(actor, ident, request_id or str(uuid4()))
         if scheduled_at is not None and (scheduled_at.tzinfo is None or scheduled_at.utcoffset() is None):
             raise AccountError('timezone_required', 422)

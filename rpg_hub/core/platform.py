@@ -82,14 +82,14 @@ class Platform:
 
     # ---- transport ----
     def call(self, service, method, path, user_id, request_id, *, body=None, params=None, anonymous=False, accept=(),
-             refuse=None):
+             refuse=None, read=None):
         """`accept` : statuts d'erreur attendus, rendus comme `None` au lieu d'une erreur (fiche déjà là, univers absent).
         `refuse(status, raw)` traduit un refus amont précis (code TV inconnu…) avant le classement générique."""
         headers = {'X-Request-ID': request_id, 'Accept': 'application/json'}
         if not anonymous:
             headers['Authorization'] = 'Bearer ' + self.token(user_id, service)
         try:
-            with httpx.Client(timeout=httpx.Timeout(5, read=40 if service == 'table' else 10), follow_redirects=False,
+            with httpx.Client(timeout=httpx.Timeout(5, read=read or (40 if service == 'table' else 10)), follow_redirects=False,
                               trust_env=False, transport=self.transport) as client:
                 with client.stream(method, self.origins[service] + path, headers=headers, json=body,
                                    params=params) as response:
@@ -164,7 +164,7 @@ class Platform:
     def lifecycle(self, user_id, session_id, request_id):
         """Statut de la table (`running`, `paused`, `ended`), lu au nom du MJ ; None si la table n'a jamais été préparée."""
         data = self.call('table', 'GET', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/lifecycle',
-                         user_id, request_id, accept=(404,))
+                         user_id, request_id, accept=(404,), read=3)  # lu à l'accueil et au salon : jamais bloquant
         return None if data is None else data.get('status')
 
     def pause(self, user_id, session_id, request_id):

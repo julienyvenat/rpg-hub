@@ -522,6 +522,29 @@ def test_ai_games_and_unreachable_tables_under_the_one_active_game_rule(hub):
         assert host.get(f'/api/v1/games/{human}').json()['paused'] is None
 
 
+def test_retrying_the_preparation_does_not_make_a_second_active_game(hub):
+    """ART-10 : une table jamais préparée ne compte pas ; « Réessayer » sa préparation pendant qu'une autre partie
+    tourne est refusé comme un démarrage. Une transition invalide est refusée sans interroger la table."""
+    app, platform = hub
+    platform.running = True
+    with TestClient(app, base_url=ORIGIN) as host:
+        player = TestClient(app, base_url=ORIGIN)
+        hh, ph = login(host, 'hote'), login(player, 'alice')
+        first, one = ready_game(host, hh, player, ph, gm_type='human', name='Première')
+        _, two = ready_game(host, hh, player, ph, gm_type='human', name='Seconde')
+        assert host.post(f'/api/v1/games/{one}/start', headers=hh).status_code == 200
+        platform.lifecycles[first['session_id']] = None  # préparation en échec : aucune table
+        assert host.post(f'/api/v1/games/{two}/start', headers=hh).status_code == 200
+        retried = host.post(f'/api/v1/games/{one}/prepare', headers=hh)
+        assert retried.status_code == 409, retried.text
+        assert retried.json()['error']['details'][0]['name'] == 'Seconde'
+        platform.fail_lifecycle = 'dependency_unavailable'
+        with Session(app.state.accounts.engine) as db:
+            version = db.get(GameSession, first['session_id']).version
+        again = host.patch(f'/api/v1/sessions/{one}', headers=hh, json={'expected_version': version, 'state': 'running'})
+        assert again.status_code == 409 and again.json()['error']['details'][0]['code'] == 'invalid_transition', again.text
+
+
 def test_current_games_for_the_table_service(hub):
     """Sélecteur de parties de la table (ART-7) : la table lit les parties du compte connecté avec son jeton machine,
     seulement dans les campagnes qui lui sont allouées ; jamais l'état de pause (pas d'appel en retour vers la table)."""
@@ -547,8 +570,11 @@ def test_current_games_for_the_table_service(hub):
                 app.state.games.current(service, 'https://table.test', subject=bad)
             assert refused.value.status == status
         assert len(platform.calls) == calls
-        # Un compte ne lit pas les parties d'un autre.
+        # Un compte ne lit pas les parties d'un autre, un autre service non plus (gm-agents a aussi hub:read).
         assert player.get('/api/v1/games/current', params={'subject': alice}).status_code == 403
+        with pytest.raises(AccountError) as refused:
+            app.state.games.current({**service, 'sub': 'service/gm-agents'}, 'https://table.test', subject=alice)
+        assert refused.value.status == 403
 
 
 def test_table_pause_is_versioned_idempotent_and_retried_once():

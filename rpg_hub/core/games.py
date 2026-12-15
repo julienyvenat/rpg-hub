@@ -130,6 +130,9 @@ class Games:
         """Tout ce qui manque, dans l'ordre : services autorisés, univers rattaché, puis « prépare-toi » de la table."""
         with Session(self.accounts.engine) as db:
             game, campaign, lobby = self.host(db, actor, session_id)
+        # ART-10 : « Réessayer » prépare une table qui n'existait pas encore ; elle ne doit pas en faire une deuxième
+        # partie active du même MJ humain.
+        self.single_active(actor, session_id, request_id)
         step = 'services'
         try:
             self.platform.grant_services(campaign.id)
@@ -328,6 +331,8 @@ class Games:
         machine, limitée aux campagnes qui lui sont allouées, sans `paused` (ce serait un appel en retour vers elle).
         Le MJ d'une partie à MJ humain en pause (ART-10) « reprend » depuis son salon, pas depuis la table figée."""
         if actor['token_use'] == 'service':
+            if actor['sub'] != 'service/table':  # la liste d'un autre compte : réservée au sélecteur de la table
+                raise AccountError('forbidden', 403)
             if not isinstance(subject, str) or not re.fullmatch(r'user/[0-9a-f-]{36}', subject):
                 raise AccountError('invalid_subject', 422)
             user_id = subject
@@ -396,7 +401,8 @@ class Games:
             game = db.get(GameSession, session_id)
             campaign = db.get(Campaign, game.campaign_id) if game is not None else None
             member = db.get(Membership, (campaign.id, actor['sub'])) if campaign is not None else None
-            if campaign is None or campaign.gm_type != 'human' or member is None or member.role != 'gm':
+            if campaign is None or campaign.gm_type != 'human' or member is None or not member.active \
+                    or member.role != 'gm':
                 return
             others = []
             for other in db.exec(select(GameSession).join(Campaign, Campaign.id == GameSession.campaign_id)
