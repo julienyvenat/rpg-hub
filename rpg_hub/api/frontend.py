@@ -28,8 +28,9 @@ def register_frontend(app, settings):
     directory = Path(os.environ.get('HUB_FRONTEND_DIR', str(Path(__file__).parents[2]/'frontend'/'dist')))
     headers = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
                'X-Content-Type-Options': 'nosniff',
-               # ART-4 : l'accueil précharge le bundle public de la table (`<link rel="prefetch">`, régi par default-src) ;
-               # les directives qui en hériteraient restent limitées au hub.
+               # ART-4 : l'accueil précharge le bundle public de la table. En CSP niveau 3, une requête d'initiateur
+               # `prefetch` (avec ou sans `as`) relève de default-src, pas de script-src ni style-src : l'origine de la
+               # table doit y rester. Les directives qui en hériteraient restent limitées au hub.
                'Content-Security-Policy': "default-src 'self' "+table_origin(settings)+"; script-src 'self'; "
                "style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; frame-src 'self'; "
                "worker-src 'self'; media-src 'self'; manifest-src 'self'; object-src 'none'; "

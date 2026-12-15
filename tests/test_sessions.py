@@ -135,7 +135,8 @@ def test_routes_csrf_context_safe_table_url_and_dependency_failure(setup):
 def test_table_origin_rejects_untrusted_configuration(tmp_path,monkeypatch):
     from rpg_hub.api.sessions import table_origin
     settings=Settings(tmp_path,'sqlite://')
-    for value in ('https://evil.test/path','https://user:secret@evil.test','http://table.test','https://table.test?next=evil'):
+    for value in ('https://evil.test/path','https://user:secret@evil.test','http://table.test','https://table.test?next=evil',
+                'https://table.test;script-src *','https://table .test'):
         monkeypatch.setenv('HUB_TABLE_ORIGIN',value)
         with pytest.raises(ValueError):table_origin(settings)
 

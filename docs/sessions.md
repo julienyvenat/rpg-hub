@@ -84,6 +84,7 @@ téléphone, ART-3). La table exige toujours une session : sans elle, le lien pa
 l'accueil pose `<link rel="prefetch" as="script">` vers `<origine de la table>/static/play/app.js` et
 `<link rel="prefetch" as="style">` vers `…/app.css` : « Reprendre » ouvre alors une table dont le code est déjà dans le
 cache du navigateur (servi `public, max-age=300` par rpg-table). Seuls ces fichiers statiques publics sont préchargés,
-jamais une adresse d'API ni une donnée de compte (ART-17) ; une partie pas encore lancée ne précharge rien. Le
-préchargement relève de `default-src` dans la CSP : l'origine de la table (`HUB_TABLE_ORIGIN`) y figure, et
+jamais une adresse d'API ni une donnée de compte (ART-17) ; une partie pas encore lancée ne précharge rien. En
+CSP niveau 3, une requête de préchargement (initiateur `prefetch`, quel que soit `as`) relève de `default-src`, pas
+de `script-src` ni de `style-src` : l'origine de la table (`HUB_TABLE_ORIGIN`) y figure, et
 `frame-src`, `worker-src`, `media-src`, `manifest-src` restent explicitement limitées au hub.

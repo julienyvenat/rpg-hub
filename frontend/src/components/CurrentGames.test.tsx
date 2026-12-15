@@ -50,14 +50,15 @@ it('selects the direct link when the phone cannot copy it (no clipboard)', async
   expect(document.activeElement).toBe(field);
 });
 it('prefetches the table bundle only while a game can be resumed at the table, and only its public static files (ART-4, ART-17)', async () => {
-  const prefetched = () => [...document.querySelectorAll<HTMLLinkElement>('link[rel="prefetch"]')].map(l => [l.getAttribute('as'), l.href]);
+  const prefetched = () => [...document.head.querySelectorAll<HTMLLinkElement>('link[rel="prefetch"]')].map(l => [l.getAttribute('as'), l.href]);
   localStorage.setItem('hub-lang', 'fr'); history.replaceState(null, '', '/dashboard'); stub([running, {...running, session_id: 'session/33333333-3333-4333-8333-333333333333'}, open]);
   const {unmount} = render(<App/>);
   await screen.findByRole('region', {name: 'Parties en cours'});
   expect(prefetched()).toEqual([['script', 'https://table.test/static/play/app.js'], ['style', 'https://table.test/static/play/app.css']]);
   unmount(); expect(prefetched()).toEqual([]);
   // Une partie pas encore lancée n'a pas de table : rien à préparer.
-  stub([open]); render(<App/>);
+  stub([open]); const second = render(<App/>);
   await screen.findByRole('region', {name: 'Parties en cours'});
   expect(prefetched()).toEqual([]);
+  second.unmount();
 });
