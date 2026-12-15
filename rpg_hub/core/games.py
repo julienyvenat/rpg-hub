@@ -7,6 +7,7 @@ rattache depuis le salon (P-5) ; le hub ne fait que relayer, avec le jeton de l'
 """
 from datetime import datetime, timedelta
 import hashlib
+import re
 import secrets
 from urllib.parse import urlencode
 
@@ -14,7 +15,7 @@ from sqlalchemy import Column, JSON
 from sqlmodel import Field, Session, SQLModel, select
 
 from .accounts import AccountError, User, now, utc
-from .campaigns import Campaign, Membership
+from .campaigns import Campaign, Membership, service_allocated
 from .limits import THEMES
 from .observability import bind
 from .onboarding import game_progress
@@ -179,7 +180,7 @@ class Games:
                 raise AccountError('no_ready_player', 409)
         # Sans accord du fournisseur principal, la séance refuse de passer en cours (Providers.guard_start).
         if game.state == 'open':
-            self.sessions.update(actor, session_id, game.version, state='running')
+            self.sessions.update(actor, session_id, game.version, state='running', request_id=request_id)
         return self.prepare(actor, session_id, request_id)
 
     def limits_check(self, actor, session_id):
@@ -316,40 +317,123 @@ class Games:
             return [{'session_id': game.id, 'name': game.names.get(lobby.lang) or game.names.get('en') or
                      game.names.get('fr'), 'state': game.state} for lobby, game in rows]
 
-    def current(self, actor, table_origin):
+    def current(self, actor, table_origin, *, subject=None, request_id=None):
         """ART-2, ART-3 : les parties ouvertes ou en cours dont on est membre actif, les plus récentes d'abord.
 
         `resume_url` mène à sa place : la table quand la partie tourne (c'est aussi le lien direct), sinon le salon de
         l'hôte, la place du joueur sur le hub (aussi quand il n'a pas encore de personnage) ou, pour un MJ qui n'est pas
-        l'hôte, le lobby de la séance. Aucune partie d'une campagne dont on n'est pas membre actif."""
-        if actor['token_use'] != 'user':
+        l'hôte, le lobby de la séance. Aucune partie d'une campagne dont on n'est pas membre actif.
+
+        Sélecteur de parties (ART-7) : la table lit la liste du compte connecté chez elle (`subject`) avec son jeton
+        machine, limitée aux campagnes qui lui sont allouées, sans `paused` (ce serait un appel en retour vers elle).
+        Le MJ d'une partie à MJ humain en pause (ART-10) « reprend » depuis son salon, pas depuis la table figée."""
+        if actor['token_use'] == 'service':
+            if not isinstance(subject, str) or not re.fullmatch(r'user/[0-9a-f-]{36}', subject):
+                raise AccountError('invalid_subject', 422)
+            user_id = subject
+        elif actor['token_use'] != 'user' or subject is not None:
             raise AccountError('forbidden', 403)
+        else:
+            user_id = actor['sub']
         with Session(self.accounts.engine) as db:
             rows = db.exec(select(GameSession, Campaign, Membership, GameLobby, SessionParticipant)
                            .join(Campaign, Campaign.id == GameSession.campaign_id)
-                           .join(Membership, (Membership.campaign_id == Campaign.id) & (Membership.user_id == actor['sub']))
+                           .join(Membership, (Membership.campaign_id == Campaign.id) & (Membership.user_id == user_id))
+                           .join(User, User.id == Membership.user_id)
                            .join(GameLobby, GameLobby.session_id == GameSession.id, isouter=True)
                            .join(SessionParticipant, (SessionParticipant.session_id == GameSession.id)
-                                 & (SessionParticipant.user_id == actor['sub']), isouter=True)
-                           .where(Membership.active == True, GameSession.state.in_(('open', 'running')))).all()
+                                 & (SessionParticipant.user_id == user_id), isouter=True)
+                           .where(Membership.active == True, User.active == True,
+                                  GameSession.state.in_(('open', 'running')))).all()
+            if actor['token_use'] == 'service':
+                from rpg_hub.identity.issuer import ServiceClient
+                client = db.get(ServiceClient, actor['sub'].removeprefix('service/'))
+                rows = [row for row in rows if service_allocated(client, row[1].id)]
         items = []
         for game, campaign, member, lobby, seen in rows:
             ident = game.id.removeprefix('session/')
             table_url = table_origin + '/sessions/' + ident if game.state == 'running' else None
-            host = lobby is not None and lobby.host_id == actor['sub']
+            host = lobby is not None and lobby.host_id == user_id
             lang = lobby.lang if lobby else 'fr'
+            paused = None if actor['token_use'] == 'service' else self.paused(actor, game, campaign, member.role,
+                                                                                    request_id)
             items.append({'session_id': game.id, 'campaign_id': campaign.id,
                           'name': game.names.get(lang) or game.names.get('en') or game.names.get('fr'),
                           'state': game.state, 'gm_type': campaign.gm_type, 'role': member.role, 'host': host,
                           'character_ref': member.character_ref,
                           'last_seen': utc(seen.last_seen).isoformat().replace('+00:00', 'Z') if seen else None,
                           'table_url': table_url,
-                          'resume_url': '/games/' + ident if lobby and host and not table_url
+                          'resume_url': '/games/' + ident if lobby and host and (not table_url or paused)
                           else seat_path(game.id) if lobby and member.role == 'player' and not (
                               table_url and member.character_ref)
-                          else table_url or '/sessions/' + ident + '/lobby'})
+                          else table_url or '/sessions/' + ident + '/lobby'}
+                         | ({} if actor['token_use'] == 'service' else {'paused': paused}))
         items.sort(key=lambda g: (g['state'] == 'running', g['last_seen'] or ''), reverse=True)
         return items
+
+    # ---- une seule partie active par MJ humain (ART-10) ----
+    def paused(self, actor, game, campaign, role, request_id):
+        """Pause de la table, montrée au MJ d'une partie à MJ humain en cours ; None ailleurs ou si la table ne répond
+        pas (l'accueil et le salon restent lisibles sans elle)."""
+        if game.state != 'running' or campaign.gm_type != 'human' or role != 'gm':
+            return None
+        try:
+            return self.platform.lifecycle(actor['sub'], game.id, request_id) == 'paused'
+        except AccountError:
+            return None
+
+    def host_paused(self, actor, session_id, request_id):
+        with Session(self.accounts.engine) as db:
+            game, campaign, role = self.sessions.member(db, actor, session_id, gm=True)
+        return self.paused(actor, game, campaign, role, request_id)
+
+    def single_active(self, actor, session_id, request_id):
+        """Avant de lancer ou de reprendre `session_id` : un MJ humain ne mène qu'une partie active. Une autre partie
+        à MJ humain qu'il mène et dont la table tourne encore (ni en pause ni finie) refuse le passage (409
+        `gm_game_active`, avec la partie à mettre en pause). Table injoignable : l'erreur remonte (503), jamais de passage
+        silencieux. Une partie menée par le MJ IA n'est pas concernée."""
+        with Session(self.accounts.engine) as db:
+            game = db.get(GameSession, session_id)
+            campaign = db.get(Campaign, game.campaign_id) if game is not None else None
+            member = db.get(Membership, (campaign.id, actor['sub'])) if campaign is not None else None
+            if campaign is None or campaign.gm_type != 'human' or member is None or member.role != 'gm':
+                return
+            others = []
+            for other in db.exec(select(GameSession).join(Campaign, Campaign.id == GameSession.campaign_id)
+                                 .join(Membership, (Membership.campaign_id == Campaign.id)
+                                       & (Membership.user_id == actor['sub']))
+                                 .where(Campaign.gm_type == 'human', Membership.active == True, Membership.role == 'gm',
+                                        GameSession.state == 'running', GameSession.id != session_id)
+                                 .order_by(GameSession.id)).all():
+                lobby = db.get(GameLobby, other.id)
+                lang = lobby.lang if lobby else 'fr'
+                others.append((other.id, other.names.get(lang) or other.names.get('en') or other.names.get('fr')))
+        for other, name in others:
+            if self.platform.lifecycle(actor['sub'], other, request_id) == 'running':
+                raise AccountError('gm_game_active', 409, detail={'session_id': other, 'name': name})
+
+    def pause(self, actor, session_id, request_id):
+        """« Mettre en pause » proposé au refus : la table de cette partie passe en pause (état sauvegardé)."""
+        with Session(self.accounts.engine) as db:
+            game, _, _ = self.sessions.member(db, actor, session_id, gm=True)
+        if actor['token_use'] != 'user':
+            raise AccountError('forbidden', 403)
+        if game.state != 'running':
+            raise AccountError('invalid_transition', 409)
+        self.platform.pause(actor['sub'], session_id, request_id)
+        return {'session_id': session_id, 'paused': True}
+
+    def resume(self, actor, session_id, request_id):
+        """Reprendre une partie en pause, sous la même règle qu'un lancement."""
+        with Session(self.accounts.engine) as db:
+            game, _, _ = self.sessions.member(db, actor, session_id, gm=True)
+        if actor['token_use'] != 'user':
+            raise AccountError('forbidden', 403)
+        if game.state != 'running':
+            raise AccountError('invalid_transition', 409)
+        self.single_active(actor, session_id, request_id)
+        self.platform.resume(actor['sub'], session_id, request_id)
+        return {'session_id': session_id, 'paused': False}
 
     # ---- télé (P-5) ----
     def tvs(self, actor, session_id, request_id):

@@ -7,6 +7,7 @@ explicite, `dependency_refused` (409) : le salon de l'hôte les affiche et propo
 """
 import json
 import os
+from uuid import uuid4
 from urllib.parse import urlsplit
 
 import httpx
@@ -159,6 +160,34 @@ class Platform:
     def preparation(self, user_id, session_id, request_id):
         return self.call('table', 'GET', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/prepare',
                          user_id, request_id)
+
+    def lifecycle(self, user_id, session_id, request_id):
+        """Statut de la table (`running`, `paused`, `ended`), lu au nom du MJ ; None si la table n'a jamais été préparée."""
+        data = self.call('table', 'GET', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/lifecycle',
+                         user_id, request_id, accept=(404,))
+        return None if data is None else data.get('status')
+
+    def pause(self, user_id, session_id, request_id):
+        self.switch(user_id, session_id, request_id, 'pause', 'paused')
+
+    def resume(self, user_id, session_id, request_id):
+        self.switch(user_id, session_id, request_id, 'resume', 'running')
+
+    def switch(self, user_id, session_id, request_id, command, target):
+        """Pause ou reprise de la table (rpg-table `docs/session-lifecycle.md`) : commande versionnée, rejouée une fois si la
+        table a bougé entre la lecture et l'envoi ; déjà dans l'état voulu, rien n'est envoyé."""
+        path = '/api/v1/sessions/' + session_id.removeprefix('session/')
+        for attempt in range(2):
+            data = self.call('table', 'GET', path + '/lifecycle', user_id, request_id)
+            if data.get('status') == target:
+                return
+            try:
+                self.call('table', 'POST', path + '/' + command, user_id, request_id,
+                          body={'operation_id': str(uuid4()), 'expected_version': data.get('version')})
+                return
+            except AccountError as error:
+                if error.code != 'dependency_refused' or attempt:
+                    raise
 
     def tv_pair(self, user_id, session_id, code, request_id):
         """P-5 : l'hôte rattache la télé qui affiche `code` (jeton de l'hôte, audience rpg-table)."""

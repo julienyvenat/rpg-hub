@@ -37,6 +37,9 @@ class Sessions:
         self.accounts = accounts
         self.campaigns = campaigns
         self.providers = providers
+        # Une seule partie active par MJ humain (ART-10) : Games.single_active, branché par l'API des parties. Hors
+        # transaction : il interroge la table.
+        self.before_start = None
 
     def member(self, db, actor, ident, gm=False):
         game = db.get(GameSession, ident)
@@ -74,9 +77,14 @@ class Sessions:
             rows = db.exec(statement.order_by(GameSession.scheduled_at, GameSession.id).offset(offset).limit(limit)).all()
             return rows, total
 
-    def update(self, actor, ident, version, *, state=None, names=None, scheduled_at=None, voice_enabled=None):
+    def update(self, actor, ident, version, *, state=None, names=None, scheduled_at=None, voice_enabled=None,
+               request_id=None):
         if actor['token_use'] != 'user':
             raise AccountError('forbidden', 403)
+        if state == 'running' and self.before_start is not None:
+            with Session(self.accounts.engine) as db:
+                self.member(db, actor, ident, gm=True)
+            self.before_start(actor, ident, request_id or str(uuid4()))
         if scheduled_at is not None and (scheduled_at.tzinfo is None or scheduled_at.utcoffset() is None):
             raise AccountError('timezone_required', 422)
         with Session(self.accounts.engine) as db:

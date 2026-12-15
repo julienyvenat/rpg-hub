@@ -36,8 +36,8 @@ def csrf(cookie):
 
 
 class AccountError(ValueError):
-    def __init__(self,code,status=400,*,retry_after=None):
-        self.code,self.status,self.retry_after=code,status,retry_after
+    def __init__(self,code,status=400,*,retry_after=None,detail=None):
+        self.code,self.status,self.retry_after,self.detail=code,status,retry_after,detail
         super().__init__(code)
 
 
