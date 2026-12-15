@@ -32,6 +32,7 @@ class Collector:
         self.computed_at = None
         self.down = False
         self.hang = False
+        self.ci = None
         self.calls = []
         self.logs = [{'timestamp': '2026-12-06T10:00:00.000Z', 'level': 'ERROR', 'service': 'rpg-table',
                       'event': 'ws_failed', 'request_id': 'b7c1a7e2-5f43-4a43-9a62-4e3a1f0b7c11',
@@ -61,6 +62,8 @@ class Collector:
                                                         'last_measure': measure}], 'computed_at': computed})
         if path == '/api/v1/backup':
             return httpx.Response(200, json={'backup': {'at': computed, 'ok': True, 'size_bytes': 1024}})
+        if path == '/api/v1/ci' and self.ci is not None:
+            return httpx.Response(200, json={'items': self.ci})
         if path == '/api/v1/logs':
             return httpx.Response(200, json={'items': self.logs})
         return httpx.Response(404, json={'error': {'code': 'not_found', 'message': 'x', 'details': []}})
@@ -133,6 +136,29 @@ def test_admin_overview_gathers_services_backup_notice_and_answers_fast(hub, col
     assert body['backup'] == {'at': body['backup']['at'], 'ok': True, 'size_bytes': 1024}
     assert body['notice']['text'] == 'Maintenance ce soir de 21 h à 22 h.'
     assert {call.headers['Authorization'] for call in collector.calls} == {'Bearer ' + API_TOKEN}
+
+
+CI = [{'repo': 'rpg-table', 'level': 'red', 'sha': 'c' * 40, 'checked_at': '2026-12-15T09:00:00.000Z',
+       'url': 'https://github.com/julienyvenat/rpg-table/commit/' + 'c' * 40 + '/checks', 'running': [], 'error': None,
+       'failed': [{'name': 'pytest (1)', 'url': 'https://github.com/julienyvenat/rpg-table/actions/runs/9/job/7',
+                   'message': 'tests/test_x.py:3 : FAILED tests/test_x.py::test_y'}]}]
+
+
+def test_admin_overview_shows_the_ci_of_each_repository(hub, collector):
+    # CDC Intégration continue, CI-8 ; page santé, SA-10c : relayé tel quel depuis le collecteur.
+    _, client = hub
+    login(client, 'admin')
+    collector.ci = CI
+    body = client.get('/api/v1/admin/health/overview').json()
+    assert body['collector'] == 'ok' and body['ci'] == CI
+
+
+def test_admin_overview_without_ci_from_an_older_collector_shows_the_rest(hub, collector):
+    _, client = hub
+    login(client, 'admin')
+    collector.ci = None  # collecteur d'avant le lot 4 : /api/v1/ci répond 404
+    body = client.get('/api/v1/admin/health/overview').json()
+    assert body['collector'] == 'ok' and body['ci'] is None and body['services'] and body['backup']
 
 
 def test_admin_overview_stays_under_two_seconds_when_the_collector_hangs(hub, collector):

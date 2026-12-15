@@ -102,14 +102,20 @@ class Health:
         return light | {'notice': self.notice()}
 
     def overview(self):
-        """Page admin : voyant, services (dernière mesure), sauvegarde, message manuel. Un échec arrête la lecture."""
+        """Page admin : voyant, services (dernière mesure), sauvegarde, CI des dépôts, message manuel. Un échec arrête la
+        lecture, sauf celui de la CI (collecteur d'avant le lot 4 de l'intégration continue : `ci` reste None)."""
         deadline = time.monotonic() + BUDGET_S
-        body = {'collector': 'ok', 'services': [], 'backup': None}
+        body = {'collector': 'ok', 'services': [], 'backup': None, 'ci': None}
         try:
             with self.client() as client:
                 status = self.fetch(client, '/api/v1/status', deadline)
                 body['services'] = self.fetch(client, '/api/v1/services', deadline).get('items') or []
                 body['backup'] = self.fetch(client, '/api/v1/backup', deadline).get('backup')
+                try:
+                    items = self.fetch(client, '/api/v1/ci', deadline).get('items')
+                    body['ci'] = items if isinstance(items, list) else None
+                except Unavailable:
+                    pass
         except Unavailable:
             status, body['collector'] = None, 'unavailable'
         light = self.light(status)
