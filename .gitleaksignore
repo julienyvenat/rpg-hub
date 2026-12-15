@@ -1,0 +1,13 @@
+# CDC Intégration continue, lot 2 (CI-7) : base de départ de gitleaks, faux secrets de test déjà dans l'historique
+# (vérifiés un par un le 15/12/2026). N'ajouter ici que des faux secrets ; un nouveau porte plutôt `gitleaks:allow`
+# en commentaire sur sa ligne.
+2116851d2399efdf50956b1ce0577ac30d1aa8a9:tests/test_ai_providers.py:generic-api-key:24
+39fe03cebc1481c201edb8cb096323e0f51fbe87:tests/test_guided_messages.py:generic-api-key:16
+4d5c3667edb3ca6fd5253c82eb65e13a06cd7d92:tests/test_logs_context.py:jwt:23
+4f1168792a2e25191a122aded0a03ccb12c49d9d:tests/test_sante_page.py:generic-api-key:18
+8d5db7174d34580e2401bce78b0dba519b3124df:tests/test_sante.py:generic-api-key:17
+908c65692a6b6b59ba8b228add9960ce32bc8b20:tests/test_sante.py:generic-api-key:17
+e46ada6e642719432e71547dc094db1d22a1a0f7:tests/test_guided_messages.py:generic-api-key:16
+f945acf04942e91acfb1dfe226dc41d5c47ab7b9:tests/test_sante_page.py:generic-api-key:18
+fb8b4e5d98bdf69f99ac25d6da62f9fdf5dec05a:tests/test_logs_context.py:jwt:23
+fddff0b79dd7c412c36ab03ce73e74e737aecf87:tests/test_ai_providers.py:generic-api-key:24
