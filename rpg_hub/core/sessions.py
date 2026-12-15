@@ -172,7 +172,4 @@ class Sessions:
             provider = self.providers.public_view(db, game, campaign) if self.providers is not None else None
             # ME-15 : la table donne les boutons de l'hôte à son remplaçant quand il se déconnecte.
             host = {'user_id': lobby.host_id, 'substitute_id': lobby.substitute_id} if lobby else None
-            # Accès rapide (ART-1) : la fiche assignée au lecteur, pour que la table rejoigne sa place sans clic.
-            seat = db.get(Membership, (campaign.id, actor['sub'])) if actor['token_use'] == 'user' else None
-            return (game, campaign, role, lobby.scenario_ref if lobby else None, demo, provider, host,
-                    seat.character_ref if seat else None, participants, total)
+            return game, campaign, role, lobby.scenario_ref if lobby else None, demo, provider, host, participants, total

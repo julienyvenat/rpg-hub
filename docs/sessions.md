@@ -78,7 +78,3 @@ place du joueur `/games/<uuid>/seat` ou le lobby `/sessions/<uuid>/lobby` d'une 
 (`/dashboard`) affiche ces parties en tête, FR + EN, avec le lien direct à copier (favori, écran d'accueil du
 téléphone, ART-3). La table exige toujours une session : sans elle, le lien passe par la connexion du hub puis revient
 à la partie (rpg-table `docs/browser.md`, « Accès rapide »).
-
-Le contexte de séance porte `viewer_character_ref` : la fiche assignée au lecteur humain (`null` pour un MJ, un joueur
-sans personnage ou un jeton machine). Rien d'un autre compte. La table s'en sert pour rejoindre sans clic la place d'un
-joueur déjà assis ; sans fiche assignée, elle le renvoie choisir son personnage plutôt que d'échouer.
