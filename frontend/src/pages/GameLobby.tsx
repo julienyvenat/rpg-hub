@@ -4,6 +4,8 @@ import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
 import {ActionForm, Feedback, field} from '../components/Feedback';
 import {TvBlock} from '../components/TvBlock';
+import {ApiError} from '../utils/api';
+import {makeText, useLang} from '../utils/i18n';
 import {aiModes, consentNames, playerStatus, stateName, type AiDesignee, type AiMode, type AiModel, type GameLobby as Lobby} from '../types';
 const aiGm: Record<string, string> = {connected: 'MJ IA branché', waiting_start: 'MJ IA branché au démarrage', waiting_players: 'MJ IA en attente d\'un perso', failed: 'MJ IA non branché', not_needed: 'MJ humain'};
 type LimitsCheck = {status: 'checked' | 'unavailable' | 'no_scenario' | 'waiting'; warnings: {theme: string; label: string}[]; complete: boolean; stale?: boolean};
@@ -36,9 +38,18 @@ function AiPanel({data, change}: {data: Lobby; change: (body: unknown) => Promis
     {ai.provider.consent === 'refused' && <p className="notice error" role="alert">{ai.provider.username} a refusé : désignez un autre membre.</p>}
     {ai.editable && models.data && <details><summary>Changer le fournisseur ou la relève</summary><ActionForm label="Enregistrer et demander les accords" action={async f => {const main = read(f, 'p_'); const relays = ['r1_', 'r2_'].map(p => read(f, p)).filter(r => r.user_id); await change({mode: main.mode, model: main.model, provider_id: main.user_id, fallback: relays});}}>{choice('p_', 'Fournisseur principal', ai.provider)}{choice('r1_', 'Relève 1', ai.fallback[0], true)}{choice('r2_', 'Relève 2', ai.fallback[1], true)}</ActionForm></details>}</section>;
 }
+const text = makeText({
+  active: 'Vous menez déjà « {name} » : un MJ humain ne mène qu’une partie à la fois.',
+  pauseStart: 'Mettre « {name} » en pause et démarrer celle-ci', pauseResume: 'Mettre « {name} » en pause et reprendre celle-ci',
+  paused: 'Cette partie est en pause : sa table est figée jusqu’à sa reprise.', resume: 'Reprendre la partie',
+}, {
+  active: 'You are already running “{name}”: a human GM runs one game at a time.',
+  pauseStart: 'Pause “{name}” and start this one', pauseResume: 'Pause “{name}” and resume this one',
+  paused: 'This game is paused: its table is frozen until you resume it.', resume: 'Resume the game',
+});
 /** Salon de l'hôte (P-3, P-5, OT-4) : invitation, télé, statut des joueurs, état de la table et « Réessayer ». */
 export default function GameLobby() {
-  const {id} = useParams(); const {mutate} = useAuth(); const base = '/games/'+id;
+  const {id} = useParams(); const {mutate} = useAuth(); const base = '/games/'+id; const lang = useLang();
   const {data, error, reload} = useResource<Lobby>(base, 5000);
   const limits = useResource<LimitsCheck>(base+'/limits-check'); const [check, setCheck] = useState<LimitsCheck | null>(null);
   const [busy, setBusy] = useState(false); const [actionError, setActionError] = useState('');
@@ -50,11 +61,25 @@ export default function GameLobby() {
   // Au démarrage, le contrôle est fait s'il ne l'a pas encore été.
   const state = data?.state;
   useEffect(() => {if (state && state !== 'open' && shown?.status === 'waiting' && !busy) void runCheck();}, [state, shown?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ART-10 : un MJ humain ne mène qu'une partie active ; le refus du hub nomme celle à mettre en pause.
+  const [active, setActive] = useState<{session_id: string; name: string; retry: string} | null>(null);
   async function act(path: string, body?: unknown, method?: string) {
+    setBusy(true); setActionError(''); setActive(null);
+    try {await mutate(base+path, body, method); reload();} catch (err) {
+      const other = err instanceof ApiError ? err.details.find((d): d is {code: string; session_id: string; name: string} =>
+        typeof d === 'object' && d !== null && (d as {code?: unknown}).code === 'gm_game_active') : undefined;
+      if (other) setActive({session_id: other.session_id, name: other.name || other.session_id, retry: path});
+      else setActionError((err as Error).message);
+    } finally {setBusy(false);}
+  }
+  async function pauseOther() {
+    if (!active) return;
     setBusy(true); setActionError('');
-    try {await mutate(base+path, body, method); reload();} catch (err) {setActionError((err as Error).message);} finally {setBusy(false);}
+    try {await mutate('/games/'+active.session_id.split('/').pop()+'/pause');} catch (err) {setActionError((err as Error).message); setBusy(false); return;}
+    setBusy(false); await act(active.retry);
   }
   if (!data) return <Feedback error={error} loading={!error}/>;
+  const tr = text(lang);
   const configure = async (body: unknown) => {await mutate(base+'/ai', body, 'PUT'); reload();};
   const t = data.table; const ready = data.players.filter(p => p.status === 'ready').length;
   return <><Link to="/dashboard">← Vos campagnes</Link><header className="page-heading"><p className="eyebrow">Salon de l'hôte</p><h1>{data.name}</h1><p>{data.scenario?.name || 'Partie libre'} · <span className="badge">{stateName[data.state]}</span></p></header><Feedback error={error || actionError}/>
@@ -63,6 +88,8 @@ export default function GameLobby() {
   <section className="panel"><h2>La table</h2><ul className="checks"><li className={t.table_ready ? 'ok' : 'ko'}>{t.table_ready ? 'Table prête' : 'Table en préparation'}</li>{data.gm_type === 'ai' && <li className={t.ai_gm === 'connected' ? 'ok' : t.ai_gm === 'failed' ? 'ko' : ''}>{aiGm[t.ai_gm || ''] || 'MJ IA en attente'}</li>}</ul>{t.status === 'failed' && <p className="notice error" role="alert">La préparation a échoué{t.error_code ? ' ('+t.error_code+')' : ''}. Vous pouvez réessayer : seul ce qui manque sera refait.</p>}<button className="secondary" disabled={busy} onClick={() => void act('/prepare')}>Réessayer</button>
   <h2>Les joueurs · {ready} prêt{ready > 1 ? 's' : ''} / {data.expected_players}</h2>{!data.players.length && <p>Personne n'a encore rejoint. Partagez le QR code ou le lien.</p>}{data.players.map(p => <div className="member" key={p.user_id}><span>{p.username}<small>{p.character_ref || 'Choisit son personnage…'}{p.private_audio ? ' · audio privé' : ''}</small></span><span className={'badge status-'+p.status}>{playerStatus[p.status]}</span></div>)}
   {data.players.length > 0 && data.state !== 'closed' && <label>Remplaçant si vous vous déconnectez<select value={data.substitute_id ?? ''} disabled={busy} onChange={e => void act('/substitute', {user_id: e.target.value || null}, 'PUT')}><option value="">Le premier joueur arrivé</option>{data.players.map(p => <option key={p.user_id} value={p.user_id}>{p.username}</option>)}</select><small>Il reçoit vos boutons d'hôte à la table pendant votre absence et vous les rend à votre retour.</small></label>}
+  {active && <div className="notice error" role="alert"><p>{tr('active', {name: active.name})}</p><button disabled={busy} onClick={() => void pauseOther()}>{tr(active.retry === '/resume' ? 'pauseResume' : 'pauseStart', {name: active.name})}</button></div>}
+  {data.paused && <div className="notice" role="status"><p>{tr('paused')}</p><button disabled={busy} onClick={() => void act('/resume')}>{tr('resume')}</button></div>}
   {data.state === 'open' && <><button disabled={busy || !data.can_start} onClick={() => void act('/start')}>Démarrer la partie</button>{!data.can_start && <p>Il suffit d'un joueur prêt pour démarrer ; les retardataires pourront rejoindre en cours de partie.</p>}</>}
   {data.state === 'open' && data.gm_type === 'ai' && data.ai && !data.ai.ready && <p>Le démarrage en MJ IA attend l'accord du fournisseur principal.</p>}
   {data.table_url && <p><a className="button" href={data.table_url} rel="noreferrer">Ouvrir la table de jeu →</a></p>}</section>{data.ai && <AiPanel data={data} change={configure}/>}</div></>;

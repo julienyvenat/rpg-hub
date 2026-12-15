@@ -88,3 +88,29 @@ jamais une adresse d'API ni une donnée de compte (ART-17) ; une partie pas enco
 CSP niveau 3, une requête de préchargement (initiateur `prefetch`, quel que soit `as`) relève de `default-src`, pas
 de `script-src` ni de `style-src` : l'origine de la table (`HUB_TABLE_ORIGIN`) y figure, et
 `frame-src`, `worker-src`, `media-src`, `manifest-src` restent explicitement limitées au hub.
+
+## Accès rapide : une seule partie active par MJ humain, liste pour la table (lot 4)
+
+**ART-10.** Un MJ humain (MJ actif d'une campagne `gm_type=human`) ne mène qu'une partie active à la fois. Avant de passer
+une séance à `running` (`POST /api/v1/games/{uuid}/start` ou `PATCH /api/v1/sessions/{uuid}` avec `state=running`) ou de la
+reprendre, le hub lit, au nom du MJ, le statut de la table de ses autres séances `running` à MJ humain
+(`GET /lifecycle` de rpg-table, `docs/session-lifecycle.md`). Si l'une tourne encore (ni `paused` ni `ended`) : **409**,
+`details: [{code: "gm_game_active", session_id, name}]`, rien ne change. Le salon le dit et propose « Mettre « … » en
+pause et démarrer celle-ci ». Une table jamais préparée (404) ne compte pas. Une table injoignable donne **503** : jamais
+de passage silencieux. Une partie menée par le MJ IA n'est pas concernée. Deux lancements simultanés du même MJ ne sont
+pas sérialisés (risque accepté : un seul geste humain à la fois).
+
+- `POST /api/v1/games/{uuid}/pause` (MJ de la campagne, session navigateur ou jeton utilisateur ; joueur 404) : la table
+  passe en pause (`POST /pause`, commande versionnée relue et renvoyée une fois si la table a bougé ; déjà en pause, rien
+  n'est envoyé). `{session_id, paused: true}`.
+- `POST /api/v1/games/{uuid}/resume` : même règle qu'un lancement (409 `gm_game_active` si une autre tourne), puis
+  `POST /resume` de la table. `{session_id, paused: false}`.
+- Le salon (`GET /api/v1/games/{uuid}`) et `GET /api/v1/games/current` portent `paused` : booléen pour le MJ d'une partie à
+  MJ humain en cours, `null` ailleurs ou si la table ne répond pas. « Reprendre » d'une partie en pause mène l'hôte à son
+  salon (bouton « Reprendre la partie »), pas à la table figée.
+
+**ART-7.** `GET /api/v1/games/current?subject=user/<uuid>` avec le **jeton machine** de rpg-table (`hub:read`) : la
+même liste pour ce compte (actif), limitée aux campagnes allouées au service, sans `paused` (aucun appel en retour vers
+la table). La table n'y met que le sujet de sa propre session navigateur (sélecteur de parties, rpg-table
+`docs/browser.md`). `subject` absent ou mal formé avec un jeton machine : 422 ; `subject` avec une session ou un jeton
+utilisateur : 403.
