@@ -11,7 +11,8 @@ const overview = {collector: 'ok', status: {level: 'orange', message: {fr: 'La t
   backup: {at: '2026-12-06T03:00:00.000Z', ok: true, size_bytes: 5e6}, notice: null,
   ci: [{repo: 'rpg-hub', level: 'green', sha: 'a0cf8d30a7930000000000000000000000000000', url: 'https://github.com/julienyvenat/rpg-hub/commit/a0cf8d30a793/checks', checked_at: '2026-12-15T09:00:00.000Z', failed: [], running: [], error: null},
     {repo: 'rpg-table', level: 'red', sha: '458fdbf422c50000000000000000000000000000', url: 'https://github.com/julienyvenat/rpg-table/commit/458fdbf422c5/checks', checked_at: '2026-12-15T09:00:00.000Z', running: [], error: 'GitHub : 403',
-      failed: [{name: 'pytest (1)', url: 'https://github.com/julienyvenat/rpg-table/actions/runs/9/job/7', message: 'tests/test_x.py:3 : FAILED tests/test_x.py::test_y'}, {name: 'rapides', url: 'javascript:alert(1)', message: null}]}]};
+      failed: [{name: 'pytest (1)', url: 'https://github.com/julienyvenat/rpg-table/actions/runs/9/job/7', message: 'tests/test_x.py:3 : FAILED tests/test_x.py::test_y'}, {name: 'rapides', url: 'javascript:alert(1)', message: null}]},
+    {repo: 'rpg-rules', level: 'unknown', sha: null, url: null, checked_at: null, error: 'GitHub injoignable'}]};  // relevé partiel : sans failed ni running
 const line = {timestamp: '2026-12-06T10:00:00.000Z', level: 'ERROR', service: 'rpg-table', event: 'ws_failed', request_id: REQUEST, session_id: 'session/6f1c'};
 function stub(role: string, status: unknown = {level: 'green', message: {fr: 'Tout fonctionne normalement.', en: 'Everything is working normally.'}, notice: null, computed_at: null}) {
   const calls: {path: string; method?: string; body?: unknown}[] = [];
@@ -57,6 +58,7 @@ it('shows services, AI providers, sessions and backups to the admin, follows a r
   expect(within(table).getByText(/FAILED tests\/test_x.py::test_y/)).toBeVisible();
   expect(within(table).queryByRole('link', {name: 'rapides'})).toBeNull();  // lien hors de GitHub : texte seul
   expect(within(table).getByText(/dernier relevé raté \(GitHub : 403\)/)).toBeVisible();
+  expect(within(ci).getByRole('row', {name: /rpg-rules Inconnu/})).toBeVisible();
   fireEvent.click(await screen.findByRole('button', {name: REQUEST.slice(0, 8)}));
   await waitFor(() => expect(calls.some(c => c.path.endsWith('/admin/health/logs?request_id='+REQUEST))).toBe(true));
   fireEvent.change(screen.getByLabelText('Message'), {target: {value: 'Maintenance ce soir'}});
