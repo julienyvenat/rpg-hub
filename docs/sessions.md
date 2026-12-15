@@ -64,3 +64,18 @@ service est conservé dans le roster et le contexte.
 au moins une fois à la séance (`character_refs`, triées), lues dans les lignes de présence,
 qui restent après la clôture. MJ humain de la campagne ou service alloué (`hub:read`) ;
 404 pour un joueur. rpg-characters en déduit les absents d'une attribution d'XP.
+
+## Accès rapide : parties en cours et « Reprendre » (CDC Accès rapide aux tables, lot 0)
+
+`GET /api/v1/games/current` (session hub ou jeton utilisateur `hub:read` ; jeton machine 403) liste les sessions
+`open`/`running` des campagnes dont le compte est **membre actif**, en cours d'abord puis par dernière présence :
+`{session_id, campaign_id, name, state, gm_type, role, host, character_ref, last_seen, table_url, resume_url}`.
+Rien d'une campagne dont on n'est pas membre actif ; un membre exclu ne voit plus la partie. `table_url` (session
+`running`) est le **lien direct** de la partie, construit depuis `HUB_TABLE_ORIGIN` comme le lien de lancement ;
+`resume_url` (« Reprendre », ART-2) vaut ce lien quand la partie tourne (sauf pour un joueur encore sans personnage,
+envoyé à sa place sur le hub), sinon le salon de l'hôte `/games/<uuid>`, la
+place du joueur `/games/<uuid>/seat` ou le lobby `/sessions/<uuid>/lobby` (séance sans salon, ou MJ qui n'est pas
+l'hôte). Sans presse-papiers (HTTP simple, vieux navigateur intégré), « Copier » sélectionne le lien et le dit. L'accueil
+(`/dashboard`) affiche ces parties en tête, FR + EN, avec le lien direct à copier (favori, écran d'accueil du
+téléphone, ART-3). La table exige toujours une session : sans elle, le lien passe par la connexion du hub puis revient
+à la partie (rpg-table `docs/browser.md`, « Accès rapide »).

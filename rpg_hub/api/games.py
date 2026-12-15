@@ -105,6 +105,11 @@ def register_games(app, accounts, settings, Input, platform=None):
         """Les parties non finies que l'on anime (`role=host`), pour rattacher la télé du QR (P-5)."""
         return {'items': games.hosted(actor)}
 
+    @app.get('/api/v1/games/current')
+    def current(actor=Depends(scoped('hub:read'))):
+        """Accès rapide (ART-2, ART-3) : les parties en cours du compte, avec « Reprendre » et le lien direct."""
+        return {'items': games.current(actor, platform.origins['table'])}
+
     @app.get('/api/v1/games/ai-models')
     def ai_models(actor=Depends(scoped('hub:read'))):
         from rpg_hub.core.providers import MODELS

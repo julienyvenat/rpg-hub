@@ -316,6 +316,41 @@ class Games:
             return [{'session_id': game.id, 'name': game.names.get(lobby.lang) or game.names.get('en') or
                      game.names.get('fr'), 'state': game.state} for lobby, game in rows]
 
+    def current(self, actor, table_origin):
+        """ART-2, ART-3 : les parties ouvertes ou en cours dont on est membre actif, les plus récentes d'abord.
+
+        `resume_url` mène à sa place : la table quand la partie tourne (c'est aussi le lien direct), sinon le salon de
+        l'hôte, la place du joueur sur le hub (aussi quand il n'a pas encore de personnage) ou, pour un MJ qui n'est pas
+        l'hôte, le lobby de la séance. Aucune partie d'une campagne dont on n'est pas membre actif."""
+        if actor['token_use'] != 'user':
+            raise AccountError('forbidden', 403)
+        with Session(self.accounts.engine) as db:
+            rows = db.exec(select(GameSession, Campaign, Membership, GameLobby, SessionParticipant)
+                           .join(Campaign, Campaign.id == GameSession.campaign_id)
+                           .join(Membership, (Membership.campaign_id == Campaign.id) & (Membership.user_id == actor['sub']))
+                           .join(GameLobby, GameLobby.session_id == GameSession.id, isouter=True)
+                           .join(SessionParticipant, (SessionParticipant.session_id == GameSession.id)
+                                 & (SessionParticipant.user_id == actor['sub']), isouter=True)
+                           .where(Membership.active == True, GameSession.state.in_(('open', 'running')))).all()
+        items = []
+        for game, campaign, member, lobby, seen in rows:
+            ident = game.id.removeprefix('session/')
+            table_url = table_origin + '/sessions/' + ident if game.state == 'running' else None
+            host = lobby is not None and lobby.host_id == actor['sub']
+            lang = lobby.lang if lobby else 'fr'
+            items.append({'session_id': game.id, 'campaign_id': campaign.id,
+                          'name': game.names.get(lang) or game.names.get('en') or game.names.get('fr'),
+                          'state': game.state, 'gm_type': campaign.gm_type, 'role': member.role, 'host': host,
+                          'character_ref': member.character_ref,
+                          'last_seen': utc(seen.last_seen).isoformat().replace('+00:00', 'Z') if seen else None,
+                          'table_url': table_url,
+                          'resume_url': '/games/' + ident if lobby and host and not table_url
+                          else seat_path(game.id) if lobby and member.role == 'player' and not (
+                              table_url and member.character_ref)
+                          else table_url or '/sessions/' + ident + '/lobby'})
+        items.sort(key=lambda g: (g['state'] == 'running', g['last_seen'] or ''), reverse=True)
+        return items
+
     # ---- télé (P-5) ----
     def tvs(self, actor, session_id, request_id):
         with Session(self.accounts.engine) as db:
