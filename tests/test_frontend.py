@@ -100,3 +100,20 @@ def test_canonical_character_assignment_and_presence_with_real_dependency_transp
         assert context['participants'][0]['character_ref'] == canonical['character_ref']
         with pytest.raises(AccountError): app.state.campaigns.assign(player, campaign.id, 'character/alice')
         with pytest.raises(AccountError): app.state.sessions.presence(player, game.id, 'character/alice')
+
+
+def test_csp_lets_the_dashboard_prefetch_only_the_table_bundle(tmp_path, monkeypatch):
+    """ART-4 : `<link rel="prefetch">` relève de default-src ; la table y entre, sans rien ouvrir d'autre."""
+    frontend = tmp_path/'frontend'
+    frontend.mkdir()
+    (frontend/'index.html').write_text('<!doctype html><div id="root"></div>')
+    monkeypatch.setenv('HUB_FRONTEND_DIR', str(frontend))
+    monkeypatch.setenv('HUB_TABLE_ORIGIN', 'https://table.test')
+    with TestClient(create_app(Settings(tmp_path/'data', 'sqlite:///'+str(tmp_path/'hub.sqlite')))) as client:
+        policy = dict(part.strip().split(' ', 1) for part in
+                      client.get('/dashboard').headers['Content-Security-Policy'].split(';'))
+    assert policy['default-src'] == "'self' https://table.test"
+    for directive in ('script-src', 'style-src', 'connect-src', 'img-src', 'font-src', 'frame-src', 'worker-src',
+                      'media-src', 'manifest-src'):
+        assert policy[directive] == "'self'", directive
+    assert policy['object-src'] == "'none'" and policy['frame-ancestors'] == "'none'"

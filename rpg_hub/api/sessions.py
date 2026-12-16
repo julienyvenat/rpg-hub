@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -17,8 +18,9 @@ from .projections import session_view, context_view
 def table_origin(settings):
     value = os.environ.get('HUB_TABLE_ORIGIN', 'https://table.jdr.yvenat.eu')
     url = urlsplit(value)
-    if (not url.hostname or url.username or url.password or url.query or url.fragment
-            or url.path not in ('', '/') or (url.scheme != 'https' and not
+    # La valeur entre aussi dans la CSP du hub (ART-4) : rien d'autre qu'un hôte et un port.
+    if (not url.hostname or not re.fullmatch(r'(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]+)?', url.netloc)
+            or url.query or url.fragment or url.path not in ('', '/') or (url.scheme != 'https' and not
                 (settings.development and url.scheme == 'http' and url.hostname in ('localhost','127.0.0.1','::1')))):
         raise ValueError('Invalid table origin')
     return value.rstrip('/')
