@@ -276,3 +276,32 @@ it('tells every player which provider, model and member run the AI GM, warns whe
   expect(screen.getByText('marc has not accepted yet.')).toBeVisible();
   expect(screen.getByRole('button', {name: 'Leave the game'})).toBeVisible();
 });
+
+it('refuses a second active game of a human GM and offers to pause the first, then start this one (ART-10)', async () => {
+  localStorage.setItem('hub-lang', 'fr');
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111');
+  let paused = false;
+  const calls = stub((path, options) => {
+    if (path.endsWith('/start') && !paused) return new Response(JSON.stringify({error: {code: 'conflict', details: [{code: 'gm_game_active', session_id: 'session/99999999-9999-9999-9999-999999999999', name: 'Les Brumes'}]}}), {status: 409});
+    if (path.endsWith('/99999999-9999-9999-9999-999999999999/pause') && options?.method === 'POST') {paused = true; return '{"paused":true}';}
+    return path.includes('/games/1111') ? lobby({gm_type: 'human', ai: null}) : undefined;
+  });
+  render(<App/>);
+  fireEvent.click(await screen.findByRole('button', {name: 'Démarrer la partie'}));
+  expect(await screen.findByText(/Vous menez déjà « Les Brumes »/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: 'Mettre « Les Brumes » en pause et démarrer celle-ci'}));
+  await waitFor(() => expect(calls.filter(c => c.path.endsWith('/start') && c.options?.method === 'POST')).toHaveLength(2));
+  const order = calls.filter(c => c.options?.method === 'POST').map(c => c.path.replace(/^.*\/games\//, ''));
+  expect(order).toEqual(['11111111-1111-1111-1111-111111111111/start', '99999999-9999-9999-9999-999999999999/pause', '11111111-1111-1111-1111-111111111111/start']);
+  await waitFor(() => expect(screen.queryByText(/Vous menez déjà/)).toBeNull());
+});
+
+it('resumes a paused human-GM game from the lobby, in English too (ART-10)', async () => {
+  localStorage.setItem('hub-lang', 'en');
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111');
+  const calls = stub(path => path.includes('/games/1111') && !path.endsWith('/resume') ? lobby({gm_type: 'human', ai: null, state: 'running', paused: true, table_url: 'https://table.test/sessions/1111'}) : undefined);
+  render(<App/>);
+  expect(await screen.findByText('This game is paused: its table is frozen until you resume it.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: 'Resume the game'}));
+  await waitFor(() => expect(calls.some(c => c.path.endsWith('/resume') && c.options?.method === 'POST')).toBe(true));
+});

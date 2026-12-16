@@ -7,6 +7,7 @@ explicite, `dependency_refused` (409) : le salon de l'hôte les affiche et propo
 """
 import json
 import os
+from uuid import uuid4
 from urllib.parse import urlsplit
 
 import httpx
@@ -81,14 +82,14 @@ class Platform:
 
     # ---- transport ----
     def call(self, service, method, path, user_id, request_id, *, body=None, params=None, anonymous=False, accept=(),
-             refuse=None):
+             refuse=None, read=None):
         """`accept` : statuts d'erreur attendus, rendus comme `None` au lieu d'une erreur (fiche déjà là, univers absent).
         `refuse(status, raw)` traduit un refus amont précis (code TV inconnu…) avant le classement générique."""
         headers = {'X-Request-ID': request_id, 'Accept': 'application/json'}
         if not anonymous:
             headers['Authorization'] = 'Bearer ' + self.token(user_id, service)
         try:
-            with httpx.Client(timeout=httpx.Timeout(5, read=40 if service == 'table' else 10), follow_redirects=False,
+            with httpx.Client(timeout=httpx.Timeout(5, read=read or (40 if service == 'table' else 10)), follow_redirects=False,
                               trust_env=False, transport=self.transport) as client:
                 with client.stream(method, self.origins[service] + path, headers=headers, json=body,
                                    params=params) as response:
@@ -159,6 +160,34 @@ class Platform:
     def preparation(self, user_id, session_id, request_id):
         return self.call('table', 'GET', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/prepare',
                          user_id, request_id)
+
+    def lifecycle(self, user_id, session_id, request_id):
+        """Statut de la table (`running`, `paused`, `ended`), lu au nom du MJ ; None si la table n'a jamais été préparée."""
+        data = self.call('table', 'GET', '/api/v1/sessions/' + session_id.removeprefix('session/') + '/lifecycle',
+                         user_id, request_id, accept=(404,), read=3)  # lu à l'accueil et au salon : jamais bloquant
+        return None if data is None else data.get('status')
+
+    def pause(self, user_id, session_id, request_id):
+        self.switch(user_id, session_id, request_id, 'pause', 'paused')
+
+    def resume(self, user_id, session_id, request_id):
+        self.switch(user_id, session_id, request_id, 'resume', 'running')
+
+    def switch(self, user_id, session_id, request_id, command, target):
+        """Pause ou reprise de la table (rpg-table `docs/session-lifecycle.md`) : commande versionnée, rejouée une fois si la
+        table a bougé entre la lecture et l'envoi ; déjà dans l'état voulu, rien n'est envoyé."""
+        path = '/api/v1/sessions/' + session_id.removeprefix('session/')
+        for attempt in range(2):
+            data = self.call('table', 'GET', path + '/lifecycle', user_id, request_id)
+            if data.get('status') == target:
+                return
+            try:
+                self.call('table', 'POST', path + '/' + command, user_id, request_id,
+                          body={'operation_id': str(uuid4()), 'expected_version': data.get('version')})
+                return
+            except AccountError as error:
+                if error.code != 'dependency_refused' or attempt:
+                    raise
 
     def tv_pair(self, user_id, session_id, code, request_id):
         """P-5 : l'hôte rattache la télé qui affiche `code` (jeton de l'hôte, audience rpg-table)."""

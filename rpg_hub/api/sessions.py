@@ -74,7 +74,7 @@ def register_sessions(app, accounts, settings, Input):
         return view(store.plan(actor,'campaign/'+str(ident),body.names.model_dump(),body.scheduled_at),'en')
 
     @app.patch('/api/v1/sessions/{ident}',response_model=SessionView)
-    def update(ident: UUID, body: Update, actor=Depends(scoped('hub:state',True))):
+    def update(ident: UUID, body: Update, request: Request, actor=Depends(scoped('hub:state',True))):
         fields = body.model_fields_set - {'expected_version'}
         if not fields or any(getattr(body,field) is None for field in fields):
             raise AccountError('invalid_update',422)
@@ -82,7 +82,8 @@ def register_sessions(app, accounts, settings, Input):
             raise AccountError('invalid_names',422)
         return view(store.update(actor,'session/'+str(ident),body.expected_version,state=body.state,
                 names=body.names.model_dump() if body.names is not None else None,
-                scheduled_at=body.scheduled_at,voice_enabled=body.voice_enabled),'en')
+                scheduled_at=body.scheduled_at,voice_enabled=body.voice_enabled,
+                request_id=request.state.request_id),'en')
 
     @app.get('/api/v1/sessions/{ident}/context',response_model=SessionContext)
     def context(ident: UUID,lang: Literal['en','fr']='en',limit: int=Query(50,ge=1,le=200),

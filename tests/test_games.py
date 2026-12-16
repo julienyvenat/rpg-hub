@@ -81,6 +81,23 @@ class FakePlatform:
     def sheet_mode(self, campaign, rid):
         return 'rules'
 
+    # Pause de la table (ART-10) : statut tenu par la table, lu et changé par le hub au nom du MJ.
+    lifecycles, fail_lifecycle = {}, None
+
+    def lifecycle(self, user, session_id, rid):
+        self.calls.append(('lifecycle', session_id))
+        if self.fail_lifecycle:
+            raise AccountError(self.fail_lifecycle, 503)
+        return self.lifecycles.get(session_id, 'running')
+
+    def pause(self, user, session_id, rid):
+        self.calls.append(('pause', user, session_id))
+        self.lifecycles[session_id] = 'paused'
+
+    def resume(self, user, session_id, rid):
+        self.calls.append(('resume', user, session_id))
+        self.lifecycles[session_id] = 'running'
+
     def create_pregen(self, user, campaign, archetype, rid, mode='rules'):
         self.calls.append(('pregen', user, archetype['name']))
         return 'characters:character/00000000-0000-4000-8000-00000000000' + str(len(self.calls) % 10)
@@ -91,6 +108,7 @@ class FakePlatform:
 @pytest.fixture
 def hub(tmp_path):
     platform = FakePlatform()
+    platform.lifecycles = {}
     app = create_app(Settings(tmp_path, 'sqlite:///' + str(tmp_path / 'hub.sqlite'), origin=ORIGIN),
                      dependencies=Dependencies(), platform=platform)
     accounts = app.state.accounts
@@ -385,7 +403,7 @@ def test_current_games_put_running_first_with_resume_and_direct_links(hub):
         [lobby] = host.get('/api/v1/games/current').json()['items']
         assert lobby == {'session_id': game['session_id'], 'campaign_id': game['campaign_id'], 'name': 'Les Brumes du phare',
                          'state': 'open', 'gm_type': 'ai', 'role': 'gm', 'host': True, 'character_ref': None,
-                         'last_seen': None, 'table_url': None, 'resume_url': '/games/' + ident}
+                         'last_seen': None, 'table_url': None, 'resume_url': '/games/' + ident, 'paused': None}
         [seat] = player.get('/api/v1/games/current').json()['items']
         assert seat['role'] == 'player' and seat['host'] is False and seat['resume_url'] == f'/games/{ident}/seat'
         # Un MJ qui n'est pas l'hôte n'a ni place de joueur ni salon d'hôte : il va au lobby de la séance.
@@ -396,11 +414,11 @@ def test_current_games_put_running_first_with_resume_and_direct_links(hub):
         assert cogm['role'] == 'gm' and cogm['host'] is False and cogm['resume_url'] == f'/sessions/{ident}/lobby'
         with Session(app.state.accounts.engine) as db:
             member = db.get(Membership, (game['campaign_id'], alice_id)); member.role = 'player'; db.add(member); db.commit()
-        # Un jeton machine n'a pas de parties en cours.
+        # Un jeton machine n'a pas de parties en cours à lui : il doit dire de quel compte (voir le sélecteur de la table).
         with pytest.raises(AccountError) as refused:
             app.state.games.current({'sub': 'service/table', 'token_use': 'service', 'scope': ['hub:read'],
                                      'campaigns': {}}, 'https://table.test')
-        assert refused.value.status == 403
+        assert refused.value.status == 422
         player.put(f'/api/v1/games/{ident}/seat', json={'pregen': 'guerriere-naine'}, headers=ph)
         platform.running = True
         assert host.post(f'/api/v1/games/{ident}/start', headers=hh).status_code == 200
@@ -425,3 +443,168 @@ def test_current_games_put_running_first_with_resume_and_direct_links(hub):
             row = db.get(GameSession, other_game['session_id']); row.state = 'closed'; db.add(row); db.commit()
         assert other.get('/api/v1/games/current').json() == {'items': []}
         assert TestClient(app, base_url=ORIGIN).get('/api/v1/games/current').status_code == 401
+
+
+def ready_game(host, hh, player, ph, **extra):
+    """Une partie ouverte avec un joueur prêt : l'hôte peut la démarrer."""
+    game = launch(host, hh, **extra)
+    ident = game['session_id'].removeprefix('session/')
+    assert player.post('/api/v1/join', json={'token': game['join_url'].rsplit('/', 1)[1]}, headers=ph).status_code == 200
+    assert player.put(f'/api/v1/games/{ident}/seat', json={'pregen': 'guerriere-naine'}, headers=ph).status_code == 200
+    return game, ident
+
+
+def test_human_gm_leads_one_active_game_and_is_offered_to_pause_the_first(hub):
+    """ART-10 : refus serveur de la deuxième partie active d'un MJ humain, avec la partie à mettre en pause."""
+    app, platform = hub
+    platform.running = True
+    with TestClient(app, base_url=ORIGIN) as host:
+        player = TestClient(app, base_url=ORIGIN)
+        hh, ph = login(host, 'hote'), login(player, 'alice')
+        first, one = ready_game(host, hh, player, ph, gm_type='human', name='Première')
+        second, two = ready_game(host, hh, player, ph, gm_type='human', name='Seconde')
+        assert host.post(f'/api/v1/games/{one}/start', headers=hh).status_code == 200
+        refused = host.post(f'/api/v1/games/{two}/start', headers=hh)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()['error']['details'] == [
+            {'code': 'gm_game_active', 'session_id': first['session_id'], 'name': 'Première'}]
+        assert host.get(f'/api/v1/games/{two}').json()['state'] == 'open'  # rien n'a changé
+        # La même règle vaut pour le passage en cours par la séance elle-même.
+        with Session(app.state.accounts.engine) as db:
+            version = db.get(GameSession, second['session_id']).version
+        patched = host.patch(f'/api/v1/sessions/{two}', headers=hh, json={'expected_version': version, 'state': 'running'})
+        assert patched.status_code == 409 and patched.json()['error']['details'][0]['code'] == 'gm_game_active'
+        # Un joueur ne met pas la partie en pause ; l'hôte, si.
+        assert player.post(f'/api/v1/games/{one}/pause', headers=ph).status_code == 404
+        paused = host.post(f'/api/v1/games/{one}/pause', headers=hh)
+        assert paused.status_code == 200 and paused.json()['paused'] is True
+        assert ('pause', host.get('/api/v1/auth/me').json()['user']['id'], first['session_id']) in platform.calls
+        assert host.post(f'/api/v1/games/{one}/pause', headers=hh).status_code == 200  # déjà en pause
+        assert host.post(f'/api/v1/games/{two}/start', headers=hh).status_code == 200
+        # La première, en pause, reste en cours : son salon le dit et « Reprendre » y mène, pas à la table figée.
+        lobby = host.get(f'/api/v1/games/{one}').json()
+        assert lobby['state'] == 'running' and lobby['paused'] is True
+        current = {g['session_id']: g for g in host.get('/api/v1/games/current').json()['items']}
+        assert current[first['session_id']]['paused'] is True and current[first['session_id']]['resume_url'] == f'/games/{one}'
+        assert current[second['session_id']]['paused'] is False
+        # Reprendre la première est refusé tant que la seconde est active, avec la même proposition.
+        again = host.post(f'/api/v1/games/{one}/resume', headers=hh)
+        assert again.status_code == 409
+        assert again.json()['error']['details'][0] == {'code': 'gm_game_active', 'session_id': second['session_id'],
+                                                       'name': 'Seconde'}
+        assert host.post(f'/api/v1/games/{two}/pause', headers=hh).status_code == 200
+        resumed = host.post(f'/api/v1/games/{one}/resume', headers=hh)
+        assert resumed.status_code == 200 and resumed.json()['paused'] is False
+        assert platform.lifecycles[first['session_id']] == 'running'
+        # Les joueurs voient l'état de pause sans rien changer à leur place.
+        [mine] = [g for g in player.get('/api/v1/games/current').json()['items'] if g['session_id'] == first['session_id']]
+        assert mine['paused'] is None and mine['resume_url'] == 'https://table.test/sessions/' + one
+
+
+def test_ai_games_and_unreachable_tables_under_the_one_active_game_rule(hub):
+    """Une partie menée par le MJ IA n'est pas concernée ; une table injoignable ne laisse pas passer en silence."""
+    app, platform = hub
+    platform.running = True
+    with TestClient(app, base_url=ORIGIN) as host:
+        player = TestClient(app, base_url=ORIGIN)
+        hh, ph = login(host, 'hote'), login(player, 'alice')
+        _, human = ready_game(host, hh, player, ph, gm_type='human', name='Humaine')
+        _, ai = ready_game(host, hh, player, ph, name='Avec le MJ IA')
+        _, other = ready_game(host, hh, player, ph, gm_type='human', name='Autre')
+        assert host.post(f'/api/v1/games/{human}/start', headers=hh).status_code == 200
+        assert host.post(f'/api/v1/games/{ai}/start', headers=hh).status_code == 200
+        assert not [c for c in platform.calls if c[0] == 'lifecycle' and c[1].endswith(ai)]
+        platform.fail_lifecycle = 'dependency_unavailable'
+        down = host.post(f'/api/v1/games/{other}/start', headers=hh)
+        assert down.status_code == 503 and host.get(f'/api/v1/games/{other}').json()['state'] == 'open'
+        # Accueil et salon restent lisibles sans la table : l'état de pause est seulement inconnu.
+        assert all(g['paused'] is None for g in host.get('/api/v1/games/current').json()['items'])
+        assert host.get(f'/api/v1/games/{human}').json()['paused'] is None
+
+
+def test_retrying_the_preparation_does_not_make_a_second_active_game(hub):
+    """ART-10 : une table jamais préparée ne compte pas ; « Réessayer » sa préparation pendant qu'une autre partie
+    tourne est refusé comme un démarrage. Une transition invalide est refusée sans interroger la table."""
+    app, platform = hub
+    platform.running = True
+    with TestClient(app, base_url=ORIGIN) as host:
+        player = TestClient(app, base_url=ORIGIN)
+        hh, ph = login(host, 'hote'), login(player, 'alice')
+        first, one = ready_game(host, hh, player, ph, gm_type='human', name='Première')
+        _, two = ready_game(host, hh, player, ph, gm_type='human', name='Seconde')
+        assert host.post(f'/api/v1/games/{one}/start', headers=hh).status_code == 200
+        platform.lifecycles[first['session_id']] = None  # préparation en échec : aucune table
+        assert host.post(f'/api/v1/games/{two}/start', headers=hh).status_code == 200
+        # Créer et préparer une autre partie, sans la lancer, reste possible pendant que la seconde tourne.
+        _, three = ready_game(host, hh, player, ph, gm_type='human', name='Troisième')
+        assert host.post(f'/api/v1/games/{three}/prepare', headers=hh).status_code == 200
+        retried = host.post(f'/api/v1/games/{one}/prepare', headers=hh)
+        assert retried.status_code == 409, retried.text
+        assert retried.json()['error']['details'][0]['name'] == 'Seconde'
+        platform.fail_lifecycle = 'dependency_unavailable'
+        with Session(app.state.accounts.engine) as db:
+            version = db.get(GameSession, first['session_id']).version
+        again = host.patch(f'/api/v1/sessions/{one}', headers=hh, json={'expected_version': version, 'state': 'running'})
+        assert again.status_code == 409 and again.json()['error']['details'][0]['code'] == 'invalid_transition', again.text
+
+
+def test_current_games_for_the_table_service(hub):
+    """Sélecteur de parties de la table (ART-7) : la table lit les parties du compte connecté avec son jeton machine,
+    seulement dans les campagnes qui lui sont allouées ; jamais l'état de pause (pas d'appel en retour vers la table)."""
+    app, platform = hub
+    from rpg_hub.identity.issuer import ServiceClient
+    with TestClient(app, base_url=ORIGIN) as host:
+        player = TestClient(app, base_url=ORIGIN)
+        hh, ph = login(host, 'hote'), login(player, 'alice')
+        game, ident = ready_game(host, hh, player, ph, name='Allouée')
+        hidden, _ = ready_game(host, hh, player, ph, name='Non allouée')
+        alice = player.get('/api/v1/auth/me').json()['user']['id']
+        with Session(app.state.accounts.engine) as db:
+            db.add(ServiceClient(service='table', secret_hash='x', grants={'rpg-hub': ['hub:read']},
+                                 campaigns={game['campaign_id']: 'gm'}))
+            db.commit()
+        service = {'sub': 'service/table', 'token_use': 'service', 'scope': ['hub:read'], 'campaigns': {}}
+        [item] = app.state.games.current(service, 'https://table.test', subject=alice)
+        assert item['session_id'] == game['session_id'] and item['role'] == 'player' and 'paused' not in item
+        assert app.state.games.current(service, 'https://table.test', subject='user/00000000-0000-4000-8000-000000000000') == []
+        calls = len(platform.calls)
+        for bad, status in ((None, 422), ('pas-un-compte', 422)):
+            with pytest.raises(AccountError) as refused:
+                app.state.games.current(service, 'https://table.test', subject=bad)
+            assert refused.value.status == status
+        assert len(platform.calls) == calls
+        # Un compte ne lit pas les parties d'un autre, un autre service non plus (gm-agents a aussi hub:read).
+        assert player.get('/api/v1/games/current', params={'subject': alice}).status_code == 403
+        with pytest.raises(AccountError) as refused:
+            app.state.games.current({**service, 'sub': 'service/gm-agents'}, 'https://table.test', subject=alice)
+        assert refused.value.status == 403
+
+
+def test_table_pause_is_versioned_idempotent_and_retried_once():
+    """ART-10, côté client du hub : pause et reprise passent par les commandes versionnées de la table."""
+    calls, states = [], []
+    platform = Platform.__new__(Platform)
+
+    def call(service, method, path, user, rid, **kw):
+        calls.append((method, path, kw.get('body')))
+        if method == 'GET':
+            return states.pop(0)
+        if states and states[0] == 'conflict':
+            states.pop(0)
+            raise AccountError('dependency_refused', 409)
+        return {}
+    platform.call = call
+    states[:] = [{'status': 'running', 'version': 7}]
+    platform.pause('user/mj', 'session/abc', 'rid')
+    assert [c[:2] for c in calls] == [('GET', '/api/v1/sessions/abc/lifecycle'), ('POST', '/api/v1/sessions/abc/pause')]
+    assert calls[1][2]['expected_version'] == 7 and len(calls[1][2]['operation_id']) == 36
+    calls.clear(); states[:] = [{'status': 'paused', 'version': 8}]
+    platform.pause('user/mj', 'session/abc', 'rid')  # déjà en pause : rien n'est envoyé
+    assert [c[0] for c in calls] == ['GET']
+    calls.clear(); states[:] = [{'status': 'paused', 'version': 8}, 'conflict', {'status': 'paused', 'version': 9}]
+    platform.resume('user/mj', 'session/abc', 'rid')  # la table a bougé entre-temps : relue puis renvoyée une fois
+    assert [(c[0], c[2] and c[2]['expected_version']) for c in calls] == [('GET', None), ('POST', 8), ('GET', None),
+                                                                           ('POST', 9)]
+    calls.clear(); states[:] = [{'status': 'paused', 'version': 8}, 'conflict', {'status': 'paused', 'version': 9}, 'conflict']
+    with pytest.raises(AccountError):
+        platform.resume('user/mj', 'session/abc', 'rid')

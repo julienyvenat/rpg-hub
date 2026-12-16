@@ -4,7 +4,7 @@ import re
 from typing import Literal
 from uuid import UUID
 
-from fastapi import Depends, Request
+from fastapi import Depends, Query, Request
 from fastapi.responses import Response
 from pydantic import Field, StrictBool, StrictInt
 
@@ -26,6 +26,7 @@ def register_games(app, accounts, settings, Input, platform=None):
     games = Games(accounts, app.state.campaigns, app.state.sessions, platform, app.state.dependencies,
                   app.state.providers)
     app.state.games, app.state.platform = games, platform
+    app.state.sessions.before_start = games.single_active
     demo = Demo(accounts, games, platform)
 
     class Substitute(Input):
@@ -98,6 +99,8 @@ def register_games(app, accounts, settings, Input, platform=None):
     def host_view(actor, session_id, request_id):
         """Le salon de l'hôte, avec les télés rattachées (lues sur la table ; vide si elle ne répond pas)."""
         view = links(games.lobby(actor, session_id))
+        # ART-10 : la table d'une partie à MJ humain en pause se reprend depuis le salon.
+        view['paused'] = games.host_paused(actor, session_id, request_id)
         return view | games.tvs(actor, session_id, request_id)
 
     @app.get('/api/v1/games')
@@ -106,9 +109,20 @@ def register_games(app, accounts, settings, Input, platform=None):
         return {'items': games.hosted(actor)}
 
     @app.get('/api/v1/games/current')
-    def current(actor=Depends(scoped('hub:read'))):
-        """Accès rapide (ART-2, ART-3) : les parties en cours du compte, avec « Reprendre » et le lien direct."""
-        return {'items': games.current(actor, platform.origins['table'])}
+    def current(request: Request, subject: str | None = Query(None, max_length=80), actor=Depends(scoped('hub:read'))):
+        """Accès rapide (ART-2, ART-3) : les parties en cours du compte, avec « Reprendre » et le lien direct ;
+        `subject` : réservé au jeton machine de la table (sélecteur de parties, ART-7)."""
+        return {'items': games.current(actor, platform.origins['table'], subject=subject,
+                                       request_id=request.state.request_id)}
+
+    @app.post('/api/v1/games/{ident}/pause')
+    def pause(ident: UUID, request: Request, actor=Depends(scoped('hub:state', True))):
+        """ART-10 : mettre en pause la partie qu'un MJ humain mène déjà, pour en lancer une autre."""
+        return games.pause(actor, session_ref(ident), request.state.request_id)
+
+    @app.post('/api/v1/games/{ident}/resume')
+    def resume(ident: UUID, request: Request, actor=Depends(scoped('hub:state', True))):
+        return games.resume(actor, session_ref(ident), request.state.request_id)
 
     @app.get('/api/v1/games/ai-models')
     def ai_models(actor=Depends(scoped('hub:read'))):

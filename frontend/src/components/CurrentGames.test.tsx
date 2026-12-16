@@ -62,3 +62,10 @@ it('prefetches the table bundle only while a game can be resumed at the table, a
   expect(prefetched()).toEqual([]);
   second.unmount();
 });
+it('marks a paused human-GM game and resumes it from its lobby (ART-10)', async () => {
+  localStorage.setItem('hub-lang', 'fr'); history.replaceState(null, '', '/dashboard');
+  stub([{...running, gm_type: 'human', role: 'gm', host: true, paused: true, resume_url: '/games/11111111-1111-4111-8111-111111111111'}]);
+  render(<App/>);
+  expect(await screen.findByText('En pause')).toBeVisible();
+  expect(screen.getByRole('link', {name: /Reprendre/})).toHaveAttribute('href', '/games/11111111-1111-4111-8111-111111111111');
+});

@@ -78,6 +78,9 @@ class Platform:
     def preparation(self, user, session_id, rid):
         return self.table
 
+    def lifecycle(self, user, session_id, rid):  # ART-10 : table préparée = partie qui tourne
+        return 'running' if self.table else None
+
     def universes(self, user, rid):
         return [{'id': UNIVERSE, 'name': 'Le Phare de Kerdonis et les Îles Englouties du Ponant', 'edition_id': EDITION},
                 {'id': 'codex:universe/cendres', 'name': 'Royaume des Cendres', 'edition_id': EDITION}]

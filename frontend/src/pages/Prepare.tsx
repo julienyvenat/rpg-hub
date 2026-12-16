@@ -7,6 +7,7 @@ import {ProgressBar} from '../components/ProgressBar';
 import {aiModes, uuid, type AiMode, type AiModel, type AiProviders, type Onboarding, type OnboardingStep, type Option} from '../types';
 import {setLang, useLang} from '../utils/i18n';
 import {prepareText} from '../utils/prepare-text';
+import {gmGameActive} from '../utils/api';
 const steps: OnboardingStep[] = ['account', 'universe', 'gm', 'invites'];
 const names = {account: 'stepAccount', universe: 'stepUniverse', gm: 'stepGm', invites: 'stepInvites'} as const;
 type Text = ReturnType<typeof prepareText>;
@@ -61,6 +62,8 @@ export default function Prepare() {
   const {user, mutate} = useAuth(); const navigate = useNavigate(); const lang = useLang(); const t = prepareText(lang);
   const {data, error, reload} = useResource<Onboarding>('/onboarding', 5000); const [fresh, setFresh] = useState<Onboarding | null>(null); const [actionError, setActionError] = useState('');
   const [started, setStarted] = useState(false);
+  // ART-10 : la partie qu'un MJ humain mène déjà est nommée ; il peut la mettre en pause et lancer celle-ci.
+  const [active, setActive] = useState<{session_id: string; name: string; anyway: boolean} | null>(null);
   const view = fresh ?? data;
   useEffect(() => {setFresh(null);}, [data]);
   // Un compte sans assistant (inscrit avant ce parcours) en ouvre un en arrivant ici.
@@ -69,7 +72,12 @@ export default function Prepare() {
   const step = view.step; const index = steps.indexOf(step);
   const save: Save = async body => {setActionError(''); try {setFresh(await mutate<Onboarding>('/onboarding', body, 'PUT'));} catch (err) {setActionError((err as Error).message); throw err;}};
   const create = async () => {setFresh(await mutate<Onboarding>('/onboarding/game', {lang}));};
-  const launch = async (anyway: boolean) => {const done = await mutate<Onboarding>('/onboarding/launch', {anyway}); navigate('/games/'+uuid(done.session_id!));};
+  const launch = async (anyway: boolean) => {
+    setActive(null);
+    try {const done = await mutate<Onboarding>('/onboarding/launch', {anyway}); navigate('/games/'+uuid(done.session_id!));}
+    catch (err) {const other = gmGameActive(err); if (!other) throw err; setActive({...other, anyway});}
+  };
+  const pauseAndLaunch = async () => {if (!active) return; await mutate('/games/'+uuid(active.session_id)+'/pause'); await launch(active.anyway);};
   const back = index > 1 && !view.session_id && <button type="button" className="secondary" onClick={() => void save({step: steps[index - 1]})}>{t('back')}</button>;
   return <><header className="page-heading"><p className="eyebrow">{t('eyebrow', {n: index + 1, step: t(names[step])})}</p><h1>{t('title')}</h1>
     <ol className="steps">{steps.map((s, i) => <li key={s} aria-current={i === index ? 'step' : undefined} className={i < index ? 'done' : ''}>{t(names[s])}</li>)}</ol>
@@ -77,6 +85,7 @@ export default function Prepare() {
   <Feedback error={error || actionError}/><p className="notice" role="status">{t('accountDone', {name: user?.username ?? ''})}</p>
   {step === 'universe' && <UniverseStep data={view} t={t} save={save}/>}
   {step === 'gm' && <GmStep data={view} t={t} save={save} create={async () => {await create(); reload();}}/>}
+  {active && <div className="notice error" role="alert"><p>{t('active', {name: active.name})}</p><ActionForm label={t('pauseLaunch', {name: active.name})} action={pauseAndLaunch}>{null}</ActionForm></div>}
   {step === 'invites' && view.game && <InvitesStep data={view} t={t} launch={launch}/>}
   <div className="inline">{back}</div></>;
 }
