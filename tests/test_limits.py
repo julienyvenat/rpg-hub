@@ -278,3 +278,32 @@ def test_a_host_never_gets_the_launch_check_scope_from_the_browser_flow(setup):
     claims = verify_token(token, app.state.issuer.jwks(), issuer=ORIGIN, audience='rpg-gm-agents')
     assert campaign.id in claims['campaigns'] and 'gm-agents:read' in claims['scope']
     assert 'gm-agents:launch_check' not in claims['scope']
+
+
+def test_table_service_reads_only_the_line_themes_for_random_tables(setup, caplog):
+    """Tables aléatoires, lot 5 (TA-9) : le tirage du MJ humain sur la table écarte les thèmes sur la ligne d'un joueur.
+    Le service table (alloué MJ) ne lit que les identifiants de ces thèmes : ni voile, ni texte libre, ni joueur."""
+    app, (gm, alice, outsider), campaign = setup
+    plan(app, gm, campaign)
+    app.state.issuer.rotate()
+    cid = campaign.id.split('/')[1]
+    caplog.set_level(logging.DEBUG)
+    with TestClient(app, base_url=ORIGIN) as client:
+        path = '/api/v1/campaigns/'+cid+'/limits/lines'
+        table_service = machine(app, gm, campaign, scopes=('hub:read',), service='table')
+        ai = machine(app, gm, campaign, scopes=('hub:read',))
+        assert client.get(path, headers=table_service).json() == {'lines': []}
+        as_user(client, app, 'alice', 'PUT', '/api/v1/me/campaigns/'+cid+'/limits', json={'items': [
+            {'type': 'line', 'text': SECRET}, {'type': 'line', 'theme': 'spiders-insects'}, {'type': 'veil', 'theme': 'gore'},
+            {'type': 'line', 'theme': 'torture'}]})
+        for headers in (table_service, ai):
+            response = client.get(path, headers=headers)
+            # Ordre du catalogue des thèmes, jamais celui des joueurs.
+            assert response.status_code == 200 and response.json() == {'lines': [t for t in THEMES if t in ('torture', 'spiders-insects')]}
+            assert SECRET not in response.text and 'gore' not in response.text and alice['sub'] not in response.text
+        # Ni l'hôte, ni un joueur, ni un service sans hub:read.
+        for username in ('admin', 'alice', 'outside'):
+            assert client.get(path, headers=token(app, username)).status_code in (403, 404)
+        assert client.get(path, headers=machine(app, gm, campaign, scopes=('hub:append',), service='table')).status_code == 403
+    logged = ' '.join(repr(record.__dict__) for record in caplog.records)
+    assert SECRET not in logged and 'torture' not in logged and 'spiders-insects' not in logged

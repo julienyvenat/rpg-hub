@@ -1,5 +1,6 @@
 """« Mes limites » REST (GF-1 à GF-4). Pages du joueur : cookie seulement, jamais un jeton Bearer ni un service ;
-vue regroupée de la table : service gm-agents alloué MJ seulement (même projection que l'outil MCP get_table_limits)."""
+vue regroupée de la table : service gm-agents alloué MJ seulement (même projection que l'outil MCP get_table_limits) ; thèmes de ligne seuls pour les
+tables aléatoires : services gm-agents et table alloués MJ."""
 from typing import Literal
 from uuid import UUID
 
@@ -26,6 +27,10 @@ class LimitsBody(BaseModel):
 class ThemeView(BaseModel):
     id: str
     label: str
+
+
+class TableLines(BaseModel):
+    lines: list[str]
 
 
 class TableLimits(BaseModel):
@@ -79,3 +84,7 @@ def register_limits(app, accounts, settings, mutation):
     @app.get('/api/v1/campaigns/{ident}/limits/table', response_model=TableLimits)
     def table(ident: UUID, lang: Lang = 'en', actor=Depends(scoped('hub:read'))):
         return store.table(actor, 'campaign/'+str(ident), lang)
+
+    @app.get('/api/v1/campaigns/{ident}/limits/lines', response_model=TableLines)
+    def table_lines(ident: UUID, actor=Depends(scoped('hub:read'))):
+        return store.lines(actor, 'campaign/'+str(ident))
