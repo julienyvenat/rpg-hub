@@ -35,6 +35,8 @@ THEMES = {
 TYPES = ('line', 'veil')
 PROFILE = 'profile'
 AI_SERVICE = 'service/gm-agents'
+# Services qui tirent les tables aléatoires (tables aléatoires, lot 5, TA-9) : identifiants des thèmes de ligne seuls.
+LINE_SERVICES = (AI_SERVICE, 'service/table')
 MAX_ITEMS = 50
 MAX_TEXT = 200
 
@@ -124,6 +126,26 @@ class Limits:
                 db.commit()
         return self.mine(actor, campaign_id)
 
+    def lines(self, actor, campaign_id):
+        """Thèmes sur la ligne d'au moins un membre actif, pour écarter les lignes d'une table aléatoire avant le tirage
+        (tables aléatoires, TA-9). Identifiants seuls, dans l'ordre du catalogue : ni voile, ni texte libre, ni joueur."""
+        if actor['token_use'] != 'service' or actor['sub'] not in LINE_SERVICES:
+            raise AccountError('forbidden', 403)
+        with Session(self.accounts.engine) as db:
+            self.campaigns.member(db, actor, campaign_id, gm=True)
+            items = self._members_items(db, campaign_id)
+        themes = {i['theme'] for i in items if i['type'] == 'line' and i['theme']}
+        return {'lines': [t for t in THEMES if t in themes]}
+
+    def _members_items(self, db, campaign_id):
+        members = db.exec(select(Membership.user_id).join(User, User.id == Membership.user_id).where(
+            Membership.campaign_id == campaign_id, Membership.active == True, User.active == True)).all()
+        items = []
+        for user_id in members:
+            row = db.get(PlayerLimits, (user_id, campaign_id)) or db.get(PlayerLimits, (user_id, PROFILE))
+            items.extend(row.items if row else [])
+        return items
+
     def table(self, actor, campaign_id, lang='en'):
         """Limites de la table pour le MJ IA : thèmes et textes de tous les membres actifs, sans nom ni compte.
 
@@ -133,12 +155,7 @@ class Limits:
             raise AccountError('forbidden', 403)
         with Session(self.accounts.engine) as db:
             self.campaigns.member(db, actor, campaign_id, gm=True)
-            members = db.exec(select(Membership.user_id).join(User, User.id == Membership.user_id).where(
-                Membership.campaign_id == campaign_id, Membership.active == True, User.active == True)).all()
-            items = []
-            for user_id in members:
-                row = db.get(PlayerLimits, (user_id, campaign_id)) or db.get(PlayerLimits, (user_id, PROFILE))
-                items.extend(row.items if row else [])
+            items = self._members_items(db, campaign_id)
         lines = {i['theme'] for i in items if i['type'] == 'line' and i['theme']}
         veils = {i['theme'] for i in items if i['type'] == 'veil' and i['theme']} - lines
         free = {kind: sorted({i['text'] for i in items if i['type'] == kind and i['text']}) for kind in TYPES}

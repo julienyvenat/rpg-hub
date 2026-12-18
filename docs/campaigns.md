@@ -67,7 +67,10 @@ défaut du profil ; `GET/PUT/DELETE /api/v1/me/campaigns/{id}/limits` les rempla
 cookie du joueur, jamais un jeton Bearer ni un service : personne d'autre, l'hôte compris, ne relit ses limites.
 Le MJ IA (service gm-agents alloué MJ) lit `GET /api/v1/campaigns/{id}/limits/table` ou l'outil MCP
 `get_table_limits` : les limites de tous les membres actifs, regroupées sans nom ni compte, une ligne l'emportant
-sur un voile du même thème. Table `playerlimits` (migration 0014) ; les journaux ne portent ni thème, ni texte, ni
+sur un voile du même thème. Pour les tables aléatoires (TA-9), les services gm-agents et table (alloués MJ) lisent
+`GET /api/v1/campaigns/{id}/limits/lines` : `{"lines": [...]}`, les seuls identifiants des thèmes sur la ligne d'un
+membre actif, dans l'ordre du catalogue (ni voile, ni texte libre) ; la table en écarte les lignes avant le tirage du
+MJ humain. Table `playerlimits` (migration 0014) ; les journaux ne portent ni thème, ni texte, ni
 joueur. Exception acceptée par Julien (YVE-177) : le Claude MJ tourne dans le compte d'un membre,
 souvent l'hôte, qui lit les résultats de ses outils ; son outil de limites rend les thèmes de la table au moment de
 l'appel (jamais les textes libres), si bien que ce membre peut déduire les thèmes d'un joueur arrivé entre deux
