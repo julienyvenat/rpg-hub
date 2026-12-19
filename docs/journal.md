@@ -31,3 +31,7 @@ L'export applique la même visibilité, échappe HTML et syntaxe Markdown dans
 le texte et les données, et fournit un téléchargement text/markdown no-store
 avec nosniff. Il est limité à 1 000 entrées visibles et 1 MiB UTF-8 après
 échappement ; dépassement : 422 export_too_large, sans export partiel.
+
+Jets de la table : `data.source` vaut `manual` (vrai dé, faces lues par le joueur) ou `server` (dé virtuel tiré par la
+table) ; la page du journal affiche l'icône correspondante (JU-17). Une correction de jet (JU-15) est une entrée `roll`
+de plus dont `data.corrects` est le `roll_id` corrigé, avec `by` (`player` ou `gm`), `previous_total` et `total`.
