@@ -131,7 +131,7 @@ test('host attaches the TV by its code at 390px, sees it and detaches it', async
   const code = page.getByLabel('Code affiché sur la télé');
   await code.fill('ZZZZZZ'); await page.getByRole('button', {name: 'Connecter'}).click();
   await expect(page.getByText('Code inconnu ou expiré : vérifiez le code affiché sur la télé.')).toBeVisible();
-  await code.fill('4f7k'); await page.getByRole('button', {name: 'Connecter'}).click();
+  await code.fill('4f7k2m'); await page.getByRole('button', {name: 'Connecter'}).click();
   await expect(page.getByText('Télé 1', {exact: true})).toBeVisible({timeout: 15000});
   await expect(page.getByText(/pas encore vue/)).toBeVisible(); await fit(page);
   const detach = page.getByRole('button', {name: 'Détacher'});
@@ -144,8 +144,8 @@ test('host attaches the TV by its code at 390px, sees it and detaches it', async
 
 test('the TV QR code leads the host, through the login, to attach it to a game', async ({browser}) => {
   const context = await browser.newContext({viewport: {width: 390, height: 844}}); const page = await context.newPage();
-  await page.goto('/tv/q9tv');
-  await expect(page).toHaveURL(/\/login\?next=%2Ftv%2Fq9tv$/);
+  await page.goto('/tv/q9tv3p');
+  await expect(page).toHaveURL(/\/login\?next=%2Ftv%2Fq9tv3p$/);
   await page.getByLabel('Identifiant', {exact: true}).fill('admin');
   await page.getByLabel('Mot de passe', {exact: true}).fill(password);
   await page.getByRole('button', {name: 'Se connecter', exact: true}).click();
