@@ -51,3 +51,14 @@ it('offers the single « Nouvel univers » entry and prefills a campaign launche
   expect(screen.getByText('Règles : Choisissez un univers')).toBeVisible();
   expect(screen.queryByText(/Univers prêt à jouer/)).toBeNull();
 });
+it('sends an anonymous player who scanned the TV rally QR back to the seat page after login', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path.endsWith('/auth/me?optional=true')) return new Response('{"user":null,"csrf_token":null}');
+    if (path.endsWith('/ui/config')) return new Response(JSON.stringify({characters: 'https://characters.test', codex: 'https://codex.test', rules: 'https://rules.test'}));
+    return new Response('{}');
+  }));
+  history.replaceState(null, '', '/games/11111111-1111-4111-8111-111111111111/seat');
+  render(<App/>);
+  await screen.findByRole('heading', {name: 'Retrouvez votre table.'});
+  expect(location.pathname + location.search).toBe('/login?next='+encodeURIComponent('/games/11111111-1111-4111-8111-111111111111/seat'));
+});
