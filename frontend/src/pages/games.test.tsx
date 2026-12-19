@@ -104,7 +104,7 @@ it('attaches a TV by its code, explains an unknown code and detaches it', async 
   let tvs: unknown[] = [];
   const calls = stub((path, options) => {
     if (path.endsWith('/tv') && options?.method === 'POST') {
-      if (JSON.parse(String(options.body)).code !== '4F7K') return new Response('{"error":{"code":"validation_error","details":[{"code":"tv_code_unknown"}]}}', {status: 422});
+      if (JSON.parse(String(options.body)).code !== '4F7K2M') return new Response('{"error":{"code":"validation_error","details":[{"code":"tv_code_unknown"}]}}', {status: 422});
       tvs = [{id: 'tv-1', paired_at: '2026-11-27T20:00:00Z', last_seen_at: null}];
     }
     if (path.includes('/tv/tv-1') && options?.method === 'DELETE') tvs = [];
@@ -112,25 +112,25 @@ it('attaches a TV by its code, explains an unknown code and detaches it', async 
   });
   render(<App/>);
   const input = await screen.findByLabelText('Code affiché sur la télé');
-  fireEvent.change(input, {target: {value: 'zz zz'}}); fireEvent.click(screen.getByRole('button', {name: 'Connecter'}));
+  fireEvent.change(input, {target: {value: 'zz zz zz'}}); fireEvent.click(screen.getByRole('button', {name: 'Connecter'}));
   expect(await screen.findByText('Code inconnu ou expiré : vérifiez le code affiché sur la télé.')).toBeVisible();
-  fireEvent.change(input, {target: {value: ' 4f 7k'}}); fireEvent.click(screen.getByRole('button', {name: 'Connecter'}));
+  fireEvent.change(input, {target: {value: ' 4f 7k 2m'}}); fireEvent.click(screen.getByRole('button', {name: 'Connecter'}));
   expect(await screen.findByText('Télé 1')).toBeVisible();
-  expect(JSON.parse(String(calls.filter(c => c.path.endsWith('/tv')).at(-1)?.options?.body))).toEqual({code: '4F7K'});
+  expect(JSON.parse(String(calls.filter(c => c.path.endsWith('/tv')).at(-1)?.options?.body))).toEqual({code: '4F7K2M'});
   fireEvent.click(screen.getByRole('button', {name: 'Détacher'}));
   expect(await screen.findByText('Aucune télé rattachée.')).toBeVisible();
   expect(calls.some(c => c.path.endsWith('/games/11111111-1111-1111-1111-111111111111/tv/tv-1') && c.options?.method === 'DELETE')).toBe(true);
 });
 it('the TV QR page attaches the TV to the only hosted game, or lets the host choose', async () => {
-  history.replaceState(null, '', '/tv/4f7k');
+  history.replaceState(null, '', '/tv/4f7k2m');
   let items = [{session_id: 'session/11111111-1111-1111-1111-111111111111', name: 'La crypte', state: 'open'}];
   const calls = stub(path => path.endsWith('/games?role=host') ? JSON.stringify({items}) : path.includes('/games/1111') ? lobby() : undefined);
   const view = render(<App/>);
   fireEvent.click(await screen.findByRole('button', {name: 'Rattacher la télé à « La crypte »'}));
   await screen.findByText("Salon de l'hôte");
   expect(history.state && location.pathname).toBe('/games/11111111-1111-1111-1111-111111111111');
-  expect(JSON.parse(String(calls.find(c => c.path.endsWith('/games/11111111-1111-1111-1111-111111111111/tv'))?.options?.body))).toEqual({code: '4F7K'});
-  view.unmount(); history.replaceState(null, '', '/tv/4F7K');
+  expect(JSON.parse(String(calls.find(c => c.path.endsWith('/games/11111111-1111-1111-1111-111111111111/tv'))?.options?.body))).toEqual({code: '4F7K2M'});
+  view.unmount(); history.replaceState(null, '', '/tv/4F7K2M');
   items = [...items, {session_id: 'session/22222222-2222-2222-2222-222222222222', name: 'Le phare', state: 'running'}];
   render(<App/>);
   const attach = await screen.findByRole('button', {name: 'Rattacher la télé'});
@@ -138,11 +138,11 @@ it('the TV QR page attaches the TV to the only hosted game, or lets the host cho
   await waitFor(() => expect(calls.some(c => c.path.endsWith('/games/22222222-2222-2222-2222-222222222222/tv') && c.options?.method === 'POST')).toBe(true));
 });
 it('sends a logged-out visitor of the TV QR page to the login, then back', async () => {
-  history.replaceState(null, '', '/tv/4F7K');
+  history.replaceState(null, '', '/tv/4F7K2M');
   vi.stubGlobal('fetch', vi.fn(async (path: string) => new Response(path.endsWith('/auth/me?optional=true') ? '{"user":null,"csrf_token":null}' : '{}')));
   render(<App/>);
   await screen.findByRole('heading', {name: 'Retrouvez votre table.'});
-  expect(location.pathname + location.search).toBe('/login?next=%2Ftv%2F4F7K');
+  expect(location.pathname + location.search).toBe('/login?next=%2Ftv%2F4F7K2M');
 });
 it('preselects the character created in rpg-characters on return, and shows scenario pregens', async () => {
   history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111/seat?character=characters%3Acharacter%2Fnew');
