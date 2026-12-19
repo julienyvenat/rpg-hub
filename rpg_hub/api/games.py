@@ -189,9 +189,9 @@ def register_games(app, accounts, settings, Input, platform=None):
 
     @app.post('/api/v1/games/{ident}/tv')
     def pair_tv(ident: UUID, body: Tv, request: Request, actor=Depends(scoped('hub:state', True))):
-        """P-5 : rattacher la télé qui affiche ce code (casse, espaces et tirets indifférents, comme la table)."""
+        """P-5, ES-5 : rattacher la télé qui affiche ce code à six caractères (casse, espaces et tirets indifférents, comme la table)."""
         code = re.sub(r'[^A-Za-z0-9]', '', body.code).upper()
-        if not re.fullmatch(r'[A-Z0-9]{4}', code):
+        if not re.fullmatch(r'[A-Z0-9]{6}', code):
             raise AccountError('tv_code_unknown', 422)
         games.tv(actor, session_ref(ident), request.state.request_id, code=code)
         return host_view(actor, session_ref(ident), request.state.request_id)

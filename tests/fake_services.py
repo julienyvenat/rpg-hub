@@ -52,7 +52,7 @@ class FakeServices:
                           'songe': {'id': 'universe/songe', 'name': {'text': 'Le Songe'}, 'edition_id': TEXT_EDITION}}
         self.scenarios = {'demo': {'crypte': pregens(), 'vide': []}, 'songe': {'reve': pregens()}}
         self.editions = {RULES_EDITION}
-        self.tv_codes = {'4F7K', 'Q9TV'}
+        self.tv_codes = {'4F7K2M', 'Q9TV3P'}
         self.down, self.portrait_fails = set(), False
         self.transport = httpx.MockTransport(self.handle)
 

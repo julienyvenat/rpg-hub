@@ -24,8 +24,9 @@ import Demo from './pages/Demo';
 import AdminHealth from './pages/AdminHealth';
 import {HealthLight} from './components/HealthLight';
 import {ReportProblem} from './components/ReportProblem';
+import {ssoReturn} from './utils/navigation';
 import type {AiRequests, Links} from './types';
-function Protected() { const auth = useAuth(); return auth.user ? <Outlet/> : <Navigate to="/login" replace/>; }
+function Protected() { const auth = useAuth(); const location = useLocation(); const next = ssoReturn(location.pathname + location.search); return auth.user ? <Outlet/> : <Navigate to={next ? '/login?next='+encodeURIComponent(next) : '/login'} replace/>; }
 // Notification des demandes d'accord (FIP-12) : le nombre de demandes en attente, relu à chaque page et chaque minute.
 function AiLink() { const requests = useResource<AiRequests>('/me/ai-requests', 60000); const {reload} = requests; useEffect(() => {window.addEventListener('ai-alerts-seen', reload); return () => window.removeEventListener('ai-alerts-seen', reload);}, [reload]); const pending = requests.data?.pending ?? 0; const alerts = requests.data?.alerts ?? 0; return <Link to="/profile/ai">Fournisseurs d'IA{pending > 0 && <span className="badge" aria-label={pending+' demande'+(pending > 1 ? 's' : '')+" d'accord"}>{pending}</span>}{alerts > 0 && <span className="badge" aria-label={alerts+' alerte'+(alerts > 1 ? 's' : '')+' de plafond'}>!</span>}</Link>; }
 function Layout() {

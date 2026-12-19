@@ -81,7 +81,7 @@ def register_frontend(app, settings):
     @app.get('/tv/{code}', include_in_schema=False)
     def tv(code: str):
         """Cible du QR affiché par la télé (P-5) : l'hôte choisit la partie à laquelle la rattacher."""
-        if not re.fullmatch(r'[A-Za-z0-9]{4}', code):
+        if not re.fullmatch(r'[A-Za-z0-9]{6}', code):
             raise AccountError('not_found', 404)
         return index()
 

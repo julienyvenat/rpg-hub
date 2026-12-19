@@ -65,32 +65,37 @@ def test_host_attaches_and_detaches_a_tv_others_are_refused(hub):
     # Joueur et inconnu : ni rattacher, ni détacher, ni voir le salon ; la table n'est même pas appelée.
     before = len(fake.calls)
     for name in ('alice', 'bob'):
-        assert c[name].post(f'/api/v1/games/{ident}/tv', json={'code': '4F7K'}).status_code == 404
+        assert c[name].post(f'/api/v1/games/{ident}/tv', json={'code': '4F7K2M'}).status_code == 404
         assert c[name].delete(f'/api/v1/games/{ident}/tv/{uuid4()}').status_code == 404
-    assert len(fake.calls) == before and '4F7K' in fake.tv_codes
-    assert c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': '4F7K'}, headers={'X-CSRF-Token': 'x'}).status_code == 403
-    paired = c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': ' 4f-7k '})
+    assert len(fake.calls) == before and '4F7K2M' in fake.tv_codes
+    assert c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': '4F7K2M'}, headers={'X-CSRF-Token': 'x'}).status_code == 403
+    paired = c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': ' 4f-7k-2m '})
     assert paired.status_code == 200, paired.text
     tvs = paired.json()['tvs']
     assert len(tvs) == 1 and set(tvs[0]) == {'id', 'paired_at', 'last_seen_at'}
     call = [x for x in fake.calls if x[0] == 'table' and x[1] == 'POST' and x[2].endswith('/tv-pairings')][-1]
-    assert call[2] == f'/api/v1/sessions/{ident}/tv-pairings' and call[3] == {'code': '4F7K'}
+    assert call[2] == f'/api/v1/sessions/{ident}/tv-pairings' and call[3] == {'code': '4F7K2M'}
     assert c['hote'].get('/api/v1/games/' + ident).json()['tvs'] == tvs
     # Code inconnu ou expiré : erreur claire pour l'écran ; trop d'essais : 429.
-    unknown = c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': 'ZZZZ'})
+    unknown = c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': 'ZZZZZZ'})
     assert unknown.status_code == 422 and unknown.json()['error']['details'] == [{'code': 'tv_code_unknown'}]
     assert c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': 'trop-long-code'}).status_code == 422
+    # ES-5 : six caractères ; un ancien code à quatre caractères est refusé sans appeler la table.
+    before = len(fake.calls)
+    short = c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': '4F7K'})
+    assert short.status_code == 422 and short.json()['error']['details'] == [{'code': 'tv_code_unknown'}]
+    assert len(fake.calls) == before
     # Seul error.code de l'enveloppe de la table compte : un autre 404 (session inconnue…) reste un refus générique.
     import httpx
     from fake_services import envelope
     table = fake.table
     for body in (envelope('not_found'), {'detail': 'tv_code_unknown'}):
         fake.table = lambda *args, body=body: httpx.Response(404, json=body)
-        assert c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': 'Q9TV'}).json()['error']['details'] == [
+        assert c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': 'Q9TV3P'}).json()['error']['details'] == [
             {'code': 'dependency_refused'}]
     fake.table = table
     fake.failures[ident] = 10
-    limited = c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': 'Q9TV'})
+    limited = c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': 'Q9TV3P'})
     assert limited.status_code == 429 and limited.json()['error']['details'] == [{'code': 'tv_rate_limited'}]
     assert limited.headers['Retry-After'] == '60'
     detached = c['hote'].delete(f'/api/v1/games/{ident}/tv/{tvs[0]["id"]}')
@@ -100,7 +105,7 @@ def test_host_attaches_and_detaches_a_tv_others_are_refused(hub):
     fake.down.add('table')
     view = c['hote'].get('/api/v1/games/' + ident).json()
     assert view['tvs'] == [] and view['tvs_unavailable'] is True
-    assert c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': 'Q9TV'}).status_code == 503
+    assert c['hote'].post(f'/api/v1/games/{ident}/tv', json={'code': 'Q9TV3P'}).status_code == 503
 
 
 def test_hosted_games_lists_only_unfinished_games_one_hosts(hub):
