@@ -1,7 +1,10 @@
 FROM node:22-bookworm-slim AS frontend
 WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci --ignore-scripts
+# npm saute sans rien dire une dépendance optionnelle dont le téléchargement échoue (npm/cli#4828) : sans le module
+# natif de rolldown, l'installation « réussit » et reste en cache, et chaque construction échoue ensuite (YVE-377).
+# Le chargement de rolldown fait échouer cette étape à la place : elle n'est pas mise en cache et la suivante la refait.
+RUN npm ci --ignore-scripts && node -e "require('rolldown')"
 COPY frontend/ ./
 RUN npm run build
 
