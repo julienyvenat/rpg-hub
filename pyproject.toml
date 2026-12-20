@@ -7,12 +7,12 @@ name = "rpg-hub"
 version = "0.1.0"
 description = "Comptes, campagnes et identité de la plateforme RPG"
 requires-python = ">=3.10"
-dependencies = ["fastapi>=0.115,<1", "opentelemetry-api<1.46", "sqlmodel>=0.0.22,<1", "uvicorn>=0.54,<1", "argon2-cffi>=23.1,<26", "httpx>=0.27,<1", "PyJWT[crypto]>=2.15.1,<3", "mcp>=2.3,<3", "psycopg[binary]>=3.2,<4", "alembic>=1.13,<2", "segno>=1.6,<2", "cryptography>=42,<51"]
+dependencies = ["fastapi>=0.115,<1", "opentelemetry-api<1.46", "sqlmodel>=0.0.22,<1", "uvicorn>=0.54,<1", "argon2-cffi>=23.1,<26", "httpx>=0.27,<1", "PyJWT[crypto]>=2.15.1,<3", "mcp>=2.3,<3", "psycopg[binary]>=3.2,<4", "alembic>=1.13,<2", "segno>=1.6,<2", "cryptography>=42,<51", "fpdf2>=2.8.1,<3", "Pillow>=10.4", "fonttools>=4.50"]
 
 # rpg-kit (vendor/) is never declared in any dependency list: installed by exact path, see README.
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10"]
+dev = ["pytest>=8,<10", "pypdf>=5,<8"]
 integration = ["mcp>=2.3,<3", "httpx2>=2.10,<3", "Pillow>=10.4", "mutagen>=1.47,<2", "jinja2>=3.1,<4"]
 
 [project.scripts]
@@ -20,6 +20,9 @@ rpg-hub = "rpg_hub.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["rpg_hub*"]
+
+[tool.setuptools.package-data]
+rpg_hub = ["core/pdf/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

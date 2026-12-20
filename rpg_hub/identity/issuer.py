@@ -27,7 +27,7 @@ from .claims import validate_claims
 
 SCOPES = {
  'rules': {'read','write'}, 'media': {'read','generate','prepare'}, 'characters': {'read','write','state','grant'},
- 'codex': {'read','write','reveal','prepare'}, 'gm-agents': {'read','write','run','launch_check'},
+ 'codex': {'read','write','reveal','prepare'}, 'gm-agents': {'read','write','run','launch_check','journal'},
  'hub': {'read','write','state','append','membership','admin'}, 'table': {'read','write','state'},
 }
 SERVICE_NAMES = frozenset(SCOPES)
@@ -36,7 +36,8 @@ SERVICE_NAMES = frozenset(SCOPES)
 # hors campagne : génération par rpg-gm-agents, lecture et remplacement par le Studio du codex) ne s'accordent qu'à un
 # compte de service. gm-agents:launch_check (garde-fous GF-6) n'est signé que par le hub lui-même, pour le contrôle des
 # limites du salon (verdict gardé par groupe) : un hôte qui l'appelait directement désignerait le dernier arrivé.
-SERVICE_ONLY = frozenset({'prepare', 'launch_check'})
+# gm-agents:journal (exports PDF, lot 2) aussi : le hub seul demande les textes du journal, une exportation à la fois.
+SERVICE_ONLY = frozenset({'prepare', 'launch_check', 'journal'})
 
 
 def human_scopes(service, requested, campaigns):
