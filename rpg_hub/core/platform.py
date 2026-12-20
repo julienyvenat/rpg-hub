@@ -21,7 +21,8 @@ from rpg_hub.identity.issuer import SCOPES, ServiceClient, human_scopes
 PLATFORM_SERVICES = ('table', 'gm-agents', 'characters', 'codex', 'media')
 # Délégations du codex sur l'univers de la campagne. La table écrit aussi : ce que le MJ improvise depuis sa vue (PNJ, lieu,
 # scène) est réintégré dans la version de la campagne, marqué « improvisé », et l'usage du scénario y est suivi (PS-13, PS-15).
-CODEX_GRANTS = {'service/table': ['read', 'write'], 'service/gm-agents': ['read'], 'service/characters': ['read']}
+# La table note aussi, pour le MJ humain et le MJ IA, les lieux entendus ou visités (carte du monde, lot 4 : `reveal`).
+CODEX_GRANTS = {'service/table': ['read', 'reveal', 'write'], 'service/gm-agents': ['read'], 'service/characters': ['read']}
 # Éditions dont rpg-characters sait calculer la fiche ; les autres univers jouent en fiche texte seule (R-4).
 MECHANICS_EDITIONS = tuple(e.strip() for e in os.environ.get('HUB_MECHANICS_EDITIONS', 'dnd5e-srd-5.2.1').split(',')
                            if e.strip())
