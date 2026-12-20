@@ -300,6 +300,8 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
     register_memory(app,accounts)
     from .journal_exports import register_journal_exports
     register_journal_exports(app,accounts)
+    from .souvenirs import register_souvenirs
+    register_souvenirs(app,accounts)
     from .limits import register_limits
     register_limits(app,accounts,settings,mutation)
     from .sante import register_sante

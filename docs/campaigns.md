@@ -99,6 +99,12 @@ toujours), jeton utilisateur, 409 `conflict` sur version périmée, 409 `session
 tant qu'une séance est ouverte ou en cours. La projection de campagne (REST et MCP
 `get_campaign`) expose `progression` : rpg-characters la lit pour attribuer XP et jalons.
 
+## Fin de la campagne (CDC « Exports PDF », lot 3)
+
+`POST /api/v1/campaigns/{uuid}/end` (MJ seul) pose `ended_at` une fois pour toutes (exposé par la vue de la campagne) et
+déclenche le journal souvenir : voir [journal-pdf.md](journal-pdf.md#journal-souvenir-de-fin-de-campagne-lot-3--pdf-9-pdf-10).
+La fin ne ferme rien d'autre : la campagne reste lisible et jouable.
+
 ## Démo en deux clics (CDC « Parcours jusqu'à la première séance », lot 4)
 
 « Essayer une démo » sur l'accueil (`/demo`, en anglais `/demo/en`), puis un personnage prêt : la table s'ouvre et le MJ

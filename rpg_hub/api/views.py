@@ -31,6 +31,7 @@ class CampaignView(View):
     version: int
     universe_version: str|None = None
     progression: Progression
+    ended_at: datetime|None = None
 
 
 class CampaignPage(View):

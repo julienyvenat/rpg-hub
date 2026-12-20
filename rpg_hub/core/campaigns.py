@@ -27,6 +27,8 @@ class Campaign(SQLModel,table=True):
     progression_mode: str = 'xp'
     absents_included: bool = True
     hit_points_mode: str = 'average'
+    # Fin de la campagne (CDC Exports PDF, PDF-9) : posée une fois par le MJ, elle déclenche le journal souvenir.
+    ended_at: datetime|None = None
 
 
 PROGRESSION_DEFAULT={'mode':'xp','absents_included':True,'hit_points':'average'}

@@ -1,5 +1,5 @@
 export type User = {id: string; username: string; role: string};
-export type Campaign = {id: string; names: {fr?: string; en?: string}; name: string; owner_id: string; universe_ref: string; edition_id: string; gm_type: 'human' | 'ai'; version: number; progression: Progression};
+export type Campaign = {id: string; names: {fr?: string; en?: string}; name: string; owner_id: string; universe_ref: string; edition_id: string; gm_type: 'human' | 'ai'; version: number; progression: Progression; ended_at?: string | null};
 export type Progression = {mode: 'xp' | 'milestones'; absents_included: boolean; hit_points: 'average' | 'roll'};
 export type Game = {id: string; name: string; campaign_ref: string; state: 'planned' | 'open' | 'running' | 'closed'; scheduled_at: string; version: number; voice_enabled: boolean; table_url: string | null};
 export type Member = {user_id: string; role: 'gm' | 'player'; character_ref: string | null};
