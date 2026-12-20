@@ -28,7 +28,7 @@ texte du MJ à gm-agents (qui refuse d'ailleurs tout texte pour cette version, 4
   il est retiré de la mémoire au téléchargement (404 ensuite). Pas prêt : 409.
 
 Aucun PDF n'est écrit sur disque ; une exportation jamais téléchargée disparaît après 15 minutes (et au redémarrage).
-Le journal souvenir de fin de campagne (lot 3) sera le seul PDF conservé.
+Le journal souvenir de fin de campagne (lot 3, ci-dessous) est le seul PDF conservé.
 
 ## Déroulé (moins d'une minute, PDF-8)
 
@@ -53,3 +53,39 @@ Charte de l'application (`core/pdf/style.py`, mêmes valeurs que rpg-characters,
 polices Cinzel / Spectral / Geist (OFL, `core/pdf/fonts/`). Encre normale (fond anthracite) ou légère (papier blanc,
 aucun fond sombre). Textes fixes du livre en français ou en anglais selon la langue choisie sur l'appareil ; les résumés
 gardent la langue dans laquelle ils ont été écrits (celle de la séance), seules les liaisons suivent la langue demandée.
+
+## Journal souvenir de fin de campagne (lot 3 : PDF-9, PDF-10)
+
+Code : `rpg_hub/core/souvenirs.py`, `rpg_hub/api/souvenirs.py`, `frontend/src/components/Souvenir.tsx` (page de la
+campagne, avis sur le tableau de bord et pastille du lien « Campagnes »). Tests : `tests/test_souvenirs.py`.
+
+**Signal « campagne terminée »** : le hub n'avait pas d'archivage de campagne ; c'est une action explicite du MJ,
+« Terminer la campagne » (avec confirmation), qui pose `ended_at` sur la campagne une fois pour toutes.
+
+- `POST /api/v1/campaigns/{uuid}/end` (`hub:write`, CSRF pour le cookie ; MJ de la campagne seul, 404 sinon) → `{ended_at}`.
+  Idempotent : la première fois, le hub crée une ligne par version et langue (`players`/`gm` × `fr`/`en`, contrainte
+  unique) et les écrit en arrière-plan, une à la fois ; redemandé, il ne réécrit **jamais** un livre prêt : il relance
+  seulement ceux en échec ou coupés par un redémarrage. L'écriture en cours est suivie dans le processus du hub (une seule
+  instance, comme aujourd'hui sur le NAS).
+- `GET /api/v1/campaigns/{uuid}/souvenirs` (membre) → `{ended_at, items: [{version, lang, status, size}]}` ; `status` :
+  `pending`, `ready`, `failed` (un `pending` sans écriture en cours, après un redémarrage, est montré `failed`). Un
+  joueur ne voit que les versions `players`.
+- `GET /api/v1/campaigns/{uuid}/souvenirs/{players|gm}/{fr|en}` → le PDF (pièce jointe, `no-store`), autant de fois que
+  voulu. Droits revérifiés à chaque téléchargement : non-membre (ou exclu) 404, version `gm` demandée par un joueur 403,
+  pas prêt 409.
+- `GET /api/v1/me/souvenirs` → `{items: [{campaign_ref, name, names}], unseen}` : les souvenirs prêts que le membre n'a
+  pas encore téléchargés.
+
+**Contenu** : le livre du lot 2, encre normale, écrit **au nom du MJ** (jeton frais du MJ actif, le propriétaire d'abord) :
+la version joueurs est donc exactement celle qu'un MJ exporte au lot 2 (résumés joueurs, images révélées seulement, aucun
+texte du MJ envoyé à gm-agents) ; la version MJ porte « MJ seul » sur chaque page. gm-agents injoignable : la version
+joueurs échoue (le MJ relance), la version MJ sort sans liaisons.
+
+**Langue** (PDF-10) : le hub ne connaît pas la langue de chaque joueur (elle est choisie sur l'appareil) ; la plateforme
+en a deux, le souvenir est donc écrit en français et en anglais, et chacun télécharge celui de la langue de son appareil.
+
+**Avis aux membres** : dès qu'une version joueurs est prête, chaque membre actif reçoit un avis (table `souvenirnotice`),
+effacé quand il télécharge un souvenir de la campagne.
+
+**Stockage** : table `campaignsouvenir` (campagne, version, langue, statut, fichier PDF), migration `0017`, sauvegardée
+avec la base du hub. Seul PDF conservé par le serveur.
