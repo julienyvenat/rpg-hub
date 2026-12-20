@@ -14,7 +14,7 @@ class Dependencies:
     def __init__(self,issuer,settings,*,transport=None):
         self.issuer,self.settings=issuer,settings
         self.transport=transport
-        self.origins={name:os.environ.get('HUB_'+name.upper().replace('-','_')+'_ORIGIN','https://'+name+'.jdr.yvenat.eu') for name in ('rules','codex','characters','gm-agents')}
+        self.origins={name:os.environ.get('HUB_'+name.upper().replace('-','_')+'_ORIGIN','https://'+name+'.jdr.yvenat.eu') for name in ('rules','codex','characters','gm-agents','media')}
         for origin in self.origins.values():
             p=urlsplit(origin)
             if not p.hostname or p.path or p.query or p.fragment or p.username or p.password or (p.scheme!='https' and not(settings.development and p.scheme=='http' and p.hostname in ('localhost','127.0.0.1','::1'))):
@@ -99,6 +99,70 @@ class Dependencies:
                 response.raise_for_status()
                 if len(response.content)>64*1024:raise ValueError()
                 return response.json()
+        except Exception:
+            raise AccountError('dependency_unavailable',503) from None
+
+    def _user_token(self,actor,service,scopes):
+        """Fresh token of the current human for one service; the hub audience token is never forwarded."""
+        with Session(self.issuer.accounts.engine) as session:
+            self.issuer.accounts.transaction(session)
+            user=session.get(User,actor['sub'])
+            if actor['token_use']!='user' or user is None or not user.active:
+                raise AccountError('forbidden',403)
+            return self.issuer.sign(session,subject=user.id,use='user',audience='rpg-'+service,scopes=scopes,
+                roles=[user.global_role],campaigns=self.issuer.membership(session,user))['access_token']
+
+    def journal_texts(self,campaign_id,body,actor,request_id):
+        """Exports PDF, lot 2 : textes du journal de campagne rédigés par gm-agents au nom du membre qui exporte (jeton
+        frais `gm-agents:journal`, que /auth/token n'émet jamais). Contrat : rpg-gm-agents docs/campaign-journal.md."""
+        token=self._user_token(actor,'gm-agents',['gm-agents:journal'])
+        try:
+            # Le modèle de mémoire écrit les liaisons en 40 s au plus ; au-delà, le journal sort sans elles.
+            with httpx.Client(timeout=50,follow_redirects=False,trust_env=False,transport=self.transport) as client:
+                response=client.post(self.origins['gm-agents']+'/api/v1/campaigns/'+campaign_id.removeprefix('campaign/')+'/journal-texts',
+                    headers={'Authorization':'Bearer '+token,'X-Request-ID':request_id,'Accept':'application/json'},json=body)
+                if response.status_code==403:
+                    raise AccountError('forbidden',403)
+                response.raise_for_status()
+                if len(response.content)>2*1024*1024:raise ValueError()
+                return response.json()
+        except AccountError:
+            raise
+        except Exception:
+            raise AccountError('dependency_unavailable',503) from None
+
+    def media_assets(self,campaign_id,asset_type,actor,request_id,*,revealed_only):
+        """Illustrations de la campagne visibles par le membre qui exporte ; `revealed_only` : version joueurs, même
+        demandée par le MJ (rpg-media docs/rest.md, filtre `revealed`)."""
+        token=self._user_token(actor,'media',['media:read'])
+        query={'campaign_ref':campaign_id,'type':asset_type,'limit':200}
+        if revealed_only:
+            query['revealed']='true'
+        try:
+            with httpx.Client(timeout=10,follow_redirects=False,trust_env=False,transport=self.transport) as client:
+                response=client.get(self.origins['media']+'/api/v1/assets',params=query,
+                    headers={'Authorization':'Bearer '+token,'X-Request-ID':request_id,'Accept':'application/json'})
+                response.raise_for_status()
+                if len(response.content)>1024*1024:raise ValueError()
+                items=response.json()['items']
+                return [item for item in items if isinstance(item,dict) and (item.get('revealed') is True or not revealed_only)]
+        except Exception:
+            raise AccountError('dependency_unavailable',503) from None
+
+    def media_file(self,url,actor,request_id,*,limit=12*1024*1024):
+        """Fichier d'un asset listé par `media_assets` : seulement l'URL relative attendue, sur l'origine fixe."""
+        if not isinstance(url,str) or not re.fullmatch(r'/api/v1/assets/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/file',url):
+            raise AccountError('invalid_reference',422)
+        token=self._user_token(actor,'media',['media:read'])
+        try:
+            with httpx.Client(timeout=10,follow_redirects=False,trust_env=False,transport=self.transport) as client:
+                with client.stream('GET',self.origins['media']+url,headers={'Authorization':'Bearer '+token,'X-Request-ID':request_id}) as response:
+                    response.raise_for_status()
+                    raw=bytearray()
+                    for chunk in response.iter_bytes():
+                        raw.extend(chunk)
+                        if len(raw)>limit:raise ValueError()
+                    return bytes(raw)
         except Exception:
             raise AccountError('dependency_unavailable',503) from None
 
