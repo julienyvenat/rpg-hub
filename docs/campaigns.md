@@ -46,10 +46,12 @@ de la même édition dont l'hôte est encore MJ actif ; sinon 422
 points de départ (lecture locale). À la préparation de la partie, le hub
 rattache la campagne au codex avec `version_from` ; une campagne créée avant la
 migration 0005 (`NULL`) reçoit une version copiée de la base.
-Il délègue aussi au codex, pour cette campagne : lecture à `service/gm-agents` et `service/characters`, lecture et
-écriture à `service/table`, qui réintègre dans la version de la campagne ce que le MJ improvise depuis sa vue (PNJ, lieu,
-scène, marqués « improvisé ») et suit l'usage du scénario (préparation du scénario, lot 6). Une campagne existante reçoit
-cette délégation à sa prochaine préparation ; le client de service `table` doit porter `codex:write` (voir identity.md).
+Il délègue aussi au codex, pour cette campagne : lecture à `service/gm-agents` et `service/characters`, lecture,
+écriture et révélation à `service/table`, qui réintègre dans la version de la campagne ce que le MJ improvise depuis sa vue
+(PNJ, lieu, scène, marqués « improvisé »), suit l'usage du scénario (préparation du scénario, lot 6) et note, pour le MJ
+humain comme pour le MJ IA, les lieux entendus ou visités (carte du monde, lot 4). Une campagne existante reçoit cette
+délégation à sa prochaine préparation ; le client de service `table` doit porter `codex:write` et `codex:reveal` (voir
+identity.md).
 
 Réglages de la partie (refonte de la table v1.2, H-7) : `POST /api/v1/games` accepte
 `return_delay_minutes` (5 à 120, 15 par défaut), le délai avant que le MJ IA ramène les joueurs vers le

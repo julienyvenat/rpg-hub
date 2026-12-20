@@ -381,14 +381,16 @@ def test_launch_settings_reach_the_table_and_the_lobby(hub):
 
 
 def test_bind_universe_lets_the_table_improvise_in_the_campaign_version():
-    """Préparation du scénario, lot 6 (PS-13) : la table réintègre les improvisations du MJ, les autres services lisent."""
+    """Préparation du scénario, lot 6 (PS-13) : la table réintègre les improvisations du MJ, les autres services lisent ;
+    carte du monde, lot 4 : la table note les lieux entendus ou visités (délégation `reveal`)."""
     calls = []
     platform = Platform.__new__(Platform)
     platform.call = lambda service, method, path, user, rid, **kw: calls.append((service, method, path, kw.get('body')))
     platform.bind_universe('user/hote', UNIVERSE, 'campaign/c1', 'rid', 'base')
     assert calls[0] == ('codex', 'POST', '/api/v1/universes/phare/campaigns', {'campaign_ref': 'campaign/c1', 'version_from': 'base'})
     grants = {body['service_sub']: body['operations'] for _, _, path, body in calls[1:] if path.endswith('/service-grants')}
-    assert grants == {'service/table': ['read', 'write'], 'service/gm-agents': ['read'], 'service/characters': ['read']}
+    # Carte du monde, lot 4 (MO-12) : la table note aussi, pour le MJ humain et le MJ IA, les lieux entendus ou visités.
+    assert grants == {'service/table': ['read', 'reveal', 'write'], 'service/gm-agents': ['read'], 'service/characters': ['read']}
 
 
 def test_current_games_put_running_first_with_resume_and_direct_links(hub):
