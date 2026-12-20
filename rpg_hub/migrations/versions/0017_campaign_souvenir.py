@@ -19,6 +19,7 @@ def upgrade():
     sa.Column('lang', sa.String(), nullable=False),
     sa.Column('status', sa.String(), nullable=False),
     sa.Column('pdf', sa.LargeBinary(), nullable=True),
+    sa.Column('size', sa.Integer(), nullable=True),
     sa.Column('error', sa.String(), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('ready_at', sa.DateTime(timezone=True), nullable=True),

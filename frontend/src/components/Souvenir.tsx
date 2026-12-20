@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {Link} from 'react-router-dom';
 import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
@@ -37,7 +37,8 @@ export function Souvenir({base, gm}: {base: string; gm: boolean}) {
     try { await mutate(base + '/end'); setPolling(true); listing.reload(); } catch (err) { setError((err as Error).message); }
   };
   if (!listing.data) return null;
-  const seen = () => window.dispatchEvent(new Event('souvenirs-seen'));
+  // L'avis s'efface quand le serveur a servi le fichier : relu un peu après le clic.
+  const seen = () => window.setTimeout(() => window.dispatchEvent(new Event('souvenirs-seen')), 2000);
   const link = (item: Item) => <a key={item.version} className={item.version === 'gm' ? 'button secondary' : 'button'} download
     href={'/api/v1' + base + '/souvenirs/' + item.version + '/' + item.lang} onClick={seen}>{t(item.version)}</a>;
   const ready = items.filter(item => item.status === 'ready');
@@ -58,7 +59,8 @@ const notice = makeText({ready: 'Le journal souvenir de « {name} » est prêt.'
 
 /** Avis de chaque membre (PDF-9) : souvenirs prêts qu'il n'a pas encore téléchargés. */
 export function SouvenirNotices() {
-  const t = notice(useLang()); const {data} = useResource<{items: {campaign_ref: string; name: string | null}[]}>('/me/souvenirs');
+  const t = notice(useLang()); const {data, reload} = useResource<{items: {campaign_ref: string; name: string | null}[]}>('/me/souvenirs');
+  useEffect(() => {window.addEventListener('souvenirs-seen', reload); return () => window.removeEventListener('souvenirs-seen', reload);}, [reload]);
   if (!data?.items.length) return null;
   return <section className="panel">{data.items.map(item => <p key={item.campaign_ref} role="status">
     {t('ready', {name: item.name || '…'})} <Link to={'/campaigns/' + item.campaign_ref.split('/')[1]}>{t('open')} →</Link></p>)}</section>;

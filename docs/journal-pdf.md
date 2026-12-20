@@ -65,7 +65,8 @@ campagne, avis sur le tableau de bord et pastille du lien « Campagnes »). Test
 - `POST /api/v1/campaigns/{uuid}/end` (`hub:write`, CSRF pour le cookie ; MJ de la campagne seul, 404 sinon) → `{ended_at}`.
   Idempotent : la première fois, le hub crée une ligne par version et langue (`players`/`gm` × `fr`/`en`, contrainte
   unique) et les écrit en arrière-plan, une à la fois ; redemandé, il ne réécrit **jamais** un livre prêt : il relance
-  seulement ceux en échec ou coupés par un redémarrage.
+  seulement ceux en échec ou coupés par un redémarrage. L'écriture en cours est suivie dans le processus du hub (une seule
+  instance, comme aujourd'hui sur le NAS).
 - `GET /api/v1/campaigns/{uuid}/souvenirs` (membre) → `{ended_at, items: [{version, lang, status, size}]}` ; `status` :
   `pending`, `ready`, `failed` (un `pending` sans écriture en cours, après un redémarrage, est montré `failed`). Un
   joueur ne voit que les versions `players`.

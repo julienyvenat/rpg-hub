@@ -27,7 +27,7 @@ COMBOS = (('players', 'fr'), ('players', 'en'), ('gm', 'fr'), ('gm', 'en'))
 INK = 'normal'
 
 
-class CampaignSouvenir(SQLModel, table=True):
+class CampaignSouvenir(SQLModel, table=True):  # type: ignore[call-arg]
     __table_args__ = (UniqueConstraint('campaign_id', 'version', 'lang'),)
     id: str = Field(default_factory=lambda: 'souvenir/' + str(uuid4()), primary_key=True)
     campaign_id: str = Field(foreign_key='campaign.id', index=True)
@@ -35,12 +35,13 @@ class CampaignSouvenir(SQLModel, table=True):
     lang: str
     status: str = 'pending'
     pdf: bytes | None = Field(default=None, sa_column=Column(LargeBinary, nullable=True))
+    size: int | None = None  # read by the listing, which never loads the books
     error: str | None = None
     created_at: datetime = Field(default_factory=now)
     ready_at: datetime | None = None
 
 
-class SouvenirNotice(SQLModel, table=True):
+class SouvenirNotice(SQLModel, table=True):  # type: ignore[call-arg]
     campaign_id: str = Field(foreign_key='campaign.id', primary_key=True)
     user_id: str = Field(foreign_key='user.id', primary_key=True)
     created_at: datetime = Field(default_factory=now)
@@ -77,6 +78,7 @@ class Souvenirs:
             except IntegrityError:
                 pass  # already asked: the unique constraint keeps one book per version and language
         with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
             for row in db.exec(select(CampaignSouvenir).where(CampaignSouvenir.campaign_id == campaign_id,
                                                               CampaignSouvenir.status != 'ready')).all():
                 row.status, row.error = 'pending', None
@@ -93,15 +95,15 @@ class Souvenirs:
         """The souvenir versions the member may download: the GM version is not even listed for a player."""
         with Session(self.accounts.engine) as db:
             campaign, role = self._member(db, actor, campaign_id)
-            rows = db.exec(select(CampaignSouvenir).where(CampaignSouvenir.campaign_id == campaign_id)
+            rows = db.exec(select(CampaignSouvenir.version, CampaignSouvenir.lang, CampaignSouvenir.status,
+                                  CampaignSouvenir.size).where(CampaignSouvenir.campaign_id == campaign_id)
                            .order_by(col(CampaignSouvenir.version).desc(), col(CampaignSouvenir.lang).desc())).all()
             with self.lock:
                 running = campaign_id in self.running
-            items = [{'version': row.version, 'lang': row.lang,
+            items = [{'version': version, 'lang': lang,
                       # pending without a writer: cut by a restart, the GM asks for the end again
-                      'status': 'failed' if row.status == 'pending' and not running else row.status,
-                      'size': len(row.pdf) if row.pdf else None}
-                     for row in rows if row.version == 'players' or role == 'gm']
+                      'status': 'failed' if status == 'pending' and not running else status, 'size': size}
+                     for version, lang, status, size in rows if version == 'players' or role == 'gm']
             return {'ended_at': utc(campaign.ended_at) if campaign.ended_at else None, 'items': items}
 
     def download(self, actor, campaign_id, version, lang):
@@ -150,15 +152,23 @@ class Souvenirs:
         rows = sorted(rows, key=lambda row: (row.user_id != campaign.owner_id, row.user_id))
         return {'sub': rows[0].user_id, 'token_use': 'user'} if rows else None
 
+    def _pending(self, db, campaign_id):
+        return db.exec(select(CampaignSouvenir).where(CampaignSouvenir.campaign_id == campaign_id,
+                                                      CampaignSouvenir.status == 'pending')
+                       .order_by(col(CampaignSouvenir.version).desc(), col(CampaignSouvenir.lang).desc())).first()
+
     def _write(self, campaign_id, request_id):
         try:
             while True:
                 with Session(self.accounts.engine) as db:
-                    row = db.exec(select(CampaignSouvenir).where(CampaignSouvenir.campaign_id == campaign_id,
-                                                                 CampaignSouvenir.status == 'pending')
-                                  .order_by(col(CampaignSouvenir.version).desc(), col(CampaignSouvenir.lang).desc())).first()
+                    row = self._pending(db, campaign_id)
                     if row is None:
-                        return
+                        with self.lock, Session(self.accounts.engine) as fresh:
+                            # a retry asked meanwhile either finds this writer gone or has its rows written by it
+                            if self._pending(fresh, campaign_id) is None:
+                                self.running.discard(campaign_id)
+                                return
+                        continue
                     campaign = db.get(Campaign, campaign_id)
                     actor = self._gm(db, campaign)
                     ident, version, lang = row.id, row.version, row.lang
@@ -174,9 +184,10 @@ class Souvenirs:
                     LOGGER.exception('souvenir.failed')
                     error = 'export_failed'
                 self._store(ident, campaign_id, pdf, error)
-        finally:
-            with self.lock:
-                self.running.discard(campaign_id)
+        except Exception:
+            LOGGER.exception('souvenir.writer_failed')
+        with self.lock:
+            self.running.discard(campaign_id)
 
     def _book(self, campaign, actor, version, lang, request_id):
         job = {'version': version, 'lang': lang, 'status': 'running', 'progress': 0}  # lot 2 book, followed by nobody
@@ -186,12 +197,13 @@ class Souvenirs:
 
     def _store(self, ident, campaign_id, pdf, error):
         with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
             row = db.get(CampaignSouvenir, ident)
             if pdf is None:
                 row.status, row.error = 'failed', error
                 LOGGER.warning('souvenir.failed', extra={'version': row.version, 'error': error})
             else:
-                row.status, row.pdf, row.ready_at = 'ready', pdf, now()
+                row.status, row.pdf, row.size, row.ready_at = 'ready', pdf, len(pdf), now()
                 LOGGER.info('souvenir.ready', extra={'version': row.version, 'bytes': len(pdf)})
             db.add(row)
             if pdf is not None and row.version == 'players':
