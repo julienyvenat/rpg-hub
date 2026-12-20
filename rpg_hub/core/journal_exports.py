@@ -99,6 +99,8 @@ class JournalExports:
             self._purge()
             if any(job['owner'] == actor['sub'] and job['status'] in ('queued', 'running') for job in self.jobs.values()):
                 raise AccountError('export_in_progress', 409)
+            for ident in [k for k, job in self.jobs.items() if job['owner'] == actor['sub']]:
+                del self.jobs[ident]  # one kept export per member: a new one replaces the one never downloaded
             ident = 'journal-export/' + str(uuid4())
             job = {'id': ident, 'owner': actor['sub'], 'campaign_ref': campaign_id, 'version': version, 'ink': ink,
                    'lang': lang, 'status': 'queued', 'progress': 0, 'error': None, 'pdf': None,
@@ -137,9 +139,9 @@ class JournalExports:
     # --- the export ---------------------------------------------------------------------------------------------
 
     def _run(self, job, actor, campaign, request_id):
-        started = time.monotonic()
         try:
             with self.renders:
+                started = time.monotonic()  # after the wait for a render slot: the queue never eats the pictures
                 self._step(job, 5)
                 book = self.book(job, actor, campaign, request_id, started)
                 self._step(job, 90)
@@ -147,8 +149,7 @@ class JournalExports:
             with self.lock:
                 job['pdf'], job['filename'] = pdf, f"journal-{job['version']}-{campaign.id.split('/')[1][:8]}.pdf"
                 job['progress'], job['status'] = 100, 'ready'
-            LOGGER.info('journal_export.ready', extra={'version': job['version'], 'bytes': len(pdf),
-                                                        'seconds': round(time.monotonic() - started, 1)})
+            LOGGER.info('journal_export.ready', extra={'version': job['version'], 'bytes': len(pdf)})
         except AccountError as error:
             with self.lock:
                 job['status'], job['error'] = 'failed', error.code

@@ -215,6 +215,9 @@ def test_one_export_at_a_time_owner_only_and_humans_only(world):
             store.take(alice, job['id'])
         assert error.value.status == 409
     assert ready(app, alice, job)[0]['status'] == 'ready'
+    again = store.start(alice, campaign.id, version='players', ink='light', lang='fr', request_id='r')
+    assert job['id'] not in store.jobs and again['id'] in store.jobs  # l'export jamais téléchargé est remplacé
+    assert ready(app, alice, again)[0]['status'] == 'ready'
     machine = {'sub': 'service/table', 'token_use': 'service', 'scope': ['hub:read'], 'campaigns': {}}
     with pytest.raises(AccountError) as error:
         store.start(machine, campaign.id, version='players', ink='normal', lang='fr', request_id='r')

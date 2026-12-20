@@ -21,7 +21,7 @@ texte du MJ à gm-agents (qui refuse d'ailleurs tout texte pour cette version, 4
 - `POST /api/v1/campaigns/{uuid}/journal-exports` (`hub:read`, CSRF pour le cookie) — corps
   `{"version": "players"|"gm", "ink": "normal"|"light", "lang": "fr"|"en"}` → **202** avec la tâche
   `{id: "journal-export/<uuid>", campaign_ref, version, ink, lang, status, progress, error}`. Une seule exportation en
-  cours par utilisateur (**409** `export_in_progress`).
+  cours par utilisateur (**409** `export_in_progress`) ; une nouvelle exportation remplace celle jamais téléchargée.
 - `GET /api/v1/journal-exports/{uuid}` → la tâche (`status` : `queued`, `running`, `ready`, `failed` ; `progress` de 0 à
   100 ; `error` : `dependency_unavailable`, `export_failed`). Celle d'un autre : 404. `Cache-Control: no-store`.
 - `GET /api/v1/journal-exports/{uuid}/file` → le PDF (`application/pdf`, pièce jointe, `no-store`), **une seule fois** :
