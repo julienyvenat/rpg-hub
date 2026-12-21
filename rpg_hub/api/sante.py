@@ -4,12 +4,12 @@ from datetime import datetime
 import os
 from typing import Literal
 
-from fastapi import Depends, Query, Request
+from fastapi import Depends, Query, Request, Response
 from pydantic import Field
 from sqlmodel import Session, select
 
 from rpg_hub.core.accounts import AccountError, User
-from rpg_hub.core.sante import Health, REPORT_SCREENS, Reports, parse
+from rpg_hub.core.sante import CAPTURE_BYTES, Health, REPORT_SCREENS, Reports, parse
 
 SAFE = r'^[A-Za-z0-9_.:/+@-]{1,100}$'
 LEVEL = Literal['debug', 'info', 'warning', 'error', 'critical', 'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
@@ -25,8 +25,29 @@ def register_sante(app, accounts, settings, Input, mutation, transport=None):
         text: str = Field(min_length=1, max_length=500)
         ends_at: datetime
 
+    class Viewport(Input):
+        width: int = Field(ge=0, le=20000)
+        height: int = Field(ge=0, le=20000)
+        ratio: float = Field(ge=0, le=16)
+
+    class Entry(Input):
+        at: str = Field(pattern=r'^[0-9T:.+Z-]{10,40}$')
+        text: str = Field(max_length=300)
+
+    class TechState(Input):
+        """État technique de l'écran (ME-17) : rien d'autre que ces champs, chaque texte repassé au filet anti-secrets.
+        La version n'est acceptée que de la table, qui donne la sienne ; le hub met la sienne pour ses pages."""
+        viewport: Viewport | None = None
+        browser: str = Field(default='', max_length=300)
+        version: str | None = Field(default=None, pattern=SAFE)
+        errors: list[Entry] = Field(default_factory=list, max_length=20)
+        events: list[Entry] = Field(default_factory=list, max_length=30)
+
     class Report(Input):
         screen: Literal[REPORT_SCREENS]
+        # Capture de l'écran en `data:image/…;base64,` (ME-17), absente si la personne l'a décochée (ME-18).
+        capture: str | None = Field(default=None, max_length=CAPTURE_BYTES * 4 // 3 + 64)
+        state: TechState | None = None
         text: str = Field(default='', max_length=1000)
         session_id: str | None = Field(default=None, pattern=r'^session/[0-9a-f-]{36}$')
         request_id: str | None = Field(default=None, pattern=SAFE)
@@ -92,8 +113,19 @@ def register_sante(app, accounts, settings, Input, mutation, transport=None):
     @app.post('/api/v1/reports', status_code=201)
     def send_report(body: Report, actor=Depends(scoped('hub:append', True))):
         return reports.send(actor, screen=body.screen, text=body.text, session_id=body.session_id,
-                            request_id=body.request_id, user_id=body.user_id)
+                            request_id=body.request_id, user_id=body.user_id, capture=body.capture,
+                            state=None if body.state is None else body.state.model_dump(exclude_unset=True))
 
     @app.get('/api/v1/admin/health/reports')
     def list_reports(user=Depends(admin)):
         return reports.groups()
+
+    @app.get('/api/v1/admin/health/reports/{number}/capture')
+    def report_capture(number: int, user=Depends(admin)):
+        """ME-20 : la capture (d'un écran de MJ comme de joueur) ne s'ouvre qu'avec la session navigateur de l'admin."""
+        found = reports.capture(number)
+        if found is None:
+            raise AccountError('not_found', 404)
+        return Response(found[1], media_type=found[0], headers={
+            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'", 'Content-Disposition': 'inline'})

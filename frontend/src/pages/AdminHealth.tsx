@@ -29,7 +29,9 @@ const sum = (values?: Record<string, number | null>) => Object.values(values ?? 
 const local = (value: string) => value ? new Date(value).toISOString() : '';
 const localInput = (value?: string) => { if (!value) return ''; const d = new Date(value); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 function Level({level, reason}: {level: string; reason?: string}) { return <span className={'health health-'+level}><span className="health-dot" aria-hidden="true"/><span className="health-text">{LEVELS[level] ?? level}{reason && reason !== 'normal' ? ' · '+reason : ''}</span></span>; }
-type Report = {id: string; at: string; username: string; session_id: string | null; screen: string; request_id: string | null; text: string; logs: Filters};
+type Entry = {at: string; text: string};
+type TechState = {viewport?: {width: number; height: number; ratio: number} | null; browser?: string; version?: string | null; errors?: Entry[]; events?: Entry[]};
+type Report = {id: string; at: string; username: string; session_id: string | null; screen: string; request_id: string | null; text: string; logs: Filters; number?: number | null; capture?: boolean; state?: TechState | null};
 type ReportGroup = {session_id: string | null; minute: string; count: number; items: Report[]};
 const SCREENS: Record<string, string> = {player: 'écran du joueur', host: "console de l'hôte", gm: 'écran du MJ', hub: 'hub'};
 /** « Signaler un problème » (messages d'erreur guidés, lot 4) : regroupés par partie et par minute, chacun ouvre les
@@ -40,7 +42,15 @@ function Reports({follow}: {follow: (next: Filters) => void}) {
   return <section className="panel" aria-labelledby="sante-signalements"><h2 id="sante-signalements">Signalements des joueurs</h2><Feedback error={reports.error}/>
     {reports.data && !groups.length && <p>Aucun signalement.</p>}
     {groups.map(g => <div className="report-group" key={(g.session_id ?? '')+g.minute}><h3>{g.session_id ? 'Partie '+g.session_id : 'Hors partie'} · {date(g.minute)} · {g.count} signalement{g.count > 1 ? 's' : ''}</h3>
-      {g.items.map(r => <div className="member" key={r.id}><span>{r.text || <em>Sans phrase</em>}<small>{r.username} · {SCREENS[r.screen] ?? r.screen} · {date(r.at)}</small></span><button className="secondary" onClick={() => follow(r.logs)}>Journaux du moment</button></div>)}</div>)}</section>;
+      {g.items.map(r => <div className="member" key={r.id}><span>{r.text || <em>Sans phrase</em>}<small>{r.number ? `n° ${r.number} · ` : ''}{r.username} · {SCREENS[r.screen] ?? r.screen} · {date(r.at)}</small>{r.state && <TechDetails state={r.state}/>}</span>
+        <span>{r.capture && r.number && <a href={`/api/v1/admin/health/reports/${r.number}/capture`} target="_blank" rel="noreferrer" aria-label={`Capture du n° ${r.number}`}>Capture</a>} <button className="secondary" onClick={() => follow(r.logs)}>Journaux du moment</button></span></div>)}</div>)}</section>;
+}
+/** État technique de l'écran au moment du signalement (ME-17) : taille, navigateur, version, erreurs et événements. */
+function TechDetails({state}: {state: TechState}) {
+  const view = state.viewport ? `${state.viewport.width} × ${state.viewport.height}` : 'écran inconnu';
+  return <details><summary>État technique</summary><p>{view} · {state.browser || 'navigateur inconnu'} · version {state.version || 'inconnue'}</p>
+    {!!state.errors?.length && <><h4>Dernières erreurs</h4><ul>{state.errors.map((e, i) => <li key={i}>{date(e.at)} · {e.text}</li>)}</ul></>}
+    {!!state.events?.length && <><h4>Derniers événements</h4><ul>{state.events.map((e, i) => <li key={i}>{date(e.at)} · {e.text}</li>)}</ul></>}</details>;
 }
 export default function AdminHealth() {
   const {user} = useAuth();

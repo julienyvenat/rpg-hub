@@ -1,6 +1,8 @@
 import {render, screen, fireEvent, waitFor, within} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import App from '../App';
+// Capteur de bugs (ME-17) : jsdom ne dessine rien, la capture est simulée.
+vi.mock('html-to-image', () => ({toJpeg: vi.fn(async () => 'data:image/jpeg;base64,/9j/4AAQ')}));
 afterEach(() => {vi.useRealTimers(); vi.unstubAllGlobals(); history.replaceState(null, '', '/'); localStorage.clear();});
 const REQUEST = 'b7c1a7e2-5f43-4a43-9a62-4e3a1f0b7c11';
 const measure = {ts: '2026-12-06T10:00:00.000Z', ok: true, latency_ms: 12, version: '3f2c1ab', started_at: '2026-12-06T08:00:00.000Z', dependencies: {database: {status: 'ok', latency_ms: 1}},
@@ -25,9 +27,10 @@ function stub(role: string, status: unknown = {level: 'green', message: {fr: 'To
     if (path.includes('/admin/health/logs')) return new Response(JSON.stringify({items: [line]}));
     if (path.endsWith('/admin/health/overview')) return new Response(JSON.stringify(overview));
     if (path.endsWith('/admin/health/reports')) return new Response(JSON.stringify({groups: [{session_id: 'session/6f1c', minute: '2026-12-06T10:00:00.000Z', count: 2, items: [
-      {id: 'report/1', at: '2026-12-06T10:00:12.000Z', username: 'alice', session_id: 'session/6f1c', screen: 'player', request_id: REQUEST, text: 'La carte ne s’affiche plus.', logs: {request_id: REQUEST}},
-      {id: 'report/2', at: '2026-12-06T10:00:40.000Z', username: 'bob', session_id: 'session/6f1c', screen: 'host', request_id: null, text: '', logs: {session_id: 'session/6f1c', since: '2026-12-06T09:58:40.000Z', until: '2026-12-06T10:02:40.000Z'}}]}]}));
-    if (path.endsWith('/reports') && options?.method === 'POST') return new Response(JSON.stringify({id: 'report/3', at: '2026-12-06T10:01:00.000Z'}), {status: 201});
+      {id: 'report/1', at: '2026-12-06T10:00:12.000Z', username: 'alice', session_id: 'session/6f1c', screen: 'player', request_id: REQUEST, text: 'La carte ne s’affiche plus.', logs: {request_id: REQUEST},
+        number: 41, capture: true, state: {viewport: {width: 390, height: 844, ratio: 3}, browser: 'Mozilla/5.0 (iPhone)', version: '3f2c1ab', errors: [{at: '2026-12-06T10:00:10.000Z', text: '503 service_unavailable'}], events: [{at: '2026-12-06T10:00:05.000Z', text: 'roll.result'}]}},
+      {id: 'report/2', at: '2026-12-06T10:00:40.000Z', username: 'bob', session_id: 'session/6f1c', screen: 'host', request_id: null, text: '', logs: {session_id: 'session/6f1c', since: '2026-12-06T09:58:40.000Z', until: '2026-12-06T10:02:40.000Z'}, number: 42, capture: false, state: null}]}]}));
+    if (path.endsWith('/reports') && options?.method === 'POST') return new Response(JSON.stringify({id: 'report/3', at: '2026-12-06T10:01:00.000Z', number: 43}), {status: 201});
     if (path.endsWith('/admin/health/notice') && options?.method === 'PUT') return new Response(JSON.stringify({notice: {text: 'Maintenance ce soir', ends_at: '2026-12-06T22:00:00.000Z'}}));
     return new Response(JSON.stringify({items: [], total: 0}));
   }));
@@ -115,20 +118,45 @@ it('groups player reports by game and minute and opens the logs of the moment', 
   await waitFor(() => expect(calls.some(c => c.path.endsWith('/admin/health/logs?session_id=session%2F6f1c&since=2026-12-06T09%3A58%3A40.000Z&until=2026-12-06T10%3A02%3A40.000Z'))).toBe(true));
   fireEvent.click(buttons[0]);
   await waitFor(() => expect(calls.some(c => c.path.endsWith('/admin/health/logs?request_id='+REQUEST))).toBe(true));
+  // v1.1 (ME-17 à ME-20) : numéro, capture (ouverte avec la session de l'admin) et état technique de l'écran.
+  expect(screen.getByText(/n° 41 · alice/)).toBeVisible();
+  expect(screen.getByRole('link', {name: 'Capture du n° 41'})).toHaveAttribute('href', '/api/v1/admin/health/reports/41/capture');
+  expect(screen.queryByRole('link', {name: 'Capture du n° 42'})).toBeNull();
+  expect(screen.getByText(/390 × 844 · Mozilla\/5.0 \(iPhone\) · version 3f2c1ab/)).toBeInTheDocument();
+  expect(screen.getByText(/503 service_unavailable/)).toBeInTheDocument();
+  expect(screen.getByText(/roll.result/)).toBeInTheDocument();
 });
 it('lets a member report a problem from any hub page with an optional sentence', async () => {
   const calls = stub('user');
   history.replaceState(null, '', '/comment-jouer');
   render(<App/>);
   fireEvent.click(await screen.findByRole('button', {name: 'Signaler un problème'}));
-  fireEvent.change(screen.getByLabelText('Que s’est-il passé ? (facultatif)'.replace('’', "'")), {target: {value: 'Je ne vois pas ma fiche.'}});
+  fireEvent.change(await screen.findByLabelText('Que s’est-il passé ? (facultatif)'.replace('’', "'")), {target: {value: 'Je ne vois pas ma fiche.'}});
   fireEvent.click(screen.getByRole('button', {name: 'Envoyer'}));
-  expect(await screen.findByText("Merci, c'est transmis.")).toBeVisible();
+  expect(await screen.findByText("Merci, c'est transmis. Signalement n° 43.")).toBeVisible();
   const sent = calls.find(c => c.path.endsWith('/reports'));
   expect(sent?.method).toBe('POST');
-  expect(sent?.body).toMatchObject({screen: 'hub', text: 'Je ne vois pas ma fiche.'});
+  expect(sent?.body).toMatchObject({screen: 'hub', text: 'Je ne vois pas ma fiche.', capture: 'data:image/jpeg;base64,/9j/4AAQ'});
+  expect(sent?.body).toMatchObject({state: {viewport: {width: window.innerWidth, height: window.innerHeight}, browser: navigator.userAgent}});
+  expect((sent?.body as {state: {events: {text: string}[]}}).state.events.at(-1)).toMatchObject({text: '/comment-jouer'});
   expect(sent?.body).not.toHaveProperty('session_id');
+  expect((sent?.body as {state: object}).state).not.toHaveProperty('version');  // le hub donne la sienne
   expect(calls.some(c => c.path.includes('/admin/'))).toBe(false);
+});
+it('sends the report without the capture once it is unchecked (ME-18)', async () => {
+  const calls = stub('user');
+  history.replaceState(null, '', '/comment-jouer');
+  render(<App/>);
+  fireEvent.click(await screen.findByRole('button', {name: 'Signaler un problème'}));
+  const box = await screen.findByRole('checkbox', {name: 'Joindre une capture de mon écran'});
+  expect(box).toBeChecked();
+  expect(screen.getByRole('img', {name: 'Capture qui sera jointe'})).toHaveAttribute('src', 'data:image/jpeg;base64,/9j/4AAQ');
+  fireEvent.click(box);
+  fireEvent.click(screen.getByRole('button', {name: 'Envoyer'}));
+  expect(await screen.findByText("Merci, c'est transmis. Signalement n° 43.")).toBeVisible();
+  const sent = calls.find(c => c.path.endsWith('/reports'));
+  expect(sent?.body).not.toHaveProperty('capture');
+  expect(sent?.body).toHaveProperty('state');
 });
 it('shows table opening and view switch times against their targets (ART-6, SA-10b)', async () => {
   stub('admin');

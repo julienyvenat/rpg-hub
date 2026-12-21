@@ -32,7 +32,9 @@ def register_frontend(app, settings):
                # `prefetch` (avec ou sans `as`) relève de default-src, pas de script-src ni style-src : l'origine de la
                # table doit y rester. Les directives qui en hériteraient restent limitées au hub.
                'Content-Security-Policy': "default-src 'self' "+table_origin(settings)+"; script-src 'self'; "
-               "style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; frame-src 'self'; "
+               # img-src data: : la capture du signalement (messages d'erreur guidés v1.1, ME-17) dessine la page par
+               # une image `data:image/svg+xml` et montre le JPEG obtenu ; une image n'exécute aucun code.
+               "style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; frame-src 'self'; "
                "worker-src 'self'; media-src 'self'; manifest-src 'self'; object-src 'none'; "
                "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}
     if (directory/'assets').is_dir():

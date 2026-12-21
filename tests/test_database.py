@@ -9,13 +9,13 @@ from rpg_hub.config import Settings
 from rpg_hub.core.accounts import User, database_engine
 from rpg_hub.migrations import TABLES, hub_metadata, upgrade_database
 
-HEAD = '0018'
+HEAD = '0019'
 CLAUDE_TABLES = {'claudepreference', 'claudeclient', 'claudegrant', 'claudetoken', 'claudecode', 'claudeplayerhelp'}
 UNIVERSE_TABLES = {'universecocreator', 'universeinvitation'}
 PROVIDER_TABLES = {'providercredential', 'providerconsent', 'campaignaiconfig', 'providerlimit', 'provideruse',
                    'provideralert'}
 ONBOARDING_TABLES = {'hostonboarding'}
-HEALTH_TABLES = {'healthnotice', 'playerreport'}
+HEALTH_TABLES = {'healthnotice', 'playerreport', 'reportcapture', 'reportcounter'}
 SOUVENIR_TABLES = {'campaignsouvenir', 'souvenirnotice'}
 
 
@@ -39,6 +39,7 @@ def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(
         # 0016 (XP et montée de niveau, lot 0) : progression de la campagne (colonnes de campaign).
         # 0017 (exports PDF, lot 3) : fin de la campagne (colonne de campaign), journal souvenir et avis des membres.
         # 0018 (rôle observateur, lot 0) : observateurs des campagnes.
+        # 0019 (messages d'erreur guidés v1.1, lot 4) : numéro, état technique et capture des signalements.
         assert set(inspect(engine).get_table_names()) == (TABLES | {'alembic_version', 'gamelobby', 'lobbyseat', 'memoryentry'}
                                                           | CLAUDE_TABLES | UNIVERSE_TABLES | PROVIDER_TABLES
                                                           | ONBOARDING_TABLES | HEALTH_TABLES | SOUVENIR_TABLES | {'playerlimits', 'observer'})

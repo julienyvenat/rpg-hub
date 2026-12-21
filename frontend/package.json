@@ -11,6 +11,7 @@
     "test:e2e:sso": "playwright test --config playwright.sso.config.ts"
   },
   "dependencies": {
+    "html-to-image": "1.11.13",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.0.0"

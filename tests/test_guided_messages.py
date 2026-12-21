@@ -123,7 +123,7 @@ def test_a_report_reaches_the_admin_page_with_the_logs_of_the_moment(hub):
     rid = '9b2f3c1e-1111-4a43-9a62-4e3a1f0b7c11'
     sent = report(client, headers, text='La carte ne s’affiche plus.', session_id=game['session_id'], request_id=rid,
                   screen='player')
-    assert sent.status_code == 201 and set(sent.json()) == {'id', 'at'}
+    assert sent.status_code == 201 and set(sent.json()) == {'id', 'at', 'number'}
     assert report(client, headers).status_code == 201  # phrase facultative, sans partie
     body = host.get('/api/v1/admin/health/reports').json()
     items = [item for group in body['groups'] for item in group['items']]
