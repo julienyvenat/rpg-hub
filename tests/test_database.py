@@ -9,7 +9,7 @@ from rpg_hub.config import Settings
 from rpg_hub.core.accounts import User, database_engine
 from rpg_hub.migrations import TABLES, hub_metadata, upgrade_database
 
-HEAD = '0017'
+HEAD = '0018'
 CLAUDE_TABLES = {'claudepreference', 'claudeclient', 'claudegrant', 'claudetoken', 'claudecode', 'claudeplayerhelp'}
 UNIVERSE_TABLES = {'universecocreator', 'universeinvitation'}
 PROVIDER_TABLES = {'providercredential', 'providerconsent', 'campaignaiconfig', 'providerlimit', 'provideruse',
@@ -38,9 +38,10 @@ def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(
         # 0015 (messages d'erreur guidés, lots 3 et 4) : remplaçant de l'hôte, signalements des joueurs.
         # 0016 (XP et montée de niveau, lot 0) : progression de la campagne (colonnes de campaign).
         # 0017 (exports PDF, lot 3) : fin de la campagne (colonne de campaign), journal souvenir et avis des membres.
+        # 0018 (rôle observateur, lot 0) : observateurs des campagnes.
         assert set(inspect(engine).get_table_names()) == (TABLES | {'alembic_version', 'gamelobby', 'lobbyseat', 'memoryentry'}
                                                           | CLAUDE_TABLES | UNIVERSE_TABLES | PROVIDER_TABLES
-                                                          | ONBOARDING_TABLES | HEALTH_TABLES | SOUVENIR_TABLES | {'playerlimits'})
+                                                          | ONBOARDING_TABLES | HEALTH_TABLES | SOUVENIR_TABLES | {'playerlimits', 'observer'})
         with engine.connect() as db:
             assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == HEAD
         assert {'universe_version', 'progression_mode', 'absents_included', 'hit_points_mode', 'ended_at'} <= {

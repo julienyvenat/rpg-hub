@@ -290,6 +290,8 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
     register_sessions(app,accounts,settings,Input)
     from .games import register_games
     register_games(app,accounts,settings,Input,platform)
+    from .observers import register_observers
+    register_observers(app,accounts,settings,Input)
     from .onboarding import register_onboarding
     register_onboarding(app,accounts,settings,Input)
     from .universes import register_universes

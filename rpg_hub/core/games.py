@@ -17,6 +17,7 @@ from sqlmodel import Field, Session, SQLModel, select
 from .accounts import AccountError, User, now, utc
 from .campaigns import Campaign, Membership, service_allocated
 from .limits import THEMES
+from .observers import leave_for_seat
 from .observability import bind
 from .onboarding import game_progress
 from .sessions import GameSession, SessionParticipant
@@ -483,6 +484,7 @@ class Games:
             # Un MJ qui suit le lien garde son autorité (même règle que les invitations de campagne).
             member.active = True
             db.add(member)
+            leave_for_seat(db, lobby.campaign_id, user.id)
             if db.get(LobbySeat, (lobby.session_id, user.id)) is None:
                 db.add(LobbySeat(session_id=lobby.session_id, user_id=user.id, joined_at=now()))
             db.commit()
