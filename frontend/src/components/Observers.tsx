@@ -46,7 +46,7 @@ export function ObserversPanel({base, host}: {base: string; host: boolean}) {
     <ul className="observer-list">{items.map(o => <li className="member" key={o.id}><span>{o.username ?? t('waitingAccount')}
       {host && o.code && o.invite_url && <small>{t('pending', {url: o.invite_url})} · {t('code', {code: o.code})}</small>}</span>
       <span className={'badge observer-'+o.status}>{t(o.status)}</span>
-      {host ? <button className="secondary" disabled={busy} onClick={() => void act(() => mutate(base+'/observers/'+id(o.id), undefined, 'DELETE'))}>{t('remove')}</button>
+      {host ? o.status !== 'refused' && <button className="secondary" disabled={busy} onClick={() => void act(() => mutate(base+'/observers/'+id(o.id), undefined, 'DELETE'))}>{t('remove')}</button>
         : o.can_oppose && <button className="secondary" disabled={busy} onClick={() => {if (window.confirm(t('confirm', {name: o.username ?? ''}))) void act(() => mutate(base+'/observers/'+id(o.id)+'/opposition'));}}>{t('oppose')}</button>}</li>)}</ul>
     {host && <button disabled={busy || items.filter(o => o.status === 'invited' || o.status === 'admitted').length >= data.limit} onClick={() => void act(() => mutate(base+'/observers'))}>{t('invite')}</button>}</section>;
 }

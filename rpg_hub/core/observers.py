@@ -133,6 +133,8 @@ class Observers:
             row = db.get(Observer, observer_id)
             if row is None or row.campaign_id != campaign.id or row.status == 'removed':
                 raise AccountError('not_found', 404)
+            if row.status == 'refused':  # un refus reste un refus : le retirer permettrait de réinviter le même compte
+                raise AccountError('observer_refused', 409)
             row.status, row.closed_at = 'removed', now()
             db.add(row)
             db.commit()

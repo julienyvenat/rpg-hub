@@ -164,7 +164,9 @@ def test_opposition_refuses_the_observer_without_ever_naming_who_opposed(hub, mo
         with Session(app.state.accounts.engine) as db:
             row = db.get(Observer, observer['id'])
             assert opponent not in json.dumps(row.model_dump(), default=str) and row.closed_at is None  # ni l'heure
-        # OB-5 : le refus vaut pour la campagne ; une nouvelle invitation ne le contourne pas.
+        # OB-5 : le refus vaut pour la campagne ; ni le retirer ni réinviter ne le contourne.
+        kept = host.delete(f'/api/v1/games/{ident}/observers/{oid}', headers=hh)
+        assert kept.status_code == 409 and kept.json()['error']['details'][0]['code'] == 'observer_refused'
         again = watcher.post('/api/v1/observe', json={'code': invite(host, hh, ident)['code']}, headers=wh)
         assert again.status_code == 403
 
