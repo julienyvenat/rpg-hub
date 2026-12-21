@@ -277,7 +277,10 @@ class Observers:
             raise AccountError('forbidden', 403)
         with Session(self.accounts.engine) as db:
             row = db.get(Observer, observer_id)
-            if row is None or row.user_id != actor['sub'] or row.status in ('removed', 'refused'):
+            user = db.get(User, actor['sub'])
+            member = db.get(Membership, (row.campaign_id, actor['sub'])) if row else None
+            if row is None or row.user_id != actor['sub'] or row.status in ('removed', 'refused') or user is None \
+                    or not user.active or member is not None and member.active:
                 raise AccountError('not_found', 404)
             if row.status != 'admitted' or not row.summary_access:
                 raise AccountError('summary_closed', 403)

@@ -342,6 +342,13 @@ def test_the_host_opens_and_closes_the_players_summary_and_never_the_gm_memory(h
                                'created_at': recap['created_at']}
         assert recaps.calls == [(game['campaign_id'], me(host))]
         assert 'SECRET-MJ' not in read.text
+        # L'hôte n'est plus MJ actif de la campagne : plus de lecture en son nom.
+        from rpg_hub.core.campaigns import Membership
+        with Session(app.state.accounts.engine) as db:
+            gm = db.get(Membership, (game['campaign_id'], me(host))); gm.active = False; db.add(gm); db.commit()
+        assert watcher.get(path).status_code == 403 and len(recaps.calls) == 1
+        with Session(app.state.accounts.engine) as db:
+            gm = db.get(Membership, (game['campaign_id'], me(host))); gm.active = True; db.add(gm); db.commit()
         # La place d'un autre observateur : introuvable, même pour un compte observateur.
         assert other.get(path).status_code == 404
         # Pas encore de résumé : lisible, vide.

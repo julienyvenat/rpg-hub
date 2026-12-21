@@ -70,7 +70,10 @@ jamais la mémoire du MJ (résumés MJ, PNJ, secrets, notes), qui reste dans le 
 gm-agents n'admet que les membres : le hub lit ce résumé avec un jeton frais de **l'hôte** de la partie d'invitation
 (`gm-agents:turn`, audience `rpg-gm-agents`, jamais transmis au navigateur), seulement après avoir vérifié que l'appelant
 est l'observateur admis de cette place et que l'accès est ouvert. Seuls `session_ref`, `lang`, `text` et `created_at`
-sont renvoyés. Le texte n'est pas journalisé. La table n'affiche pas ce résumé (v1) : l'observateur le lit sur sa page
+sont renvoyés. Le texte n'est pas journalisé. Côté gm-agents, la lecture est attribuée à l'hôte ; le `X-Request-ID`
+la relie à la requête de l'observateur dans les journaux du hub. Hôte qui n'est plus MJ actif de la campagne → 403
+`summary_closed`. C'est le dernier résumé joueurs de la campagne : celui que lit une table de MJ humain ; une table de MJ
+IA lit le résumé de la séance close précédente, en principe le même texte (à vérifier par la recette, lot 4). La table n'affiche pas ce résumé (v1) : l'observateur le lit sur sa page
 `/observe/<code>` du hub.
 
 ## Lecture par rpg-table (lot 1)
