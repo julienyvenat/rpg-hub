@@ -104,6 +104,9 @@ class Sessions:
                 self.providers.guard_start(db, game, self.campaigns.member(db, actor, game.campaign_id, True)[0])
             if state is not None:
                 game.state = state
+            if state == 'running':  # rôle observateur : l'opposition est close, les observateurs acceptés sont admis
+                from .observers import admit  # observers importe sessions
+                admit(db, game.campaign_id)
             if names is not None:
                 game.names = names
             if scheduled_at is not None:

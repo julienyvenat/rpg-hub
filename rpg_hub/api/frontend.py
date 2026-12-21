@@ -85,6 +85,13 @@ def register_frontend(app, settings):
             raise AccountError('not_found', 404)
         return index()
 
+    @app.get('/observe/{code}', include_in_schema=False)
+    def observe(code: str):
+        """Lien d'invitation d'un observateur (rôle observateur, OB-3)."""
+        if not re.fullmatch(r'[A-Za-z0-9-]{12,32}', code):
+            raise AccountError('not_found', 404)
+        return index()
+
     @app.get('/join/{token}', include_in_schema=False)
     def join(token: str):
         if not re.fullmatch(r'[A-Za-z0-9_-]{16,128}', token):

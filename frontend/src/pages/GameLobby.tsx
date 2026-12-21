@@ -4,6 +4,7 @@ import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
 import {ActionForm, Feedback, field} from '../components/Feedback';
 import {TvBlock} from '../components/TvBlock';
+import {ObserversPanel} from '../components/Observers';
 import {gmGameActive} from '../utils/api';
 import {makeText, useLang} from '../utils/i18n';
 import {aiModes, consentNames, playerStatus, stateName, type AiDesignee, type AiMode, type AiModel, type GameLobby as Lobby} from '../types';
@@ -91,5 +92,5 @@ export default function GameLobby() {
   {data.paused && <div className="notice" role="status"><p>{tr('paused')}</p><button disabled={busy} onClick={() => void act('/resume')}>{tr('resume')}</button></div>}
   {data.state === 'open' && <><button disabled={busy || !data.can_start} onClick={() => void act('/start')}>Démarrer la partie</button>{!data.can_start && <p>Il suffit d'un joueur prêt pour démarrer ; les retardataires pourront rejoindre en cours de partie.</p>}</>}
   {data.state === 'open' && data.gm_type === 'ai' && data.ai && !data.ai.ready && <p>Le démarrage en MJ IA attend l'accord du fournisseur principal.</p>}
-  {data.table_url && <p><a className="button" href={data.table_url} rel="noreferrer">Ouvrir la table de jeu →</a></p>}</section>{data.ai && <AiPanel data={data} change={configure}/>}</div></>;
+  {data.table_url && <p><a className="button" href={data.table_url} rel="noreferrer">Ouvrir la table de jeu →</a></p>}</section>{data.ai && <AiPanel data={data} change={configure}/>}<ObserversPanel base={base} host/></div></>;
 }
