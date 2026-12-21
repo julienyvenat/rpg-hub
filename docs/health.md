@@ -51,14 +51,28 @@ l'identifiant de sa dernière requête en échec. Il lit « Merci, c'est transmi
 
 | Route | Rôle |
 |---|---|
-| `POST /api/v1/reports` | `{screen: player\|host\|gm\|hub, text? (≤ 1 000), session_id?, request_id?}` (cookie + CSRF, ou jeton `hub:append`) ; le hub ajoute le compte et l'heure ; 201 `{id, at}` |
-| `GET /api/v1/admin/health/reports` | admin seul (mêmes règles que la page) : `{groups: [{session_id, minute, count, items: [{id, at, user_id, username, session_id, screen, request_id, text, logs}]}]}` |
+| `POST /api/v1/reports` | `{screen: player\|host\|gm\|hub, text? (≤ 1 000), session_id?, request_id?, capture?, state?}` (cookie + CSRF, ou jeton `hub:append`) ; le hub ajoute le compte et l'heure ; 201 `{id, at, number}` |
+| `GET /api/v1/admin/health/reports` | admin seul (mêmes règles que la page) : `{groups: [{session_id, minute, count, items: [{id, at, user_id, username, session_id, screen, request_id, text, logs, number, capture, state}]}]}` (`capture` : booléen) |
+| `GET /api/v1/admin/health/reports/{number}/capture` | admin seul, session navigateur : l'image (`no-store`, `nosniff`, CSP `default-src 'none'`) ; 404 si décochée, purgée ou inconnue |
 
 - La table signale pour le joueur qu'elle a authentifié : jeton de service `service/table` (`hub:append`, déjà accordé),
   avec `user_id` et `session_id` obligatoires ; le joueur doit être membre actif de la partie (sinon 404). Aucun autre
   service ne signale (403). Un compte ne signale que pour lui-même (`user_id` refusé, 422).
-- Rien d'autre que du texte : ni capture, ni contexte de la partie, ni clé. Une clé ou un mot de passe collé dans la
-  phrase est masqué (`[redacted]`) avant d'être gardé. Aucun outil MCP ni événement ne lit les signalements.
+- Ni contexte de la partie, ni clé. Une clé ou un mot de passe collé dans la phrase ou présent dans l'état technique est
+  masqué (`[redacted]`) avant d'être gardé. Aucun outil MCP ni événement ne lit les signalements.
+- Capteur de bugs (v1.1, ME-17 à ME-20) : à l'ouverture du formulaire, l'écran prend une capture de la page telle que la
+  personne la voit (bibliothèque `html-to-image`, JPEG d'environ 2 millions de pixels au plus), la montre et la joint
+  sauf si la case est décochée. `capture` est une URL `data:image/png|jpeg|webp;base64,…` de 2 Mo au plus, dont le
+  contenu doit porter la signature du type annoncé (422 sinon) ; elle est gardée à part (`reportcapture`).
+  `state` = `{viewport: {width, height, ratio}, browser, version, errors: [{at, text}] (≤ 20), events: [{at, text}] (≤ 30)}`,
+  aucun autre champ (422) : les erreurs sont des codes HTTP et d'erreur avec leur identifiant de requête, les événements
+  des chemins de page (hub) ou des types d'événement de la partie (table), jamais leur contenu. `version` vient du service
+  qui sert l'écran (`RPG_VERSION`) : le hub la met pour ses pages et refuse celle d'un compte ; la table donne la sienne.
+- Une capture d'écran de MJ peut montrer des secrets : comme tout signalement, seule la session navigateur de l'admin
+  l'ouvre (ni la personne qui a signalé, ni un jeton). Une capture de joueur n'est que sa page, qui ne reçoit que ce que
+  voit son personnage.
+- Le numéro (« Signalement n° 42 ») vient d'un compteur (`reportcounter`) : il n'est jamais réutilisé, même après la
+  purge à 30 jours.
 - Signalements en masse : 5 par compte et par minute au plus (429 `rate_limited`) ; la page admin les regroupe par
   partie et par minute (200 derniers). Ils sont gardés 30 jours.
 - `logs` est le filtre des journaux du moment : `{request_id}` s'il est connu, sinon `{session_id}` (ou `{user}`) avec
