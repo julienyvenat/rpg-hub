@@ -280,3 +280,121 @@ def test_the_table_reads_the_check_over_http_with_its_machine_token(hub):
         assert player.get(f'/api/v1/sessions/{ident}/observer', params={'subject': 'bob'}, headers=table).status_code == 422
         assert player.get(f'/api/v1/sessions/{ident}/observer', params={'subject': me(player)}, headers=table).status_code == 404
         assert watcher.get(f'/api/v1/sessions/{ident}/observer', params={'subject': bob}).status_code == 403
+
+
+class Recaps:
+    """gm-agents simulé : le dernier résumé joueurs de la campagne, lu au nom de l'hôte (lot 3)."""
+
+    def __init__(self, recap):
+        self.recap, self.calls = recap, []
+
+    def players_recap(self, campaign_id, user_id, request_id):
+        self.calls.append((campaign_id, user_id))
+        return self.recap
+
+
+def test_the_host_opens_and_closes_the_players_summary_and_never_the_gm_memory(hub):
+    """OB-11, §9 : sans ouverture → 403 ; ouvert → le résumé joueurs, celui que lit un joueur ; jamais la mémoire du MJ ;
+    refermé → 403 à nouveau."""
+    from rpg_hub.core.accounts import now
+    from rpg_hub.core.memory import MemoryEntry
+    app, platform = hub
+    recap = {'campaign_ref': 'x', 'session_ref': 'session/11111111-0000-4000-8000-000000000000', 'lang': 'fr',
+             'text': 'Précédemment : le groupe a trouvé le phare.', 'created_at': '2026-12-20T20:00:00Z', 'extra': 'x'}
+    recaps = app.state.observers.dependencies = Recaps(recap)
+    with TestClient(app, base_url=ORIGIN) as host:
+        hh = login(host, 'hote')
+        (player, ph), (watcher, wh), (other, oh) = clients(app, 'alice', 'bob', 'intrus')
+        game, ident = ready_game(host, hh, player, ph)
+        allow_table(app, game['campaign_id'])
+        with Session(app.state.accounts.engine) as db:
+            db.add(MemoryEntry(campaign_id=game['campaign_id'], kind='summary', title='MJ', text='SECRET-MJ le traître',
+                               source='gm', created_by=me(host), updated_by=me(host)))
+            db.commit()
+        observer = invite(host, hh, ident)
+        oid = observer['id'].split('/')[1]
+        assert observer['summary_access'] is False
+        assert watcher.post('/api/v1/observe', json={'code': observer['code']}, headers=wh).status_code == 200
+        path, toggle = f'/api/v1/observing/{oid}/summary', f'/api/v1/games/{ident}/observers/{oid}/summary'
+        # Accepté mais pas encore admis : rien, même ouvert.
+        assert host.put(toggle, json={'open': True}, headers=hh).status_code == 200
+        assert watcher.get(path).status_code == 403
+        assert host.put(toggle, json={'open': False}, headers=hh).status_code == 200
+        platform.running = True
+        assert host.post(f'/api/v1/games/{ident}/start', headers=hh).status_code == 200
+        # Fermé par défaut.
+        closed = watcher.get(path)
+        assert closed.status_code == 403 and closed.json()['error']['details'][0]['code'] == 'summary_closed'
+        assert watcher.get('/api/v1/observing').json()['items'][0]['summary_access'] is False
+        # L'hôte seul ouvre : ni un joueur, ni l'observateur, ni un étranger.
+        assert player.put(toggle, json={'open': True}, headers=ph).status_code == 403
+        assert watcher.put(toggle, json={'open': True}, headers=wh).status_code == 403
+        assert other.put(toggle, json={'open': True}, headers=oh).status_code == 404
+        assert recaps.calls == []
+        opened = host.put(toggle, json={'open': True}, headers=hh)
+        assert opened.status_code == 200 and opened.json()['items'][0]['summary_access'] is True
+        assert watcher.get('/api/v1/observing').json()['items'][0]['summary_access'] is True
+        assert app.state.observers.check(TABLE, game['session_id'], me(watcher))['summary_access'] is True
+        read = watcher.get(path)
+        assert read.status_code == 200
+        # Le résumé joueurs de la campagne, lu au nom de l'hôte ; rien d'autre, jamais la mémoire du MJ.
+        assert read.json() == {'session_ref': recap['session_ref'], 'lang': 'fr', 'text': recap['text'],
+                               'created_at': recap['created_at']}
+        assert recaps.calls == [(game['campaign_id'], me(host))]
+        assert 'SECRET-MJ' not in read.text
+        # La place d'un autre observateur : introuvable, même pour un compte observateur.
+        assert other.get(path).status_code == 404
+        # Pas encore de résumé : lisible, vide.
+        recaps.recap = None
+        assert watcher.get(path).json() == {'session_ref': None, 'lang': None, 'text': None, 'created_at': None}
+        # Refermé : 403 à nouveau.
+        assert host.put(toggle, json={'open': False}, headers=hh).json()['items'][0]['summary_access'] is False
+        assert watcher.get(path).status_code == 403
+        # Retiré : la place n'existe plus pour lui ; un refusé ne peut pas recevoir l'accès.
+        assert host.put(toggle, json={'open': True}, headers=hh).status_code == 200
+        assert host.delete(f'/api/v1/games/{ident}/observers/{oid}', headers=hh).status_code == 200
+        assert watcher.get(path).status_code == 404
+        assert host.put(toggle, json={'open': True}, headers=hh).status_code == 404
+        late = invite(host, hh, ident)
+        lid = late['id'].split('/')[1]
+        with Session(app.state.accounts.engine) as db:
+            row = db.get(Observer, late['id']); row.user_id, row.status, row.accepted_at = me(other), 'refused', now()
+            db.add(row); db.commit()
+        refused = host.put(f'/api/v1/games/{ident}/observers/{lid}/summary', json={'open': True}, headers=hh)
+        assert refused.status_code == 409 and refused.json()['error']['details'][0]['code'] == 'observer_refused'
+
+
+def test_the_players_recap_is_read_from_gm_agents_with_a_fresh_host_token(hub):
+    import httpx
+    from rpg_hub.core.dependencies import Dependencies
+    from rpg_hub.identity.claims import verify_token
+    app, _ = hub
+    seen = []
+    answer = {'status': 200}
+
+    def upstream(request):
+        seen.append(request)
+        if answer['status'] != 200:
+            return httpx.Response(answer['status'], json={})
+        return httpx.Response(200, json={'campaign_ref': 'campaign/x', 'session_ref': None, 'lang': 'en', 'text': 'Previously',
+                                         'created_at': '2026-12-20T20:00:00Z'})
+    app.state.issuer.rotate()
+    with Session(app.state.accounts.engine) as db:
+        from rpg_hub.core.accounts import User
+        from sqlmodel import select
+        host = db.exec(select(User).where(User.username == 'hote')).one().id
+    deps = Dependencies(app.state.issuer, app.state.settings, transport=httpx.MockTransport(upstream))
+    campaign = 'campaign/22222222-0000-4000-8000-000000000000'
+    assert deps.players_recap(campaign, host, 'r')['text'] == 'Previously'
+    request = seen[0]
+    assert request.method == 'GET'
+    assert str(request.url) == 'https://gm-agents.jdr.yvenat.eu/api/v1/campaigns/22222222-0000-4000-8000-000000000000/recap'
+    claims = verify_token(request.headers['Authorization'].removeprefix('Bearer '), app.state.issuer.jwks(),
+                          issuer=ORIGIN, audience='rpg-gm-agents')
+    assert claims['sub'] == host and claims['token_use'] == 'user' and claims['scope'] == ['gm-agents:turn']
+    answer['status'] = 404
+    assert deps.players_recap(campaign, host, 'r') is None
+    answer['status'] = 500
+    with pytest.raises(AccountError) as down:
+        deps.players_recap(campaign, host, 'r')
+    assert down.value.status == 503

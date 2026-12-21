@@ -71,3 +71,23 @@ it('turns a typed observer code into the observer link (OB-3)', async () => {
   fireEvent.click(screen.getByRole('button', {name: 'Continuer'}));
   await waitFor(() => expect(calls.some(c => c.path.endsWith('/observe') && c.options?.body === '{"code":"ABCDEFGHJKMN"}')).toBe(true));
 });
+
+it('shows the players’ summary only once the host opened it (OB-11)', async () => {
+  localStorage.setItem('hub-lang', 'fr');
+  history.replaceState(null, '', '/observe/ABCDEFGHJKMN');
+  let open = false;
+  const calls = stub((path, options) => {
+    const place = {id: 'observer/'+oid, session_id: 'session/'+ident, name: 'La crypte', state: 'running', admitted_at: '2026-12-21T10:00:00Z', table_url: null, status: 'admitted', summary_access: open};
+    if (path.endsWith('/observe') && options?.method === 'POST') return JSON.stringify(place);
+    if (path.endsWith('/observing')) return JSON.stringify({items: [place]});
+    if (path.endsWith('/observing/'+oid+'/summary')) return JSON.stringify({session_ref: null, lang: 'fr', text: 'Précédemment : le phare.', created_at: null});
+  });
+  const {unmount} = render(<App/>);
+  expect(await screen.findByText('Vous êtes admis. Vous verrez la partie comme sur la télé, sans y jouer.')).toBeInTheDocument();
+  expect(screen.queryByText('Résumé de la campagne')).toBeNull();
+  expect(calls.some(c => c.path.includes('/summary'))).toBe(false);
+  unmount(); open = true;
+  render(<App/>);
+  expect(await screen.findByText('Précédemment : le phare.')).toBeInTheDocument();
+  expect(screen.getByRole('heading', {name: 'Résumé de la campagne'})).toBeInTheDocument();
+});

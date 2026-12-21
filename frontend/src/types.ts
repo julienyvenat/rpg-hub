@@ -47,6 +47,7 @@ export type Onboarding = {status: 'none' | 'active' | 'dismissed' | 'done'; step
 export type CurrentGame = {session_id: string; campaign_id: string; name: string | null; state: 'open' | 'running'; gm_type: 'human' | 'ai'; role: 'gm' | 'player'; host: boolean; character_ref: string | null; last_seen: string | null; table_url: string | null; resume_url: string; paused?: boolean | null};
 /** Rôle observateur (rpg-hub docs/observers.md) : liste du salon, vue de l'hôte (code et lien en attente) ou d'un joueur. */
 export type ObserverStatus = 'invited' | 'admitted' | 'refused' | 'removed';
-export type ObserverItem = {id: string; username: string | null; status: ObserverStatus; can_oppose?: boolean; accepted?: boolean; code?: string | null; invite_url?: string | null};
+export type ObserverItem = {id: string; username: string | null; status: ObserverStatus; can_oppose?: boolean; accepted?: boolean; code?: string | null; invite_url?: string | null; summary_access?: boolean};
 export type Observers = {items: ObserverItem[]; limit: number};
-export type Observing = {id: string; session_id: string; status: ObserverStatus; name: string | null; state: Game['state']; admitted_at: string | null; table_url: string | null};
+export type Observing = {id: string; session_id: string; status: ObserverStatus; name: string | null; state: Game['state']; admitted_at: string | null; table_url: string | null; summary_access: boolean};
+export type ObserverSummary = {session_ref: string | null; lang: string | null; text: string | null; created_at: string | null};

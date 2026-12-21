@@ -131,6 +131,22 @@ class Dependencies:
         except Exception:
             raise AccountError('dependency_unavailable',503) from None
 
+    def players_recap(self,campaign_id,user_id,request_id):
+        """Rôle observateur, lot 3 : dernier résumé joueurs de la campagne (gm-agents `GET /campaigns/{id}/recap`, celui
+        que la table montre aux joueurs), lu au nom de l'hôte qui l'a ouvert à un observateur. None s'il n'y en a pas."""
+        token=self._user_token({'sub':user_id,'token_use':'user'},'gm-agents',['gm-agents:turn'])
+        try:
+            with httpx.Client(timeout=5,follow_redirects=False,trust_env=False,transport=self.transport) as client:
+                response=client.get(self.origins['gm-agents']+'/api/v1/campaigns/'+campaign_id.removeprefix('campaign/')+'/recap',
+                    headers={'Authorization':'Bearer '+token,'X-Request-ID':request_id,'Accept':'application/json'})
+                if response.status_code==404:
+                    return None
+                response.raise_for_status()
+                if len(response.content)>256*1024:raise ValueError()
+                return response.json()
+        except Exception:
+            raise AccountError('dependency_unavailable',503) from None
+
     def media_assets(self,campaign_id,asset_type,actor,request_id,*,revealed_only):
         """Illustrations de la campagne visibles par le membre qui exporte ; `revealed_only` : version joueurs, même
         demandée par le MJ (rpg-media docs/rest.md, filtre `revealed`)."""

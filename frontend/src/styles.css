@@ -96,3 +96,5 @@ legend {color: var(--da-gold); padding: 0 .4rem;}
 .filters {display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: end;}
 button.link {background: none; border: 0; padding: 0; color: var(--da-gold); text-decoration: underline; cursor: pointer; font: inherit; min-height: 0;}
 .health-sr {position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;}
+
+.observer-summary { white-space: pre-line; }
