@@ -189,14 +189,14 @@ class PlayerReport(SQLModel, table=True):
     state: str | None = None  # JSON de l'état technique, passé au filet anti-secrets
 
 
-class ReportCapture(SQLModel, table=True):
+class ReportCapture(SQLModel, table=True):  # type: ignore[call-arg]
     """Capture de l'écran de la personne qui signale : un écran de MJ peut montrer des secrets, l'admin seul la voit."""
     report_id: str = Field(primary_key=True, foreign_key='playerreport.id')
     media_type: str
     data: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
 
 
-class ReportCounter(SQLModel, table=True):
+class ReportCounter(SQLModel, table=True):  # type: ignore[call-arg]
     """Dernier numéro donné : la purge des vieux signalements ne fait jamais revenir un numéro déjà annoncé."""
     id: int = Field(default=1, primary_key=True)
     last: int = 0
