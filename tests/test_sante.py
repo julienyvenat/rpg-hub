@@ -150,7 +150,7 @@ def test_metrics_with_the_token_list_only_running_sessions(make):
 
 def test_logs_return_the_request_line_after_and_exclude_healthz(make, captured):
     client = make()
-    start = journaux(client)
+    start = journaux(client, limit=5000)  # tout l’anneau (5000 lignes), même rempli par les tests précédents
     instance = start['instance']
     assert UUID(instance) and start['lost'] >= 0
     rid = str(uuid4())
@@ -172,7 +172,7 @@ def test_logs_return_the_request_line_after_and_exclude_healthz(make, captured):
 
 def test_logs_are_filtered_before_the_ring(make, captured):
     client = make()
-    start = journaux(client)['next']
+    start = journaux(client, limit=5000)['next']
     client.get('/api/v1/auth/me', headers={'Authorization': 'Bearer ' + SENTINEL, 'X-Request-ID': str(uuid4())})
     logging.getLogger('rpg.hub').info('x', extra={'event': 'http_request', 'via': 'Bearer ' + SENTINEL})
     page = journaux(client, after=start)
