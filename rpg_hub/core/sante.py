@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import httpx
 from sqlalchemy import Column, LargeBinary, func
-from sqlmodel import Field, Session, SQLModel, select
+from sqlmodel import Field, Session, SQLModel, delete, select
 
 from .accounts import AccountError, User, utc
 from .campaigns import Membership
@@ -234,7 +234,6 @@ class Reports:
     def send(self, actor, *, screen, text, session_id, request_id, user_id, capture=None, state=None):
         """Le joueur signale pour lui-même (cookie du hub) ; la table signale pour le joueur qu'elle a authentifié.
         La version de l'écran vient du service qui le sert : le hub pour ses pages, la table pour les siennes."""
-        image = decode_capture(capture) if capture is not None else None
         if state is not None and actor['token_use'] != 'service':
             if state.get('version') is not None:
                 raise AccountError('validation_error', 422)
@@ -261,13 +260,12 @@ class Reports:
                 PlayerReport.user_id == user_id, PlayerReport.at > current - timedelta(minutes=1))).one()
             if recent >= REPORTS_PER_MINUTE:
                 raise AccountError('rate_limited', 429, retry_after=60)
-            for old in db.exec(select(PlayerReport).where(PlayerReport.at < current - timedelta(days=REPORT_DAYS))
-                               .limit(256)).all():
-                kept = db.get(ReportCapture, old.id)
-                if kept is not None:
-                    db.delete(kept)
-                    db.flush()
-                db.delete(old)
+            image = decode_capture(capture) if capture is not None else None  # après les contrôles d'accès et de débit
+            expired = db.exec(select(PlayerReport.id).where(PlayerReport.at < current - timedelta(days=REPORT_DAYS))
+                              .limit(256)).all()
+            if expired:  # captures d'abord (clé étrangère), sans charger leurs images
+                db.exec(delete(ReportCapture).where(ReportCapture.report_id.in_(expired)))
+                db.exec(delete(PlayerReport).where(PlayerReport.id.in_(expired)))
             counter = db.get(ReportCounter, 1) or ReportCounter(id=1, last=0)
             counter.last += 1
             db.add(counter)

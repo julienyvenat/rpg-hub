@@ -114,7 +114,8 @@ def test_csp_lets_the_dashboard_prefetch_only_the_table_bundle(tmp_path, monkeyp
         policy = dict(part.strip().split(' ', 1) for part in
                       client.get('/dashboard').headers['Content-Security-Policy'].split(';'))
     assert policy['default-src'] == "'self' https://table.test"
-    for directive in ('script-src', 'style-src', 'connect-src', 'img-src', 'font-src', 'frame-src', 'worker-src',
+    for directive in ('script-src', 'style-src', 'connect-src', 'font-src', 'frame-src', 'worker-src',
                       'media-src', 'manifest-src'):
         assert policy[directive] == "'self'", directive
+    assert policy['img-src'] == "'self' data:"  # capture du signalement (ME-17) : une image n'exécute aucun code
     assert policy['object-src'] == "'none'" and policy['frame-ancestors'] == "'none'"
