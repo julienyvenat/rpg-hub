@@ -1,4 +1,5 @@
-"""Rôle observateur, lot 0 (OB-3 à OB-7, OB-12) : invitation par l'hôte, opposition anonyme d'un joueur, retrait, liste.
+"""Rôle observateur, lot 0 (OB-3 à OB-7, OB-12) : invitation par l'hôte, opposition anonyme d'un joueur, retrait, liste ;
+lot 3 (OB-11) : résumé de la campagne ouvert par l'hôte.
 
 Un observateur n'est jamais membre de la campagne : il n'a ni `Membership`, ni siège, ni présence, ni personnage. Toutes les
 lectures réservées aux membres (salon, contexte, journal, mémoire, fiches, limites) lui restent donc fermées sans règle
@@ -8,6 +9,9 @@ autorisation (contrat : docs/observers.md).
 Opposition : ouverte tant que la séance n'a pas commencé. Un observateur qui accepte pendant une séance en cours attend
 la séance suivante ; il est admis quand une séance de la campagne passe en cours (`admit`, appelé par Sessions.update).
 L'opposant n'est jamais enregistré : aucune réponse, aucun journal ne peut donc le désigner.
+
+Résumé (lot 3) : seul le résumé joueurs de gm-agents (« Précédemment… », celui que lisent les joueurs) est ouvert, jamais
+la mémoire du MJ ; l'hôte l'ouvre ou le ferme par observateur, et un observateur admis le lit tant qu'il est ouvert.
 """
 from datetime import datetime
 import re
@@ -81,8 +85,9 @@ def leave_for_seat(db, campaign_id, user_id):
 
 
 class Observers:
-    def __init__(self, accounts, sessions, origin, platform):
+    def __init__(self, accounts, sessions, origin, platform, dependencies):
         self.accounts, self.sessions, self.origin, self.platform = accounts, sessions, origin, platform
+        self.dependencies = dependencies
 
     def lobby(self, db, actor, session_id):
         from .games import GameLobby  # games importe observers
@@ -138,6 +143,21 @@ class Observers:
             row.status, row.closed_at = 'removed', now()
             db.add(row)
             db.commit()
+
+    def share(self, actor, session_id, observer_id, opened):
+        """OB-11, §9 : l'hôte ouvre ou ferme le résumé de la campagne à un observateur ; renvoie la liste de l'hôte."""
+        with Session(self.accounts.engine) as db:
+            self.accounts.transaction(db)
+            _, campaign = self.host(db, actor, session_id)
+            row = db.get(Observer, observer_id)
+            if row is None or row.campaign_id != campaign.id or row.status == 'removed':
+                raise AccountError('not_found', 404)
+            if row.status == 'refused':
+                raise AccountError('observer_refused', 409)
+            row.summary_access = opened
+            db.add(row)
+            db.commit()
+            return self.items(db, campaign.id, True)
 
     # ---- joueur ----
     def oppose(self, actor, session_id, observer_id):
@@ -245,8 +265,32 @@ class Observers:
             if row.status == 'admitted' else None
         return {'id': row.id, 'session_id': row.session_id, 'status': row.status,
                 'name': game.names.get('fr') or game.names.get('en'), 'state': game.state,
-                'admitted_at': stamp(row.admitted_at),
+                'admitted_at': stamp(row.admitted_at), 'summary_access': row.summary_access,
                 'table_url': self.platform.origins['table'] + '/sessions/' + running.id.removeprefix('session/') if running else None}
+
+    def summary(self, actor, observer_id, request_id):
+        """OB-11 : le résumé joueurs de la campagne, pour l'observateur admis à qui l'hôte l'a ouvert (403 sinon). gm-agents
+        ne connaît que les membres : le hub le lit au nom de l'hôte, qui l'a ouvert, et ne renvoie que le texte du résumé,
+        le même que lisent les joueurs à la table ; jamais la mémoire du MJ."""
+        from .games import GameLobby  # games importe observers
+        if actor['token_use'] != 'user':
+            raise AccountError('forbidden', 403)
+        with Session(self.accounts.engine) as db:
+            row = db.get(Observer, observer_id)
+            user = db.get(User, actor['sub'])
+            member = db.get(Membership, (row.campaign_id, actor['sub'])) if row else None
+            if row is None or row.user_id != actor['sub'] or row.status in ('removed', 'refused') or user is None \
+                    or not user.active or member is not None and member.active:
+                raise AccountError('not_found', 404)
+            if row.status != 'admitted' or not row.summary_access:
+                raise AccountError('summary_closed', 403)
+            lobby = db.get(GameLobby, row.session_id)
+            host = db.get(Membership, (row.campaign_id, lobby.host_id)) if lobby else None
+            if host is None or not host.active or host.role != 'gm':
+                raise AccountError('summary_closed', 403)
+            campaign_id, host_id = row.campaign_id, host.user_id
+        recap = self.dependencies.players_recap(campaign_id, host_id, request_id) or {}
+        return {key: recap.get(key) for key in ('session_ref', 'lang', 'text', 'created_at')}
 
     # ---- table ----
     def check(self, actor, session_id, subject):

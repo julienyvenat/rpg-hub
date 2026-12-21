@@ -1,7 +1,7 @@
-"""Routes du rôle observateur, lot 0 (contrat : docs/observers.md)."""
+"""Routes du rôle observateur, lots 0 et 3 (contrat : docs/observers.md)."""
 from uuid import UUID
 
-from fastapi import Depends, Query
+from fastapi import Depends, Query, Request
 from pydantic import Field
 
 from rpg_hub.core.observers import Observers
@@ -9,11 +9,14 @@ from rpg_hub.core.observers import Observers
 
 def register_observers(app, accounts, settings, Input):
     scoped = app.state.hub_scoped
-    observers = Observers(accounts, app.state.sessions, settings.origin, app.state.platform)
+    observers = Observers(accounts, app.state.sessions, settings.origin, app.state.platform, app.state.dependencies)
     app.state.observers = observers
 
     class Accept(Input):
         code: str = Field(min_length=12, max_length=32)
+
+    class Share(Input):
+        open: bool
 
     def session_ref(ident):
         return 'session/' + str(ident)
@@ -39,6 +42,11 @@ def register_observers(app, accounts, settings, Input):
         """OB-5 : un joueur s'oppose avant la séance ; l'opposant n'est jamais enregistré. Renvoie la liste à jour."""
         return observers.oppose(actor, session_ref(ident), 'observer/' + str(observer))
 
+    @app.put('/api/v1/games/{ident}/observers/{observer}/summary')
+    def share(ident: UUID, observer: UUID, body: Share, actor=Depends(scoped('hub:state', True))):
+        """OB-11, §9 : l'hôte ouvre ou ferme le résumé de la campagne à un observateur ; renvoie la liste à jour."""
+        return observers.share(actor, session_ref(ident), 'observer/' + str(observer), body.open)
+
     @app.post('/api/v1/observe')
     def accept(body: Accept, actor=Depends(scoped('hub:write', True))):
         """OB-7 : le compte connecté accepte l'invitation (lien ou code)."""
@@ -47,6 +55,11 @@ def register_observers(app, accounts, settings, Input):
     @app.get('/api/v1/observing')
     def mine(actor=Depends(scoped('hub:read'))):
         return observers.mine(actor)
+
+    @app.get('/api/v1/observing/{observer}/summary')
+    def summary(observer: UUID, request: Request, actor=Depends(scoped('hub:read'))):
+        """OB-11 : le résumé joueurs de la campagne, si l'hôte l'a ouvert à cet observateur admis ; 403 sinon."""
+        return observers.summary(actor, 'observer/' + str(observer), request.state.request_id)
 
     @app.get('/api/v1/sessions/{ident}/observer')
     def check(ident: UUID, subject: str = Query(max_length=80), actor=Depends(scoped('hub:read'))):
