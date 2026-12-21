@@ -1,4 +1,5 @@
-import {useState} from 'react';
+import {useState, type FormEvent} from 'react';
+import {useNavigate} from 'react-router-dom';
 import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
 import {ApiError} from '../utils/api';
@@ -13,6 +14,7 @@ export const observerText = makeText({
   none: 'Aucun observateur.', pending: 'Lien à envoyer : {url}', code: 'Code : {code}', waitingAccount: 'Invitation pas encore acceptée',
   invited: 'En attente', admitted: 'Admis', refused: 'Refusé par un joueur', removed: 'Retiré',
   limit: 'Déjà {limit} observateurs : retirez-en un pour en inviter un autre.',
+  codeTitle: 'Observer une partie', codeHelp: 'L’hôte vous a donné un code d’observateur ? Saisissez-le ici.', codeLabel: 'Code d’observateur', codeGo: 'Continuer',
   confirm: 'Vous opposer à la présence de {name} ? Personne ne saura que c’est vous.', closed: 'La séance a commencé : il est trop tard pour s’y opposer. Parlez-en à l’hôte.',
 }, {
   title: 'Observers', invite: 'Invite an observer', remove: 'Remove', oppose: 'I object',
@@ -21,6 +23,7 @@ export const observerText = makeText({
   none: 'No observers.', pending: 'Link to send: {url}', code: 'Code: {code}', waitingAccount: 'Invitation not accepted yet',
   invited: 'Waiting', admitted: 'Admitted', refused: 'Refused by a player', removed: 'Removed',
   limit: 'Already {limit} observers: remove one to invite another.',
+  codeTitle: 'Watch a game', codeHelp: 'Did the host give you an observer code? Enter it here.', codeLabel: 'Observer code', codeGo: 'Continue',
   confirm: 'Object to {name} watching? Nobody will know it was you.', closed: 'The session has started: it is too late to object. Talk to the host.',
 });
 
@@ -46,4 +49,11 @@ export function ObserversPanel({base, host}: {base: string; host: boolean}) {
       {host ? <button className="secondary" disabled={busy} onClick={() => void act(() => mutate(base+'/observers/'+id(o.id), undefined, 'DELETE'))}>{t('remove')}</button>
         : o.can_oppose && <button className="secondary" disabled={busy} onClick={() => {if (window.confirm(t('confirm', {name: o.username ?? ''}))) void act(() => mutate(base+'/observers/'+id(o.id)+'/opposition'));}}>{t('oppose')}</button>}</li>)}</ul>
     {host && <button disabled={busy || items.filter(o => o.status === 'invited' || o.status === 'admitted').length >= data.limit} onClick={() => void act(() => mutate(base+'/observers'))}>{t('invite')}</button>}</section>;
+}
+
+/** OB-3 : invitation « par code » — le code donné de vive voix mène à la même page que le lien. */
+export function ObserveCode() {
+  const navigate = useNavigate(); const t = observerText(useLang()); const [code, setCode] = useState('');
+  function go(event: FormEvent) {event.preventDefault(); const value = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase(); if (value) navigate('/observe/'+value);}
+  return <section className="panel"><h2>{t('codeTitle')}</h2><p>{t('codeHelp')}</p><form onSubmit={go}><label>{t('codeLabel')}<input value={code} onChange={e => setCode(e.target.value)} required minLength={12} maxLength={32} autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="XXXX-XXXX-XXXX"/></label><button type="submit">{t('codeGo')}</button></form></section>;
 }

@@ -55,3 +55,19 @@ it('explains a refused observer link', async () => {
   render(<App/>);
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('n’est plus valable'));
 });
+
+it('turns a typed observer code into the observer link (OB-3)', async () => {
+  localStorage.setItem('hub-lang', 'fr');
+  history.replaceState(null, '', '/dashboard');
+  const calls = stub(path => {
+    if (path.includes('/campaigns')) return '{"items":[],"total":0,"limit":20,"offset":0}';
+    if (path.endsWith('/observe')) return JSON.stringify({id: 'observer/'+oid, session_id: 'session/'+ident, name: 'La crypte', state: 'open', admitted_at: null, table_url: null, status: 'invited'});
+    if (path.endsWith('/observing')) return '{"items":[]}';
+    if (path.includes('/onboarding')) return '{"status":"done"}';
+    return '{"items":[],"total":0,"limit":20,"offset":0,"pending":0,"alerts":0,"unseen":0}';
+  });
+  render(<App/>);
+  fireEvent.change(await screen.findByLabelText('Code d’observateur'), {target: {value: 'abcd-efgh-jkmn'}});
+  fireEvent.click(screen.getByRole('button', {name: 'Continuer'}));
+  await waitFor(() => expect(calls.some(c => c.path.endsWith('/observe') && c.options?.body === '{"code":"ABCDEFGHJKMN"}')).toBe(true));
+});

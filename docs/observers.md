@@ -27,10 +27,12 @@ rôle dans leurs jetons.
 | `user_id` | le compte qui a accepté (nul avant) |
 | `status` | `invited` (en attente d'acceptation ou du début de séance) · `admitted` · `refused` (opposition) · `removed` (hôte, ou siège de joueur pris) |
 | `summary_access` | accès au résumé de la campagne (OB-11), faux par défaut ; l'hôte l'ouvre au lot 3 |
-| `invited_at`, `accepted_at`, `admitted_at`, `closed_at` | horodatages UTC |
+| `invited_at`, `accepted_at`, `admitted_at`, `closed_at` | horodatages UTC ; `closed_at` pour un retrait seulement (l'heure d'un refus n'est pas gardée) |
 
-L'opposant n'est **jamais enregistré** : aucune réponse ni aucun journal ne peut le désigner. Le hub n'émet pas
-d'événement de journal à l'opposition ; la ligne `http_request` ne porte ni chemin ni corps.
+L'opposant n'est **jamais enregistré**, ni l'heure du refus : aucune réponse ne peut le désigner. Le hub n'émet pas
+d'événement de journal à l'opposition, et la ligne `http_request` de cette requête ne porte ni chemin, ni corps, ni
+séance (le compte n'y est relié à aucune partie). Limite : avec un seul joueur dans la partie, l'hôte déduit qui s'est
+opposé ; aucun code ne l'empêche.
 
 ## Hypothèse du lot (CDC muet)
 
@@ -38,7 +40,8 @@ L'opposition est ouverte tant que la séance n'a pas commencé. Quand une séanc
 (`Sessions.update`, `state=running`), les observateurs **ayant accepté** et non refusés passent `admitted`, et
 l'opposition est close pour eux (409 `opposition_closed`). Un observateur qui accepte pendant une séance en cours reste
 `invited` (les joueurs peuvent encore s'y opposer) et n'est admis qu'au début de la séance suivante. Un admis le reste
-pour les séances suivantes de la campagne, jusqu'à son retrait.
+pour les séances suivantes de la campagne, jusqu'à son retrait. Un refus vaut pour la campagne : le même compte ne
+peut pas accepter une nouvelle invitation de l'hôte (403 `invitation_invalid`).
 
 ## Routes REST (`/api/v1`, enveloppe d'erreur commune)
 
@@ -54,7 +57,7 @@ pour les séances suivantes de la campagne, jusqu'à son retrait.
 
 Le lien du salon des joueurs (`join_token`) reste distinct : un code d'observateur n'y donne pas de siège et
 inversement. Un observateur qui prend un siège par le lien du salon devient joueur et sa place d'observateur est
-libérée (`removed`).
+libérée (`removed`) ; de même s'il accepte une invitation de campagne.
 
 ## Lecture par rpg-table (lot 1)
 
@@ -66,5 +69,6 @@ télé, rien d'antérieur à `admitted_at` ; 404 → refus et fermeture du socke
 
 - Salon de l'hôte : « Inviter un observateur » (lien et code), liste avec statut, « Retirer ».
 - Place du joueur : liste des observateurs et bouton « Je m'y oppose » (anonyme).
-- `/observe/<code>` : acceptation (connexion d'abord), puis statut : en attente, admis (lien vers la table quand la
+- Tableau de bord : « Observer une partie », saisie du code (mène à `/observe/<code>`).
+- `/observe/<code>` : acceptation (connexion d'abord, retour sur le lien après la connexion), puis statut : en attente, admis (lien vers la table quand la
   séance est en cours), refusé.

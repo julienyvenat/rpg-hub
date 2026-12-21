@@ -202,6 +202,8 @@ class Campaigns:
             # An existing GM never loses authority through a player invitation.
             membership.active=True
             invitation.used=True
+            from .observers import leave_for_seat  # observers importe campaigns
+            leave_for_seat(session,campaign.id,user.id)  # devenu membre, il n'est plus observateur
             session.add(membership);session.add(invitation);session.commit()
             return campaign.id
 

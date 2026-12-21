@@ -81,8 +81,8 @@ def leave_for_seat(db, campaign_id, user_id):
 
 
 class Observers:
-    def __init__(self, accounts, sessions, origin, table_origin):
-        self.accounts, self.sessions, self.origin, self.table_origin = accounts, sessions, origin, table_origin
+    def __init__(self, accounts, sessions, origin, platform):
+        self.accounts, self.sessions, self.origin, self.platform = accounts, sessions, origin, platform
 
     def lobby(self, db, actor, session_id):
         from .games import GameLobby  # games importe observers
@@ -140,10 +140,17 @@ class Observers:
     # ---- joueur ----
     def oppose(self, actor, session_id, observer_id):
         """OB-5 : un joueur s'oppose avant la partie ; l'observateur est refusé et personne n'apprend de qui vient le
-        refus (rien n'est enregistré sur l'opposant)."""
+        refus. Rien n'est enregistré sur l'opposant, ni l'heure du refus ; la séance n'est pas liée aux journaux de cette
+        requête (sa ligne `http_request` ne dit donc pas sur quelle partie le compte a agi). Renvoie la liste du joueur."""
+        from .games import GameLobby  # games importe observers
+        if actor['token_use'] != 'user':
+            raise AccountError('forbidden', 403)
         with Session(self.accounts.engine) as db:
             self.accounts.transaction(db)
-            _, campaign, role, _ = self.lobby(db, actor, session_id)
+            game = db.get(GameSession, session_id)
+            if game is None or db.get(GameLobby, session_id) is None:
+                raise AccountError('not_found', 404)
+            campaign, role = self.sessions.campaigns.member(db, actor, game.campaign_id)
             if role != 'player':
                 raise AccountError('forbidden', 403)
             row = db.get(Observer, observer_id)
@@ -152,9 +159,10 @@ class Observers:
             if row.status == 'admitted':
                 raise AccountError('opposition_closed', 409)
             if row.status == 'invited':
-                row.status, row.closed_at = 'refused', now()
+                row.status = 'refused'
                 db.add(row)
                 db.commit()
+            return self.items(db, campaign.id, False)
 
     # ---- liste (OB-4) ----
     def view(self, actor, session_id):
@@ -209,6 +217,10 @@ class Observers:
                     raise AccountError('already_member', 409)
                 if any(other.user_id == user.id for other in self.active(db, row.campaign_id)):
                     raise AccountError('already_observer', 409)
+                # OB-5 : un refus vaut pour la campagne ; une nouvelle invitation ne le contourne pas.
+                if db.exec(select(Observer).where(Observer.campaign_id == row.campaign_id, Observer.user_id == user.id,
+                                                  Observer.status == 'refused')).first() is not None:
+                    raise AccountError('invitation_invalid', 403)
                 row.user_id, row.accepted_at = user.id, now()
                 db.add(row)
                 db.commit()
@@ -232,7 +244,7 @@ class Observers:
         return {'id': row.id, 'session_id': row.session_id, 'status': row.status,
                 'name': game.names.get('fr') or game.names.get('en'), 'state': game.state,
                 'admitted_at': stamp(row.admitted_at),
-                'table_url': self.table_origin + '/sessions/' + running.id.removeprefix('session/') if running else None}
+                'table_url': self.platform.origins['table'] + '/sessions/' + running.id.removeprefix('session/') if running else None}
 
     # ---- table ----
     def check(self, actor, session_id, subject):

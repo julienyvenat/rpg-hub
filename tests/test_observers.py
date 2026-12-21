@@ -100,9 +100,16 @@ def test_a_member_cannot_observe_and_an_observer_taking_a_seat_leaves_the_observ
         assert watcher.post('/api/v1/join', json={'token': game['join_url'].rsplit('/', 1)[1]}, headers=wh).status_code == 200
         assert [i['status'] for i in watcher.get('/api/v1/observing').json()['items']] == []
         assert 'bob' not in [i['username'] for i in host.get(f'/api/v1/games/{ident}/observers').json()['items']]
+        # Même chose par une invitation de campagne.
+        (other, oh), = clients(app, 'intrus')
+        assert other.post('/api/v1/observe', json={'code': invite(host, hh, ident)['code']}, headers=oh).status_code == 200
+        token = host.post('/api/v1/campaigns/' + game['campaign_id'].split('/')[1] + '/invitations', headers=hh).json()['token']
+        assert other.post('/api/v1/campaign-invitations/accept', json={'token': token}, headers=oh).status_code == 200
+        assert other.get('/api/v1/observing').json()['items'] == []
+        assert 'intrus' not in [i['username'] for i in host.get(f'/api/v1/games/{ident}/observers').json()['items']]
 
 
-def test_opposition_refuses_the_observer_without_ever_naming_who_opposed(hub):
+def test_opposition_refuses_the_observer_without_ever_naming_who_opposed(hub, monkeypatch):
     """OB-4, OB-5 : les joueurs voient l'observateur dans leur salon ; l'un s'oppose ; aucune réponse (REST du salon, de
     l'observateur, de la table, MCP) ne contient l'opposant."""
     app, platform = hub
@@ -122,7 +129,13 @@ def test_opposition_refuses_the_observer_without_ever_naming_who_opposed(hub):
         # Seul un joueur s'oppose : ni l'hôte, ni l'observateur, ni un étranger.
         assert host.post(f'/api/v1/games/{ident}/observers/{oid}/opposition', headers=hh).status_code == 403
         assert watcher.post(f'/api/v1/games/{ident}/observers/{oid}/opposition', headers=wh).status_code == 404
+        # Les journaux de cette requête ne disent pas sur quelle partie le compte a agi.
+        import rpg_hub.core.sessions as sessions_module
+        bound = []
+        monkeypatch.setattr(sessions_module, 'bind', lambda **fields: bound.append(fields))
         opposed = bob.post(f'/api/v1/games/{ident}/observers/{oid}/opposition', headers=bh)
+        assert bound == []
+        monkeypatch.undo()
         assert opposed.status_code == 200 and opposed.json()['items'][0]['status'] == 'refused'
         bodies_after = [opposed.text]
         # Une seconde opposition ne change rien et ne dit rien de plus.
@@ -150,7 +163,10 @@ def test_opposition_refuses_the_observer_without_ever_naming_who_opposed(hub):
             assert 'opposed_by' not in body and 'opponent' not in body
         with Session(app.state.accounts.engine) as db:
             row = db.get(Observer, observer['id'])
-            assert opponent not in json.dumps(row.model_dump(), default=str)
+            assert opponent not in json.dumps(row.model_dump(), default=str) and row.closed_at is None  # ni l'heure
+        # OB-5 : le refus vaut pour la campagne ; une nouvelle invitation ne le contourne pas.
+        again = watcher.post('/api/v1/observe', json={'code': invite(host, hh, ident)['code']}, headers=wh)
+        assert again.status_code == 403
 
 
 def test_admission_at_start_removal_is_immediate_and_late_acceptance_waits_for_next_session(hub):
@@ -240,3 +256,25 @@ def test_an_observer_is_never_a_player_and_reads_no_member_data(hub):
             assert claims['campaigns'] == {} and 'observer' not in json.dumps(claims), audience
         assert app.state.sessions.attendance({'sub': me(host), 'token_use': 'user', 'scope': ['hub:read']},
                                              game['session_id'])['character_refs'] == [lobby['players'][0]['character_ref']]
+
+
+def test_the_table_reads_the_check_over_http_with_its_machine_token(hub):
+    app, platform = hub
+    with TestClient(app, base_url=ORIGIN) as host:
+        hh = login(host, 'hote')
+        (player, ph), (watcher, wh) = clients(app, 'alice', 'bob')
+        game, ident = ready_game(host, hh, player, ph)
+        assert watcher.post('/api/v1/observe', json={'code': invite(host, hh, ident)['code']}, headers=wh).status_code == 200
+        platform.running = True
+        assert host.post(f'/api/v1/games/{ident}/start', headers=hh).status_code == 200
+        app.state.issuer.rotate()
+        _, cookie = app.state.accounts.login('hote', PASSWORD, 'table-test')
+        secret = app.state.issuer.register_service(me(host), cookie, 'table', {'rpg-hub': ['hub:read']},
+                                                   {game['campaign_id']: 'gm'})
+        table = {'Authorization': 'Bearer ' + app.state.issuer.service_token('table', secret, 'rpg-hub', ['hub:read'])['access_token']}
+        bob = me(watcher)
+        checked = player.get(f'/api/v1/sessions/{ident}/observer', params={'subject': bob}, headers=table)
+        assert checked.status_code == 200 and checked.json()['role'] == 'observer' and checked.json()['subject'] == bob
+        assert player.get(f'/api/v1/sessions/{ident}/observer', params={'subject': 'bob'}, headers=table).status_code == 422
+        assert player.get(f'/api/v1/sessions/{ident}/observer', params={'subject': me(player)}, headers=table).status_code == 404
+        assert watcher.get(f'/api/v1/sessions/{ident}/observer', params={'subject': bob}).status_code == 403

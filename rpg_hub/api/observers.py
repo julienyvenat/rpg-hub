@@ -9,7 +9,7 @@ from rpg_hub.core.observers import Observers
 
 def register_observers(app, accounts, settings, Input):
     scoped = app.state.hub_scoped
-    observers = Observers(accounts, app.state.sessions, settings.origin, app.state.platform.origins['table'])
+    observers = Observers(accounts, app.state.sessions, settings.origin, app.state.platform)
     app.state.observers = observers
 
     class Accept(Input):
@@ -37,8 +37,7 @@ def register_observers(app, accounts, settings, Input):
     @app.post('/api/v1/games/{ident}/observers/{observer}/opposition')
     def oppose(ident: UUID, observer: UUID, actor=Depends(scoped('hub:state', True))):
         """OB-5 : un joueur s'oppose avant la séance ; l'opposant n'est jamais enregistré. Renvoie la liste à jour."""
-        observers.oppose(actor, session_ref(ident), 'observer/' + str(observer))
-        return observers.view(actor, session_ref(ident))
+        return observers.oppose(actor, session_ref(ident), 'observer/' + str(observer))
 
     @app.post('/api/v1/observe')
     def accept(body: Accept, actor=Depends(scoped('hub:write', True))):
