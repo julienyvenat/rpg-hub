@@ -78,7 +78,7 @@ def test_host_alone_invites_by_link_or_code_and_a_sixth_observer_is_refused(hub)
         assert sum(i['code'] is None for i in listing['items']) == 1  # code effacé une fois accepté
         # Retirer une invitation en attente libère une place ; son code ne vaut plus rien.
         pending = listing['items'][-1]
-        assert host.delete(f"/api/v1/games/{ident}/observers/{pending['id'].split('/')[1]}", headers=hh).status_code == 204
+        assert host.delete(f"/api/v1/games/{ident}/observers/{pending['id'].split('/')[1]}", headers=hh).status_code == 200
         assert late.post('/api/v1/observe', json={'code': pending['code']}, headers=lh).status_code == 403
         invite(host, hh, ident)
         # Validation : code mal formé.
@@ -123,15 +123,16 @@ def test_opposition_refuses_the_observer_without_ever_naming_who_opposed(hub):
         assert host.post(f'/api/v1/games/{ident}/observers/{oid}/opposition', headers=hh).status_code == 403
         assert watcher.post(f'/api/v1/games/{ident}/observers/{oid}/opposition', headers=wh).status_code == 404
         opposed = bob.post(f'/api/v1/games/{ident}/observers/{oid}/opposition', headers=bh)
-        assert opposed.status_code == 204 and opposed.content == b''
+        assert opposed.status_code == 200 and opposed.json()['items'][0]['status'] == 'refused'
+        bodies_after = [opposed.text]
         # Une seconde opposition ne change rien et ne dit rien de plus.
-        assert alice.post(f'/api/v1/games/{ident}/observers/{oid}/opposition', headers=ah).status_code == 204
+        assert alice.post(f'/api/v1/games/{ident}/observers/{oid}/opposition', headers=ah).status_code == 200
         platform.running = True
         assert host.post(f'/api/v1/games/{ident}/start', headers=hh).status_code == 200
         allow_table(app, game['campaign_id'])
         bodies = [host.get(f'/api/v1/games/{ident}/observers').text, host.get('/api/v1/games/' + ident).text,
                   alice.get(f'/api/v1/games/{ident}/observers').text, alice.get(f'/api/v1/games/{ident}/seat').text,
-                  bob.get(f'/api/v1/games/{ident}/observers').text, watcher.get('/api/v1/observing').text]
+                  bob.get(f'/api/v1/games/{ident}/observers').text, watcher.get('/api/v1/observing').text] + bodies_after
         assert json.loads(bodies[0])['items'][0]['status'] == 'refused'
         assert json.loads(bodies[-1])['items'][0]['status'] == 'refused'
         with pytest.raises(AccountError) as refused:
@@ -143,7 +144,7 @@ def test_opposition_refuses_the_observer_without_ever_naming_who_opposed(hub):
         bodies.append(json.dumps(mcp))
         # Ni le nom ni l'identifiant de l'opposant dans les listes d'observateurs, pour qui que ce soit, ni nulle part
         # en base : rien n'est enregistré sur lui.
-        for body in (bodies[0], bodies[2], bodies[4], bodies[5]):
+        for body in (bodies[0], bodies[2], bodies[4], bodies[5], bodies[6]):
             assert opponent not in body and 'bob' not in body
         for body in bodies:
             assert 'opposed_by' not in body and 'opponent' not in body
@@ -168,6 +169,8 @@ def test_admission_at_start_removal_is_immediate_and_late_acceptance_waits_for_n
         platform.running = True
         assert host.post(f'/api/v1/games/{ident}/start', headers=hh).status_code == 200
         checked = app.state.observers.check(TABLE, game['session_id'], bob)
+        # Recharger la page du lien après l'admission redonne le statut (même compte).
+        assert watcher.post('/api/v1/observe', json={'code': observer['code']}, headers=wh).json()['status'] == 'admitted'
         [mine] = watcher.get('/api/v1/observing').json()['items']
         assert mine['status'] == 'admitted' and mine['table_url'] == 'https://table.test/sessions/' + ident
         assert checked['role'] == 'observer' and checked['subject'] == bob and checked['state'] == 'running'
@@ -189,7 +192,7 @@ def test_admission_at_start_removal_is_immediate_and_late_acceptance_waits_for_n
         assert player.get(f'/api/v1/sessions/{ident}/observer', params={'subject': bob}).status_code == 403
         # OB-6 : retrait → la table le refuse dès la lecture suivante ; un joueur ne retire pas.
         assert player.delete(f'/api/v1/games/{ident}/observers/{oid}', headers=ph).status_code == 403
-        assert host.delete(f'/api/v1/games/{ident}/observers/{oid}', headers=hh).status_code == 204
+        assert host.delete(f'/api/v1/games/{ident}/observers/{oid}', headers=hh).status_code == 200
         with pytest.raises(AccountError) as removed:
             app.state.observers.check(TABLE, game['session_id'], bob)
         assert removed.value.status == 404

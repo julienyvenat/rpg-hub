@@ -200,7 +200,8 @@ class Observers:
             lobby = db.get(GameLobby, row.session_id) if row else None
             host = db.get(Membership, (row.campaign_id, lobby.host_id)) if lobby else None
             if row is None or user is None or not user.active or host is None or not host.active or host.role != 'gm' \
-                    or row.status != 'invited' or row.user_id not in (None, user.id):
+                    or row.status == 'removed' or row.user_id not in (None, user.id) \
+                    or row.user_id is None and row.status != 'invited':
                 raise AccountError('invitation_invalid', 403)
             if row.user_id is None:
                 member = db.get(Membership, (row.campaign_id, user.id))

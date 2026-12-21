@@ -46,8 +46,8 @@ pour les séances suivantes de la campagne, jusqu'à son retrait.
 |---|---|---|
 | `POST /games/{uuid}/observers` | hôte seul (`hub:state`, cookie + CSRF) | 201 `{id, status:"invited", accepted:false, username:null, code:"ABCD-EFGH-JKMN", invite_url:"<hub>/observe/ABCDEFGHJKMN", invited_at, admitted_at, summary_access}`. Joueur ou observateur → 403 ; non-membre → 404 ; partie close → 409 `invalid_transition` ; 6ᵉ → 409 `observer_limit` |
 | `GET /games/{uuid}/observers` | hôte : tout sauf retirés, code et lien des invitations non acceptées ; joueur : comptes ayant accepté `{id, username, status, can_oppose}` | `{items, limit:5}` ; jamais l'opposant |
-| `DELETE /games/{uuid}/observers/{uuid}` | hôte seul | 204 ; `removed`, code invalide ; déjà retiré → 404 |
-| `POST /games/{uuid}/observers/{uuid}/opposition` | joueur de la campagne | 204, `refused` ; idempotent ; admis → 409 `opposition_closed` ; hôte → 403 ; non-membre → 404 |
+| `DELETE /games/{uuid}/observers/{uuid}` | hôte seul | 200, liste à jour de l'hôte ; `removed`, code invalide ; déjà retiré → 404 |
+| `POST /games/{uuid}/observers/{uuid}/opposition` | joueur de la campagne | 200, liste à jour du joueur ; `refused` ; idempotent ; admis → 409 `opposition_closed` ; hôte → 403 ; non-membre → 404 |
 | `POST /observe` `{code}` | tout compte actif (`hub:write`) | même forme que `GET /observing` ; casse, espaces, tirets indifférents ; code inconnu, utilisé par un autre, retiré ou refusé → 403 `invitation_invalid` ; membre actif → 409 `already_member` ; déjà observateur de la campagne → 409 `already_observer` ; même compte → idempotent |
 | `GET /observing` | le compte | `{items:[{id, session_id, status, name, state, admitted_at, table_url}]}` (sans les retraits) ; `table_url` : séance en cours de la campagne, pour un admis seulement |
 | `GET /sessions/{uuid}/observer?subject=user/<uuid>` | **jeton machine de la table** allouée à la campagne (`hub:read`) | 200 `{session_ref, campaign_ref, subject, role:"observer", state, admitted_at, summary_access}` seulement si `admitted`, compte actif et non membre ; sinon 404. Autre appelant → 403 ; sujet mal formé → 422 |

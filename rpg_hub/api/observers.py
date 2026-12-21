@@ -28,15 +28,17 @@ def register_observers(app, accounts, settings, Input):
         """OB-3, OB-12 : l'hôte seul ; lien et code à usage unique, 5 observateurs au plus."""
         return observers.invite(actor, session_ref(ident))
 
-    @app.delete('/api/v1/games/{ident}/observers/{observer}', status_code=204)
+    @app.delete('/api/v1/games/{ident}/observers/{observer}')
     def remove(ident: UUID, observer: UUID, actor=Depends(scoped('hub:state', True))):
-        """OB-6 : retrait par l'hôte, à tout moment."""
+        """OB-6 : retrait par l'hôte, à tout moment ; renvoie la liste à jour."""
         observers.remove(actor, session_ref(ident), 'observer/' + str(observer))
+        return observers.view(actor, session_ref(ident))
 
-    @app.post('/api/v1/games/{ident}/observers/{observer}/opposition', status_code=204)
+    @app.post('/api/v1/games/{ident}/observers/{observer}/opposition')
     def oppose(ident: UUID, observer: UUID, actor=Depends(scoped('hub:state', True))):
-        """OB-5 : un joueur s'oppose avant la séance ; l'opposant n'est jamais enregistré."""
+        """OB-5 : un joueur s'oppose avant la séance ; l'opposant n'est jamais enregistré. Renvoie la liste à jour."""
         observers.oppose(actor, session_ref(ident), 'observer/' + str(observer))
+        return observers.view(actor, session_ref(ident))
 
     @app.post('/api/v1/observe')
     def accept(body: Accept, actor=Depends(scoped('hub:write', True))):
