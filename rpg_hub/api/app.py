@@ -13,15 +13,15 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlmodel import Session, select
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.routing import Match
 
 from rpg_hub.config import Settings
-from rpg_hub.core.accounts import AccountError, Accounts, csrf
-from rpg_hub.core.sessions import GameSession
+from rpg_hub.core.accounts import AccountError, Accounts, csrf, utc
+from rpg_hub.core.sessions import GameSession, SessionParticipant
 from rpg_hub.core.observability import CONTEXT, LOGGER, RING, STARTED_AT, begin, propagate_request_id
 
 HTTP_CODES={400:"bad_request",401:"unauthorized",403:"forbidden",404:"not_found",
@@ -183,16 +183,23 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
 
     def running_sessions():
         # Page santé, lot 4 : parties en cours, nommées dans les alertes urgentes du collecteur. Base injoignable : rien.
+        # `last_seen` : dernière présence d'un participant (battement de la table), ou null ; rpg-media ne génère pas de
+        # musique pendant une partie où quelqu'un est encore là (CDC Musique générée en local, MG-3).
         try:
             with Session(accounts.engine) as db:
                 rows=db.exec(select(GameSession).where(GameSession.state=="running").order_by(GameSession.id).limit(200)).all()
+                seen=dict(db.exec(select(SessionParticipant.session_id,func.max(SessionParticipant.last_seen))
+                                  .where(SessionParticipant.session_id.in_([row.id for row in rows]))
+                                  .group_by(SessionParticipant.session_id)).all()) if rows else {}
         except Exception as exc:
             LOGGER.warning("health_sessions_failed",extra={"event":"health_sessions_failed","error_type":type(exc).__name__})
             return None
         def name(names):
             names=names or {}
             return next((value[:100] for value in (names.get("fr"),*names.values()) if isinstance(value,str) and value),None)
-        return [{"session_id":row.id,"name":name(row.names)} for row in rows]
+        def when(value):
+            return utc(value).isoformat().replace("+00:00","Z") if value is not None else None
+        return [{"session_id":row.id,"name":name(row.names),"last_seen":when(seen.get(row.id))} for row in rows]
 
     @app.get("/healthz")
     def health(request:Request):

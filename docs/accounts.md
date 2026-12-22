@@ -5,8 +5,10 @@ Lancer `.venv/bin/rpg-hub serve`. Santé `/healthz`, API docs `/api/docs`.
 `/healthz` (toujours 200) rend `status` (`degraded` si la base ne répond pas), `version` (`RPG_VERSION`,
 argument de construction de l'image, `null` sinon), `started_at` et `dependencies.database` (`SELECT 1`,
 résultat gardé 10 s). Avec l'en-tête `X-Sante-Token` égal à `RPG_SANTE_TOKEN` (vide = jamais), la réponse
-ajoute `metrics` (`sessions` : parties en cours `[{session_id, name}]`, nom tronqué à 100 caractères, cité dans les alertes
-urgentes de la page santé, lot 4) et `/healthz/journaux?after=&limit=` rend les 5 000 dernières lignes de
+ajoute `metrics` (`sessions` : parties en cours `[{session_id, name, last_seen}]`, nom tronqué à 100 caractères, cité
+dans les alertes urgentes de la page santé, lot 4 ; `last_seen` = dernière présence d'un participant, relayée par le
+battement de la table, ISO UTC ou `null` : rpg-media ne génère pas de musique pendant une partie où quelqu'un a été vu
+récemment, CDC Musique générée en local, MG-3) et `/healthz/journaux?after=&limit=` rend les 5 000 dernières lignes de
 log déjà filtrées, numérotées `seq`, sans les accès à `/healthz` (sinon 404). Contrat : rpg-platform
 `docs/conventions-inter-services.md`, « Point de santé enrichi et collecte ».
 Pour un navigateur local HTTP, activer explicitement `HUB_DEVELOPMENT=true`
