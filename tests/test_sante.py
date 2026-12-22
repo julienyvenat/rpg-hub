@@ -138,12 +138,18 @@ def test_metrics_with_the_token_list_only_running_sessions(make):
                              ('closed', {'fr': 'Finie'})):
             db.add(GameSession(id=f'session/{state}-{len(names)}-{names.get("fr")}', campaign_id='campaign/1',
                                names=names, state=state, scheduled_at=datetime(2026, 12, 6, 20, tzinfo=timezone.utc)))
+        # Dernière présence d'une partie (musique générée, MG-3) : la plus récente de ses participants.
+        from rpg_hub.core.sessions import SessionParticipant
+        for user, minute in (('user/a', 5), ('user/b', 42)):
+            db.add(SessionParticipant(session_id='session/running-2-Le Phare des Brumes', user_id=user,
+                                      last_seen=datetime(2026, 12, 6, 21, minute, tzinfo=timezone.utc)))
         db.commit()
         connection.commit()
     body = client.get('/healthz', headers={'X-Sante-Token': TOKEN}).json()
     assert sorted(body['metrics']['sessions'], key=lambda s: s['name']) == [
-        {'session_id': 'session/running-2-Le Phare des Brumes', 'name': 'Le Phare des Brumes'},
-        {'session_id': 'session/running-2-None', 'name': 'x' * 100}]
+        {'session_id': 'session/running-2-Le Phare des Brumes', 'name': 'Le Phare des Brumes',
+         'last_seen': '2026-12-06T21:42:00Z'},
+        {'session_id': 'session/running-2-None', 'name': 'x' * 100, 'last_seen': None}]
     assert not re.search(r'cost|eur|price|key|text', json.dumps(body['metrics']))
     assert 'metrics' not in client.get('/healthz').json()
 
