@@ -85,7 +85,7 @@ message sur la page. Personne d'autre ne voit un montant : ni l'hôte, ni les jo
 
 Toutes ces routes demandent un jeton machine `hub:membership`, sans en-tête Origin.
 
-`POST /api/v1/ai-providers/credential` `{user_id, kind, purpose, session_id?, model?, estimate_usd?}` renvoie
+`POST /api/v1/ai-providers/credential` `{user_id, kind, purpose, session_id?, campaign_id?, model?, estimate_usd?}` renvoie
 `{user_id, kind, ciphertext, last4}`, le **texte chiffré** que l'appelant déchiffre au moment de l'appel avec la même clé
 maître :
 
@@ -94,9 +94,15 @@ maître :
   avec cette façon, **accord accepté** sur ces termes pour la séance ou la campagne, séance ouverte ou en cours (FIP-12). Sinon
   403 ; clé absente : 404. `estimate_usd` est obligatoire (422 sans) : l'estimation est réservée sous les plafonds du
   membre et la réponse porte `reservation`, à rapprocher ensuite.
+- `purpose: transcription`, client `media` seulement (saisie vocale, lot 3, SV-5) : la clé OpenRouter **du joueur qui
+  parle**, cochée pour ses médias (FIP-24), membre actif de `campaign_id` (obligatoire) pendant une séance ouverte ou en
+  cours. `estimate_usd` obligatoire : réservée sous **ses** plafonds par séance et par mois, comme un appel du MJ IA
+  (`kind` de la consommation : `transcription`), réponse avec `reservation`. Sinon 403 ; clé absente : 404 ; plafond :
+  409 `provider_session_cap` / `provider_month_cap`. Le joueur a accepté l'envoi de son audio sur l'écran de la table.
 
 `POST /api/v1/ai-providers/usage` `{reservation, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-cost_usd}` (gm-agents) rapproche une réservation, une seule fois (409 ensuite).
+cost_usd}` rapproche une réservation, une seule fois (409 ensuite) : gm-agents celles du MJ IA, rpg-media les
+transcriptions, chacun les siennes seulement (403 sinon).
 
 `POST /api/v1/ai-providers/selection` `{session_id}` (gm-agents) : `{session_id, campaign_id, configured}` et, si l'hôte a
 choisi un fournisseur, `{state, mode, model, chain: [{user_id, username, mode, model, model_name, usable}]}` : le fournisseur principal

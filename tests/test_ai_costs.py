@@ -209,3 +209,64 @@ def test_concurrent_reservations_never_overrun_a_cap_and_months_are_counted_apar
     usage_now = host.get('/api/v1/me/ai-usage').json()
     assert usage_now['month']['spent_usd'] == 0
     assert reserve(0) == 200 and reserve(0) == 200 and reserve(0) == 200 and reserve(0) == 409
+
+
+def test_transcription_fallback_reserves_under_the_speaking_players_caps(hub, caplog):
+    """Saisie vocale, lot 3 (SV-5, FIP-24) : la transcription de secours d'un joueur part avec sa propre clé OpenRouter,
+    s'il l'a choisie pour ses médias, sous ses plafonds par séance et par mois ; rpg-media seul la réserve et la rapproche."""
+    app, secrets = hub
+    caplog.set_level(logging.DEBUG)
+    record = Recorder(app)
+    host, alice, intrus = (record.client(n) for n in ('hote', 'alice', 'intrus'))
+    gm, media = services(app, secrets), services(app, secrets, 'media')
+    game = launch(host)
+    seat(app, alice, game)
+    alice_id, campaign = alice.user['id'], game['campaign_id']
+
+    def reserve(user_id=alice_id, estimate=0.01, **extra):
+        return media('credential', **{'user_id': user_id, 'kind': 'openrouter', 'purpose': 'transcription',
+                                      'campaign_id': campaign, 'model': 'openai/whisper-large-v3-turbo',
+                                      'estimate_usd': estimate, **extra})
+
+    def code(response):
+        return response.json()['error']['details'][0]['code']
+
+    assert reserve().status_code == 404  # pas de clé : repli navigateur
+    alice.put('/api/v1/me/ai-providers/openrouter', json={'api_key': OPENROUTER_KEY})
+    assert reserve().status_code == 403  # clé pas choisie pour ses médias (FIP-24)
+    alice.put('/api/v1/me/ai-providers/openrouter', json={'media': True})
+    # Estimation et campagne obligatoires ; gm-agents ne réserve pas de transcription.
+    assert media('credential', user_id=alice_id, kind='openrouter', purpose='transcription',
+                 campaign_id=campaign).status_code == 422
+    assert media('credential', user_id=alice_id, kind='openrouter', purpose='transcription',
+                 estimate_usd=0.01).status_code == 422
+    assert gm('credential', user_id=alice_id, kind='openrouter', purpose='transcription', campaign_id=campaign,
+              estimate_usd=0.01).status_code == 403
+    assert reserve(kind='claude_api').status_code in (403, 404)
+    intrus.put('/api/v1/me/ai-providers/openrouter', json={'api_key': OPENROUTER_KEY, 'media': True})
+    assert reserve(intrus.user['id']).status_code == 403  # pas membre de la campagne
+    alice.put('/api/v1/me/ai-limits', json={'session_usd': 0.05, 'month_usd': 10})
+    first = reserve(estimate=0.03)
+    assert first.status_code == 200, first.text
+    assert first.json()['reservation'].startswith('provider-use/') and first.json()['ciphertext']
+    refused = reserve(estimate=0.03)
+    assert refused.status_code == 409 and code(refused) == 'provider_session_cap'
+    # Rapprochement par rpg-media seul, au coût renvoyé par OpenRouter ; gm-agents ne touche pas à cet appel.
+    assert gm('usage', reservation=first.json()['reservation'], **usage(0.001)).status_code == 403
+    settled = media('usage', reservation=first.json()['reservation'], **usage(0.001, input_tokens=0, output_tokens=0))
+    assert settled.status_code == 200, settled.text
+    assert reserve(estimate=0.03).status_code == 200
+    mine = alice.get('/api/v1/me/ai-usage').json()
+    (played,) = mine['games']
+    (sitting,) = played['sessions']
+    assert (sitting['session_id'], sitting['calls']) == (game['session_id'], 2)
+    assert round(sitting['spent_usd'], 4) == 0.031
+    # La séance close, plus de secours payant.
+    with Session(app.state.accounts.engine) as db:
+        from rpg_hub.core.sessions import GameSession
+        row = db.get(GameSession, game['session_id'])
+        row.state = 'closed'
+        db.add(row)
+        db.commit()
+    assert reserve().status_code == 403
+    record.assert_no_secret(caplog)

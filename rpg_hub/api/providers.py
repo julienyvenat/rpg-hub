@@ -43,8 +43,10 @@ def register_providers(app, accounts, settings, Input, mutation, *, transport=No
     class CredentialRequest(Input):
         user_id: str = Field(pattern=r'^user/[0-9a-f-]{36}$')
         kind: Literal['claude_api', 'openrouter']
-        purpose: Literal['media', 'game']
+        purpose: Literal['media', 'game', 'transcription']
         session_id: str | None = Field(default=None, pattern=r'^session/[0-9a-f-]{36}$')
+        # Transcription de secours (saisie vocale, lot 3) : la campagne de la séance en cours du joueur qui parle.
+        campaign_id: str | None = Field(default=None, max_length=200)
         model: str | None = Field(default=None, max_length=128)
         # Estimation de l'appel, marge comprise (obligatoire pour une partie : plafonds vérifiés avant l'appel).
         estimate_usd: float | None = Field(default=None, gt=0, le=100)
@@ -133,11 +135,12 @@ def register_providers(app, accounts, settings, Input, mutation, *, transport=No
         caller = service_caller(request, credentials)
         no_store(response)
         return providers.credential(caller, body.user_id, body.kind, body.purpose, body.session_id,
-                                    model=body.model, estimate_usd=body.estimate_usd)
+                                    model=body.model, estimate_usd=body.estimate_usd, campaign_id=body.campaign_id)
 
     @app.post('/api/v1/ai-providers/usage')
     def settle(body: Usage, request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
-        """gm-agents, après l'appel : usage renvoyé par le fournisseur et coût calculé (rapprochement, FIP-16)."""
+        """gm-agents (ou rpg-media pour une transcription de secours), après l'appel : usage renvoyé par le fournisseur et
+        coût calculé (rapprochement, FIP-16)."""
         return providers.settle(service_caller(request, credentials), body.reservation, body.model_dump())
 
     @app.post('/api/v1/ai-providers/selection')
