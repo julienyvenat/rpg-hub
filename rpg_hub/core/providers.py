@@ -530,22 +530,24 @@ class Providers:
         with Session(self.accounts.engine) as db:
             if purpose != 'media':
                 self.accounts.transaction(db)  # réservations sérialisées : deux appels ne dépassent pas ensemble
+            if purpose in ('media', TRANSCRIPTION) and (caller != 'service/media' or kind != 'openrouter'):
+                raise AccountError('forbidden', 403)  # avant tout : un autre service n'apprend pas qui a une clé
             owner = db.get(User, user_id)
             row = db.get(ProviderCredential, (user_id, kind))
             if owner is None or not owner.active or row is None or not row.ciphertext:
                 raise AccountError('not_found', 404)
-            if purpose in ('media', TRANSCRIPTION):
-                if caller != 'service/media' or kind != 'openrouter' or not row.media:
-                    raise AccountError('forbidden', 403)
+            if purpose in ('media', TRANSCRIPTION) and not row.media:
+                raise AccountError('forbidden', 403)
             if purpose == 'media':
                 return {'user_id': user_id, 'kind': kind, 'ciphertext': row.ciphertext, 'last4': row.last4}
             if purpose == TRANSCRIPTION:
                 # SV-5, FIP-24 : la clé du joueur qui parle, membre actif de la campagne, pendant une séance ouverte ou en
                 # cours (ses plafonds sont ceux de cette séance) ; aucune séance, aucun secours payant.
-                game = (db.exec(select(GameSession).where(GameSession.campaign_id == campaign_id,
-                                                          GameSession.state.in_(['running', 'open']))
-                                .order_by(GameSession.state.desc())).first()
-                        if self.active_member(db, campaign_id, user_id) else None)
+                sessions = (db.exec(select(GameSession).where(GameSession.campaign_id == campaign_id,
+                                                              GameSession.state.in_(['running', 'open']))).all()
+                            if self.active_member(db, campaign_id, user_id) else [])
+                # La séance en cours d'abord, sinon la prochaine ouverte : ce sont ses plafonds qui comptent.
+                game = min(sessions, key=lambda g: (g.state != 'running', g.scheduled_at, g.id), default=None)
                 if game is None:
                     raise AccountError('forbidden', 403)
                 kind = TRANSCRIPTION

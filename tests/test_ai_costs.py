@@ -242,6 +242,10 @@ def test_transcription_fallback_reserves_under_the_speaking_players_caps(hub, ca
                  estimate_usd=0.01).status_code == 422
     assert gm('credential', user_id=alice_id, kind='openrouter', purpose='transcription', campaign_id=campaign,
               estimate_usd=0.01).status_code == 403
+    # gm-agents n'apprend pas qui a une clé : 403 avant le 404, pour les médias comme pour la transcription.
+    for purpose in ('media', 'transcription'):
+        assert gm('credential', user_id=host.user['id'], kind='openrouter', purpose=purpose, campaign_id=campaign,
+                  estimate_usd=0.01).status_code == 403
     assert reserve(kind='claude_api').status_code in (403, 404)
     intrus.put('/api/v1/me/ai-providers/openrouter', json={'api_key': OPENROUTER_KEY, 'media': True})
     assert reserve(intrus.user['id']).status_code == 403  # pas membre de la campagne
@@ -261,6 +265,24 @@ def test_transcription_fallback_reserves_under_the_speaking_players_caps(hub, ca
     (sitting,) = played['sessions']
     assert (sitting['session_id'], sitting['calls']) == (game['session_id'], 2)
     assert round(sitting['spent_usd'], 4) == 0.031
+    # Séance en cours : c'est elle qui porte la consommation, même si une autre est ouverte.
+    with Session(app.state.accounts.engine) as db:
+        from rpg_hub.core.sessions import GameSession
+        uses = db.exec(select(ProviderUse).where(ProviderUse.kind == 'transcription')).all()
+        assert {use.session_id for use in uses} == {game['session_id']}
+    # Alice quitte la campagne : plus de secours payant sur sa clé.
+    from rpg_hub.core.campaigns import Membership
+    with Session(app.state.accounts.engine) as db:
+        member = db.get(Membership, (campaign, alice_id))
+        member.active = False
+        db.add(member)
+        db.commit()
+    assert reserve().status_code == 403
+    with Session(app.state.accounts.engine) as db:
+        member = db.get(Membership, (campaign, alice_id))
+        member.active = True
+        db.add(member)
+        db.commit()
     # La séance close, plus de secours payant.
     with Session(app.state.accounts.engine) as db:
         from rpg_hub.core.sessions import GameSession
