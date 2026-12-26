@@ -42,6 +42,8 @@ MAX_FALLBACK = 4
 DEFAULT_LIMITS = {'session_usd': 5.0, 'month_usd': 20.0}
 ALERT_THRESHOLD = 80  # FIP-16 : alerte à 80 % de chaque plafond
 BLOCKED_THRESHOLD = 100  # plafond atteint : un appel du MJ IA a été refusé
+# Saisie vocale, lot 3 (SV-5) : un appel de transcription de secours, réservé et rapproché par rpg-media seul.
+TRANSCRIPTION = 'transcription'
 
 
 class ProviderCredential(SQLModel, table=True):
@@ -94,7 +96,8 @@ class ProviderLimit(SQLModel, table=True):
 
 
 class ProviderUse(SQLModel, table=True):
-    """Consommation : un appel du MJ IA avec la clé d'un membre. Réservé à son estimation avant l'appel, puis rapproché
+    """Consommation : un appel du MJ IA avec la clé d'un membre, ou une transcription de secours (`kind` =
+    « transcription », saisie vocale lot 3), qui compte pour les mêmes plafonds. Réservé à son estimation avant l'appel, puis rapproché
     du coût calculé sur l'usage renvoyé par le fournisseur. Un appel jamais rapproché reste compté à son estimation."""
     id: str = Field(default_factory=lambda: 'provider-use/' + str(uuid4()), primary_key=True)
     user_id: str = Field(foreign_key='user.id', index=True)
@@ -513,34 +516,51 @@ class Providers:
         return self.requests(user)
 
     # ---- Services (rpg-media, rpg-gm-agents) ----
-    def credential(self, caller, user_id, kind, purpose, session_id=None, *, model=None, estimate_usd=None):
+    def credential(self, caller, user_id, kind, purpose, session_id=None, *, model=None, estimate_usd=None,
+                   campaign_id=None):
         """Le texte chiffré d'une clé, pour le seul service qui en a l'usage et le droit ; jamais la clé en clair.
         Pour une partie, l'estimation de l'appel est réservée sous les plafonds du membre (FIP-15) avant tout envoi."""
         from .sessions import GameSession
         if kind not in KEY_KINDS:
             raise AccountError('not_found', 404)
-        if purpose == 'game' and estimate_usd is None:
+        if purpose in ('game', TRANSCRIPTION) and estimate_usd is None:
             raise AccountError('validation_error', 422)  # pas d'appel sans vérification des plafonds
+        if purpose == TRANSCRIPTION and campaign_id is None:
+            raise AccountError('validation_error', 422)
         with Session(self.accounts.engine) as db:
-            if purpose == 'game':
+            if purpose != 'media':
                 self.accounts.transaction(db)  # réservations sérialisées : deux appels ne dépassent pas ensemble
+            if purpose in ('media', TRANSCRIPTION) and (caller != 'service/media' or kind != 'openrouter'):
+                raise AccountError('forbidden', 403)  # avant tout : un autre service n'apprend pas qui a une clé
             owner = db.get(User, user_id)
             row = db.get(ProviderCredential, (user_id, kind))
             if owner is None or not owner.active or row is None or not row.ciphertext:
                 raise AccountError('not_found', 404)
+            if purpose in ('media', TRANSCRIPTION) and not row.media:
+                raise AccountError('forbidden', 403)
             if purpose == 'media':
-                if caller != 'service/media' or kind != 'openrouter' or not row.media:
-                    raise AccountError('forbidden', 403)
                 return {'user_id': user_id, 'kind': kind, 'ciphertext': row.ciphertext, 'last4': row.last4}
-            game = db.get(GameSession, session_id) if session_id else None
-            config = db.get(CampaignAiConfig, game.campaign_id) if game else None
-            if (caller != 'service/gm-agents' or config is None or game.state not in ('open', 'running')
-                    or not any(i['user_id'] == user_id and i['mode'] == kind for i in self.chain(config))
-                    or not self.active_member(db, game.campaign_id, user_id)
-                    or not self.consented(db, user_id, game.id, config)):
-                raise AccountError('forbidden', 403)  # FIP-12 : jamais sans accord accepté
+            if purpose == TRANSCRIPTION:
+                # SV-5, FIP-24 : la clé du joueur qui parle, membre actif de la campagne, pendant une séance ouverte ou en
+                # cours (ses plafonds sont ceux de cette séance) ; aucune séance, aucun secours payant.
+                sessions = (db.exec(select(GameSession).where(GameSession.campaign_id == campaign_id,
+                                                              GameSession.state.in_(['running', 'open']))).all()
+                            if self.active_member(db, campaign_id, user_id) else [])
+                # La séance en cours d'abord, sinon la prochaine ouverte : ce sont ses plafonds qui comptent.
+                game = min(sessions, key=lambda g: (g.state != 'running', g.scheduled_at, g.id), default=None)
+                if game is None:
+                    raise AccountError('forbidden', 403)
+                kind = TRANSCRIPTION
+            else:
+                game = db.get(GameSession, session_id) if session_id else None
+                config = db.get(CampaignAiConfig, game.campaign_id) if game else None
+                if (caller != 'service/gm-agents' or config is None or game.state not in ('open', 'running')
+                        or not any(i['user_id'] == user_id and i['mode'] == kind for i in self.chain(config))
+                        or not self.active_member(db, game.campaign_id, user_id)
+                        or not self.consented(db, user_id, game.id, config)):
+                    raise AccountError('forbidden', 403)  # FIP-12 : jamais sans accord accepté
             use = self.reserve(db, user_id, kind, game, model, estimate_usd)
-            result = {'user_id': user_id, 'kind': kind, 'ciphertext': row.ciphertext, 'last4': row.last4,
+            result = {'user_id': user_id, 'kind': row.kind, 'ciphertext': row.ciphertext, 'last4': row.last4,
                       'reservation': use.id}
             db.commit()
             return result
@@ -583,13 +603,16 @@ class Providers:
     def settle(self, caller, ident, usage):
         """Rapprochement après l'appel : le coût calculé sur l'usage renvoyé par le fournisseur remplace l'estimation,
         puis l'alerte à 80 % de chaque plafond est posée pour le seul membre qui paie (FIP-16)."""
-        if caller != 'service/gm-agents':
+        if caller not in ('service/gm-agents', 'service/media'):
             raise AccountError('forbidden', 403)
         with Session(self.accounts.engine) as db:
             self.accounts.transaction(db)
             use = db.get(ProviderUse, ident)
             if use is None:
                 raise AccountError('not_found', 404)
+            # Chaque service ne rapproche que ses appels : rpg-media ses transcriptions, gm-agents ceux du MJ IA.
+            if (use.kind == TRANSCRIPTION) != (caller == 'service/media'):
+                raise AccountError('forbidden', 403)
             if use.status != 'reserved':
                 raise AccountError('invalid_transition', 409)
             use.status, use.settled_at, use.amount_usd = 'settled', now(), usage['cost_usd']
