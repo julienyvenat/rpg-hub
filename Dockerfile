@@ -27,6 +27,7 @@ COPY vendor/rpg_kit-0.1.1-py3-none-any.whl /vendor/
 RUN echo "1cba45d139ae7a4abb571dd66b20755260de1303f5260f0f0e3c799684e835b1  /vendor/rpg_kit-0.1.1-py3-none-any.whl" | sha256sum -c - \
     && python -m pip install --no-index --find-links=/wheels rpg-hub \
     && python -m pip install --no-index --no-deps --force-reinstall /vendor/rpg_kit-0.1.1-py3-none-any.whl \
+    && python -m pip uninstall --yes setuptools wheel \
     && rm -rf /wheels /vendor \
     && groupadd --gid ${RPG_GID} rpg \
     && useradd --create-home --uid ${RPG_UID} --gid ${RPG_GID} rpg \
