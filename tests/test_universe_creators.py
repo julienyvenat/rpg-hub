@@ -17,6 +17,7 @@ class FakeCodex:
     def __init__(self):
         self.owners = {}
         self.readers = set()
+        self.recipients = set()
         self.calls = []
 
     def call(self, service, method, path, user_id, request_id, *, body=None, params=None, anonymous=False):
@@ -31,8 +32,10 @@ class FakeCodex:
         if ident not in self.owners:
             raise AccountError('dependency_refused', 409)
         if not path.endswith('/studio-context'):  # GET de l'univers : ceux qui le lisent (créateur, invités, destinataires)
-            if user_id != self.owners[ident] and (ident, user_id) not in self.readers:
+            if user_id != self.owners[ident] and (ident, user_id) not in self.readers | self.recipients:
                 raise AccountError('dependency_refused', 404)
+            if (ident, user_id) in self.recipients:  # vue joueur d'un univers reçu : sans son créateur
+                return {'id': ident}
             return {'id': ident, 'owner_sub': self.owners[ident]}
         return {'owner': self.owners[ident] == user_id, 'can_edit': self.owners[ident] == user_id}
 
@@ -253,5 +256,8 @@ def test_a_contributor_is_invited_with_its_role_checked_by_the_codex_and_everyon
     for name in ('celia', 'cora', 'eve'):
         assert browser(app, name).get('/api/v1/universes/aube/credits').json() == expected
     codex.readers.discard(('universe/aube', users['eve'].id))
+    codex.recipients.add(('universe/aube', users['eve'].id))  # a reçu l'univers partagé : le créateur reste crédité
+    assert browser(app, 'eve').get('/api/v1/universes/aube/credits').json() == expected
+    codex.recipients.clear()
     assert browser(app, 'eve').get('/api/v1/universes/aube/credits').status_code == 404
     assert browser(app, 'celia').get('/api/v1/universes/inconnu/credits').status_code == 404

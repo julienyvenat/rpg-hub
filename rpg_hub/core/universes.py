@@ -200,6 +200,11 @@ class Universes:
                 raise AccountError('not_found', 404) from None
             raise
         owner = universe.get('owner_sub') if isinstance(universe, dict) else None
+        if owner is None:  # membre qui a reçu l'univers : sa vue ne le dit pas, sa liste le crédite (PU-13)
+            listed = self.platform.call('codex', 'GET', '/api/v1/universes', user.id, request_id,
+                                        params={'lang': 'fr', 'limit': 200})
+            owner = next((item.get('owner_sub') for item in listed.get('items', [])
+                          if isinstance(item, dict) and item.get('id') == ident), None)
         with Session(self.accounts.engine) as session:
             creator = session.get(User, owner) if isinstance(owner, str) else None
             rows = session.exec(select(UniverseCoCreator, User).join(User, User.id == UniverseCoCreator.user_id).where(
