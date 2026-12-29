@@ -113,8 +113,9 @@ class Issuer:
     def codex_claims(self, session, user, audience):
         if audience != 'rpg-codex':
             return None
+        # Nom affiché du membre : le Studio montre qui modifie quoi et l'auteur de chaque modification (PU-18, PU-19).
         universes = self.universes(session, user)
-        return {'universes': universes} if universes else None
+        return {'name': user.username, **({'universes': universes} if universes else {})}
 
     def rotate(self):
         self.key_dir.mkdir(mode=0o700, parents=True, exist_ok=True)

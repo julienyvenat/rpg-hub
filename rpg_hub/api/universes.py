@@ -25,6 +25,9 @@ def register_universes(app, accounts, settings, Input, mutation):
     class Invitation(Input):
         token: str = Field(min_length=20, max_length=128)
 
+    class InvitationRole(Input):
+        role: Literal['co_creator', 'contributor'] = 'co_creator'
+
     class Sharing(Input):
         level: Literal['private', 'people', 'public']
         scenario_id: str | None = Field(default=None, pattern=SCENARIO, max_length=128)
@@ -43,10 +46,10 @@ def register_universes(app, accounts, settings, Input, mutation):
         return {'owned': owned, 'co_created': universes.mine(user)['items']}
 
     @app.post('/api/v1/universes/{slug}/invitations', status_code=201)
-    def invite(request: Request, response: Response, slug: str = Path(pattern=SLUG, max_length=100),
-               user=Depends(mutation)):
+    def invite(request: Request, response: Response, body: InvitationRole | None = None,
+               slug: str = Path(pattern=SLUG, max_length=100), user=Depends(mutation)):
         response.headers['Cache-Control'] = 'no-store'
-        return universes.invite(user, 'universe/'+slug, request.state.request_id)
+        return universes.invite(user, 'universe/'+slug, request.state.request_id, (body or InvitationRole()).role)
 
     @app.post('/api/v1/universe-invitations/accept')
     def accept(body: Invitation, request: Request, user=Depends(mutation)):
@@ -55,6 +58,10 @@ def register_universes(app, accounts, settings, Input, mutation):
     @app.get('/api/v1/universes/{slug}/co-creators')
     def co_creators(request: Request, slug: str = Path(pattern=SLUG, max_length=100), user=Depends(current)):
         return universes.co_creators(user, 'universe/'+slug, request.state.request_id)
+
+    @app.get('/api/v1/universes/{slug}/credits')
+    def credits(request: Request, slug: str = Path(pattern=SLUG, max_length=100), user=Depends(current)):
+        return universes.credits(user, 'universe/'+slug, request.state.request_id)
 
     @app.delete('/api/v1/universes/{slug}/co-creators/{ident}')
     def remove(request: Request, ident: UUID, slug: str = Path(pattern=SLUG, max_length=100), user=Depends(mutation)):

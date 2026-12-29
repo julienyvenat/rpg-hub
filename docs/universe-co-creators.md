@@ -74,3 +74,24 @@ Le hub, migration **0020**, règle ce partage pour le créateur et porte les lie
   apparaît ensuite dans le choix de l'univers d'une nouvelle partie, avec les seuls scénarios partagés à part.
 
 Tests : `tests/test_universe_sharing.py`, `frontend/src/pages/CoCreation.test.tsx`.
+
+## Co-création : contributeurs et crédits (CDC « Partage d'univers, monde partagé et co-création », lot 2)
+
+Migration **0021** : colonne `role` des co-créateurs et des invitations (`co_creator`, par défaut, ou `contributor`).
+
+- **Rôles (PU-17).** `POST /api/v1/universes/{slug}/invitations {role?}` : le créateur invite un **co-créateur**
+  (modifie tout directement) ou un **contributeur** (propose ; le codex met chacune de ses écritures en attente de la
+  validation du créateur ou d'un co-créateur, onglet « À confirmer » du Studio). L'acceptation donne le rôle de
+  l'invitation. Les listes (`co-creators`, `me/universes`), le claim `universes` (`{"universe/x": "contributor"}`) et
+  `identity/universe-check` portent le rôle. Mêmes limites et même retrait que les co-créateurs.
+- **Nom affiché.** Les jetons utilisateur d'audience `rpg-codex` portent aussi le claim `name` (nom du membre), pour que
+  le Studio montre qui modifie quoi et l'auteur de chaque modification (PU-18, PU-19).
+- **Crédits (PU-20).** `GET /api/v1/universes/{slug}/credits` → `{creator, co_creators, contributors}` (noms). Pour
+  quiconque lit l'univers dans le codex (le hub le lui demande avec un jeton neuf du membre) : créateur, invités,
+  membres qui ont reçu l'univers ; sinon `404`. La page « Co-création » affiche ces crédits sous chaque univers.
+  Le créateur d'origine reste seul propriétaire : partage, rôles et réglages.
+
+Le codex doit être déployé avec ou avant ce hub : un ancien codex refuse un jeton dont le claim `universes` contient
+`contributor`.
+
+Tests : `tests/test_universe_creators.py`, `frontend/src/pages/CoCreation.test.tsx`.
