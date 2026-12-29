@@ -537,7 +537,9 @@ class Games:
                 'state': game.state, 'gm_type': campaign.gm_type, 'universe_ref': campaign.universe_ref,
                 'scenario': {'id': lobby.scenario_ref, 'name': lobby.scenario_name} if lobby.scenario_ref else None,
                 'status': status, 'character_ref': member.character_ref, 'private_audio': seat.private_audio,
-                'characters': characters, 'characters_unavailable': unavailable, 'sheet_mode': mode,
+                # « module » (fiche calculée par le module de règles, YVE-505) se joue comme une fiche à règles.
+                'characters': characters, 'characters_unavailable': unavailable,
+                'sheet_mode': 'rules' if mode == 'module' else mode,
                 'pregens': catalogue(self.pregens(campaign, lobby, mode, request_id)),
                 # PRS-5 : la part de chacun dans la barre de progression (le joueur n'a pas le pouvoir de lancer).
                 'progress': {key: progress[key] for key in ('accounts', 'characters', 'provider', 'all_ready')},

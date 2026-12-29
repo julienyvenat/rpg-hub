@@ -5,6 +5,7 @@ porte un jeton utilisateur neuf, émis par le hub pour l'acteur de la requête e
 appelé (jamais le jeton du hub). Les erreurs amont deviennent `dependency_unavailable` (503) ou, pour un refus
 explicite, `dependency_refused` (409) : le salon de l'hôte les affiche et propose « Réessayer ».
 """
+from time import monotonic
 import json
 import os
 import re
@@ -282,9 +283,20 @@ class Platform:
 
     def sheet_mode(self, campaign, request_id):
         """R-4 : « text » quand rpg-characters n'a pas la mécanique de l'édition. Pour une édition à mécanique, les règles
-        doivent la fournir : un 404 là n'est pas « sans règles » mais une panne (503), comme toute autre erreur."""
+        doivent la fournir : un 404 là n'est pas « sans règles » mais une panne (503), comme toute autre erreur.
+        « module » (YVE-505) : une autre édition dont le module de règles fournit la création de personnage ; rpg-characters
+        calcule alors la fiche depuis ce module."""
         if campaign.edition_id not in MECHANICS_EDITIONS:
-            return 'text'
+            # Gardé 5 min par édition : la place du joueur se relit souvent, le module ne change qu'au déploiement.
+            cache = self.__dict__.setdefault('_module_modes', {})
+            known = cache.get(campaign.edition_id)
+            if known and monotonic() < known[0]:
+                return known[1]
+            found = self.call('rules', 'GET', '/api/v1/editions/' + campaign.edition_id + '/module/character_creation', None,
+                              request_id, anonymous=True, accept=(404,))
+            mode = 'module' if isinstance(found, dict) and found.get('data') else 'text'
+            cache[campaign.edition_id] = (monotonic() + 300, mode)
+            return mode
         self.call('rules', 'GET', '/api/v1/editions/' + campaign.edition_id, None, request_id, anonymous=True,
                   refuse=lambda status, raw: AccountError('dependency_unavailable', 503) if status == 404 else None)
         return 'rules'
@@ -300,6 +312,11 @@ class Platform:
                 'operation_id': str(uuid4())}
         if mode == 'text':
             body['text_sheet'] = pregen['text_sheet']
+        elif mode == 'module':
+            # rpg-characters choisit les options depuis le module ; ni catalogue 5e ni état de jeu 5e à initialiser.
+            created = self.call('characters', 'POST', '/api/v1/characters/pregen', user_id, request_id,
+                                body=body | {'build': pregen['module_build']})
+            return 'characters:' + created['id']
         else:
             snapshot = self.call('rules', 'GET', f'/api/v1/editions/{campaign.edition_id}/character-mechanics', user_id,
                                  request_id, params={'lang': 'en', 'version': self.mechanics_version}, anonymous=True)
