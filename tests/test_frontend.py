@@ -75,7 +75,7 @@ def test_canonical_character_assignment_and_presence_with_real_dependency_transp
     requests = []
     def character_service(request):
         requests.append(request)
-        assert str(request.url) == 'https://characters.jdr.yvenat.eu/api/v1/characters/alice'
+        assert str(request.url) == 'https://characters.jdr.yvenat.eu/api/v1/characters/alice/authority'
         claims = verify_token(request.headers['Authorization'].removeprefix('Bearer '), app.state.issuer.jwks(),
                               issuer=origin, audience='rpg-characters')
         assert claims['sub'] == alice.id and claims['scope'] == ['characters:read']

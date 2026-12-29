@@ -147,6 +147,9 @@ class FakeServices:
             return httpx.Response(404)
         if len(parts) == 2:
             return httpx.Response(200, json=sheet)
+        if parts[2] == 'authority':  # métadonnées d'autorisation, sans la fiche calculée (YVE-512)
+            return httpx.Response(200, json={k: sheet[k] for k in ('id', 'owner_sub', 'campaign_ref', 'edition_id',
+                                                                    'universe_ref', 'name', 'version')})
         if parts[2] == 'campaign':  # comme rpg-characters : la fiche prend aussi l'univers de la campagne
             if sheet['campaign_ref'] is not None or self.history.get(sheet['id'], {body['campaign_ref']}) != {body['campaign_ref']}:
                 return httpx.Response(409)
