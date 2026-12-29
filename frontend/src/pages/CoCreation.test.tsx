@@ -31,3 +31,43 @@ it('invites a co-creator, removes them and joins another universe with a code', 
   expect(within(row).getByText(/invité par gina/)).toBeVisible();
   expect(calls.find(c => c.path.endsWith('/universe-invitations/accept'))?.body).toEqual({token: 'invitation-'+'y'.repeat(30)});
 });
+it('shares a universe without its scenarios, shares one scenario apart and receives a share link', async () => {
+  let sharing = {universe_id: 'universe/aube', level: 'private', recipients: [{user_id: 'user/22222222-2222-4222-8222-222222222222', username: 'cora'}], scenarios: [] as unknown[]};
+  const calls: {path: string; method?: string; body?: unknown}[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    const body = options?.body ? JSON.parse(String(options.body)) : undefined;
+    calls.push({path, method: options?.method, body});
+    if (path.endsWith('/auth/me?optional=true')) return new Response('{"user":{"id":"user/11111111-1111-4111-8111-111111111111","username":"celia","role":"user"},"csrf_token":"csrf"}');
+    if (path.endsWith('/ui/config')) return new Response(JSON.stringify({characters: 'https://characters.test', codex: 'https://codex.test', rules: 'https://rules.test'}));
+    if (path.endsWith('/me/universes')) return new Response(JSON.stringify({owned: [{universe_id: 'universe/aube', name: 'Aube'}], co_created: []}));
+    if (path.endsWith('/universes/aube/co-creators')) return new Response(JSON.stringify({universe_id: 'universe/aube', items: []}));
+    if (path.includes('/games/scenarios?universe_ref=codex%3Auniverse%2Faube')) return new Response(JSON.stringify({items: [{id: 'codex:scenario/brume', name: 'La brume'}]}));
+    if (path.endsWith('/universes/aube/sharing') && options?.method === 'PUT') {
+      sharing = body.scenario_id ? {...sharing, scenarios: [{scenario_id: body.scenario_id, level: body.level, recipients: []}]} : {...sharing, level: body.level};
+      return new Response(JSON.stringify(body));
+    }
+    if (path.endsWith('/universes/aube/sharing')) return new Response(JSON.stringify(sharing));
+    if (path.includes('/sharing/recipients/') && options?.method === 'DELETE') {sharing = {...sharing, recipients: []}; return new Response('{"status":"ok"}');}
+    if (path.endsWith('/universes/aube/share-links')) return new Response(JSON.stringify({token: 'share-'+'z'.repeat(40), universe_id: 'universe/aube', scenario_id: body.scenario_id, expires_at: '2027-01-05T10:00:00Z'}), {status: 201});
+    if (path.endsWith('/share-links/accept')) return new Response('{"universe_id":"universe/nuit","scenario_id":null}');
+    return new Response('{}', {status: 404});
+  }));
+  history.replaceState(null, '', '/profile/universes?partage=received-'+'w'.repeat(30));
+  render(<App/>);
+  fireEvent.change(await screen.findByLabelText('Partage de Aube'), {target: {value: 'people'}});
+  fireEvent.click(within(screen.getByLabelText('Partage de Aube').closest('form') as HTMLElement).getByRole('button', {name: 'Enregistrer'}));
+  await vi.waitFor(() => expect(calls.find(c => c.method === 'PUT')?.body).toEqual({level: 'people', scenario_id: null}));
+  fireEvent.change(await screen.findByLabelText('Scénario La brume'), {target: {value: 'public'}});
+  fireEvent.click(within(screen.getByLabelText('Scénario La brume').closest('form') as HTMLElement).getByRole('button', {name: 'Enregistrer'}));
+  await vi.waitFor(() => expect(calls.filter(c => c.method === 'PUT')[1]?.body).toEqual({level: 'public', scenario_id: 'scenario/brume'}));
+  fireEvent.click(await screen.findByRole('button', {name: 'Retirer'}));
+  await vi.waitFor(() => expect(calls.some(c => c.method === 'DELETE' && c.path.endsWith('/universes/aube/sharing/recipients/22222222-2222-4222-8222-222222222222'))).toBe(true));
+  fireEvent.change(await screen.findByLabelText('Ce que partage le lien de Aube'), {target: {value: 'scenario/brume'}});
+  fireEvent.click(screen.getByRole('button', {name: 'Créer un lien de partage'}));
+  expect(await screen.findByLabelText('Lien de partage pour Aube')).toHaveValue(location.origin+'/profile/universes?partage=share-'+'z'.repeat(40));
+  expect(calls.find(c => c.path.endsWith('/share-links'))?.body).toEqual({scenario_id: 'scenario/brume'});
+  expect(screen.getByLabelText('Lien de partage')).toHaveValue('received-'+'w'.repeat(30));
+  fireEvent.click(screen.getByRole('button', {name: 'Recevoir'}));
+  expect(await screen.findByText(/Reçu : universe\/nuit/)).toBeVisible();
+  expect(calls.find(c => c.path.endsWith('/share-links/accept'))?.body).toEqual({token: 'received-'+'w'.repeat(30)});
+});

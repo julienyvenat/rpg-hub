@@ -1,4 +1,6 @@
-"""Routes de la co-création d'univers (CDC « Créer un univers par chat », lot 1 : UC-4)."""
+"""Routes de la co-création d'univers (CDC « Créer un univers par chat », lot 1 : UC-4) et du partage d'univers (CDC
+« Partage d'univers, monde partagé et co-création », lot 0 : PU-1, PU-3)."""
+from typing import Literal
 from uuid import UUID
 
 from fastapi import Depends, Path, Query, Request, Response
@@ -8,6 +10,7 @@ from rpg_hub.core.universes import Universes
 from rpg_hub.core.platform import text as text_value
 
 SLUG = r'^[a-z0-9]+(?:[_-][a-z0-9]+)*$'
+SCENARIO = r'^scenario/[a-z0-9]+(?:[_-][a-z0-9]+)*$'
 
 
 def register_universes(app, accounts, settings, Input, mutation):
@@ -21,6 +24,13 @@ def register_universes(app, accounts, settings, Input, mutation):
 
     class Invitation(Input):
         token: str = Field(min_length=20, max_length=128)
+
+    class Sharing(Input):
+        level: Literal['private', 'people', 'public']
+        scenario_id: str | None = Field(default=None, pattern=SCENARIO, max_length=128)
+
+    class ShareLink(Input):
+        scenario_id: str | None = Field(default=None, pattern=SCENARIO, max_length=128)
 
     @app.get('/api/v1/me/universes')
     def mine(request: Request, user=Depends(current)):
@@ -49,6 +59,32 @@ def register_universes(app, accounts, settings, Input, mutation):
     @app.delete('/api/v1/universes/{slug}/co-creators/{ident}')
     def remove(request: Request, ident: UUID, slug: str = Path(pattern=SLUG, max_length=100), user=Depends(mutation)):
         universes.remove(user, 'universe/'+slug, 'user/'+str(ident), request.state.request_id)
+        return {'status': 'ok'}
+
+    @app.get('/api/v1/universes/{slug}/sharing')
+    def sharing(request: Request, slug: str = Path(pattern=SLUG, max_length=100), user=Depends(current)):
+        return universes.sharing(user, 'universe/'+slug, request.state.request_id)
+
+    @app.put('/api/v1/universes/{slug}/sharing')
+    def set_sharing(body: Sharing, request: Request, slug: str = Path(pattern=SLUG, max_length=100),
+                    user=Depends(mutation)):
+        return universes.set_sharing(user, 'universe/'+slug, body.level, body.scenario_id, request.state.request_id)
+
+    @app.post('/api/v1/universes/{slug}/share-links', status_code=201)
+    def share_link(body: ShareLink, request: Request, response: Response, slug: str = Path(pattern=SLUG, max_length=100),
+                   user=Depends(mutation)):
+        response.headers['Cache-Control'] = 'no-store'
+        return universes.share_link(user, 'universe/'+slug, body.scenario_id, request.state.request_id)
+
+    @app.post('/api/v1/share-links/accept')
+    def accept_share(body: Invitation, request: Request, user=Depends(mutation)):
+        return universes.accept_share(user, body.token, request.state.request_id)
+
+    @app.delete('/api/v1/universes/{slug}/sharing/recipients/{ident}')
+    def remove_recipient(request: Request, ident: UUID, slug: str = Path(pattern=SLUG, max_length=100),
+                         scenario_id: str | None = Query(default=None, pattern=SCENARIO, max_length=128),
+                         user=Depends(mutation)):
+        universes.remove_recipient(user, 'universe/'+slug, 'user/'+str(ident), scenario_id, request.state.request_id)
         return {'status': 'ok'}
 
     @app.get('/api/v1/identity/universe-check')
