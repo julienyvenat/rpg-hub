@@ -9,7 +9,7 @@ export type Entry = {id: string; sequence: number; type: string; text: string; d
 export type Links = {characters: string; codex: string; rules: string};
 export const uuid = (ref: string) => ref.split('/')[1];
 export const stateName = {planned: 'Planifiée', open: 'Lobby ouvert', running: 'En cours', closed: 'Terminée'};
-export type Option = {id: string; name: string | null; edition_id?: string | null; summary?: string | null};
+export type Option = {id: string; name: string | null; edition_id?: string | null; editions?: string[]; summary?: string | null};
 export type PlayerStatus = 'ready' | 'joining' | 'absent';
 export type TableState = {status?: 'ready' | 'pending' | 'failed'; table_ready?: boolean; ai_gm?: string; error_code?: string | null; step?: string; tv_url?: string | null};
 export type Tv = {id: string; paired_at: string; last_seen_at: string | null};

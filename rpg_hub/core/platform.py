@@ -7,6 +7,7 @@ explicite, `dependency_refused` (409) : le salon de l'hôte les affiche et propo
 """
 import json
 import os
+import re
 from uuid import uuid4
 from urllib.parse import urlsplit
 
@@ -44,6 +45,17 @@ def text(value):
     if isinstance(value, dict):
         value = value.get('text')
     return value if isinstance(value, str) else None
+
+
+def universe_editions(universe):
+    """Systèmes compatibles d'un univers du codex (CDC « Systèmes de règles multiples », SR-6), son ``edition_id`` en
+    tête de liste côté codex. Un codex antérieur au lot 3 ne rend que ``edition_id`` : c'est alors le seul système."""
+    editions=universe.get('editions')
+    if (isinstance(editions,list) and 1<=len(editions)<=8
+            and all(isinstance(e,str) and len(e)<=128 and re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*',e) for e in editions)):
+        return list(editions)
+    edition=universe.get('edition_id')
+    return [edition] if isinstance(edition,str) else []
 
 
 class Platform:
@@ -122,7 +134,8 @@ class Platform:
     # ---- codex ----
     def universes(self, user_id, request_id):
         data = self.call('codex', 'GET', '/api/v1/universes', user_id, request_id, params={'lang': 'fr', 'limit': 200})
-        return [{'id': 'codex:' + u['id'], 'name': text(u.get('name')) or u['id'], 'edition_id': u.get('edition_id')}
+        return [{'id': 'codex:' + u['id'], 'name': text(u.get('name')) or u['id'], 'edition_id': u.get('edition_id'),
+                 'editions': universe_editions(u)}
                 for u in data.get('items', []) if isinstance(u, dict) and str(u.get('id', '')).startswith('universe/')]
 
     def scenarios(self, user_id, universe_ref, request_id):
