@@ -30,7 +30,14 @@ export type UniverseInvitation = {token: string; universe_id: string; role: Univ
 export type UniverseCredits = {universe_id: string; creator: string | null; co_creators: string[]; contributors: string[]};
 export type ShareLevel = 'private' | 'people' | 'public';
 export type SharePeople = {user_id: string; username: string | null}[];
-export type UniverseSharing = {universe_id: string; level: ShareLevel; recipients: SharePeople; scenarios: {scenario_id: string; level: ShareLevel; recipients: SharePeople}[]};
+export type Publication = {scenario_id: string | null; status: 'published' | 'unpublished' | 'withdrawn'; declared_at: string; warning: string | null; warned_at: string | null};
+export type UniverseSharing = {universe_id: string; level: ShareLevel; recipients: SharePeople; scenarios: {scenario_id: string; level: ShareLevel; recipients: SharePeople}[]; publications: Publication[]};
+// Bibliothèque publique (PU-22 à PU-25)
+export type LibraryScenario = {universe_id: string; scenario_id: string; name: string; summary: string; sensitive_themes: string[]};
+export type LibraryCard = {universe_id: string; name: string; summary: string; genre: string[]; cover: string | null; sensitive_themes: string[]; recommended_level: number | null; systems: string[]; creator: {user_id: string; username: string | null}; scenarios: LibraryScenario[]; rating: number | null; reviews: number; campaigns: number};
+export type LibraryPage = {items: LibraryCard[]; orphan_scenarios: LibraryScenario[]; total: number; limit: number; offset: number};
+export type LibraryReview = {user_id: string; username: string; rating: number; comment: string; at: string};
+export type LibraryReport = {id: string; universe_id: string; scenario_id: string | null; reporter: string | null; reason: 'rights' | 'content' | 'other'; comment: string; at: string; status: string; handled_by: string | null; publication: string | null};
 export type ShareLink = {token: string; universe_id: string; scenario_id: string | null; expires_at: string};
 export type ClaudeHelp = {campaign_ref: string; role: 'gm' | 'player'; campaign_enabled: boolean; self_enabled: boolean; gm_enabled_for_me: boolean; players?: {user_id: string; username: string; gm_enabled: boolean; self_enabled: boolean; effective: boolean}[]};
 export type AiMode = 'claude_subscription' | 'claude_api' | 'openrouter';

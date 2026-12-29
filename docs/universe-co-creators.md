@@ -95,3 +95,31 @@ Le codex doit être déployé avec ou avant ce hub : un ancien codex refuse un j
 `contributor`.
 
 Tests : `tests/test_universe_creators.py`, `frontend/src/pages/CoCreation.test.tsx`.
+
+## Bibliothèque publique (CDC « Partage d'univers… », lot 4 : PU-22 à PU-25)
+
+Migration **0022** (tables `universepublication`, `universereview`, `universereport`). Page « Bibliothèque » (`/bibliotheque`),
+modération dans la page admin (`/admin/sante`, section « Bibliothèque publique : signalements »).
+
+- **Publier (PU-23).** Passer l'univers, ou un de ses scénarios, en `public` (`PUT /universes/{slug}/sharing`) exige
+  `rights_declaration: true` (« à moi ou libre de droits »), sinon `422` (`rights_declaration_required`) et rien ne change
+  dans le codex. Le hub garde la déclaration : date et membre (`universepublication`). Repasser hors `public` dépublie ;
+  republier demande une nouvelle déclaration. Le créateur lit l'état de ses publications (statut, avertissement) dans
+  `GET /universes/{slug}/sharing` (`publications`).
+- **Parcourir (PU-22).** `GET /api/v1/library?genre=&limit=&offset=` lit `GET /api/v1/library` du codex avec le jeton du
+  membre (contrat du codex : fiche d'aperçu `genre`, `cover`, `recommended_level`, `share_level`, scénarios publics avec
+  `sensitive_themes`) et ne garde que ce que le codex dit `public` **et** que le hub a publié avec une déclaration non
+  retirée. Chaque fiche est reconstruite champ par champ : un champ inconnu du codex ne sort jamais. Les scénarios
+  publics d'un univers non public sortent à part (`orphan_scenarios`). Les genres filtrent côté codex.
+- **Avis et campagnes jouées (PU-25).** `PUT/DELETE /library/{slug}/review {rating 1-5, comment ≤ 1000}` : un avis par membre
+  et par univers, jamais sur son propre univers ; `GET /library/{slug}/reviews`. La fiche porte la note moyenne, le nombre
+  d'avis et le nombre de campagnes du hub rattachées à l'univers.
+- **Signaler (PU-24).** `POST /library/{slug}/reports {reason: rights|content|other, comment ≤ 500, scenario_id?}` : sans
+  doublon (réponse identique), 50 signalements ouverts au plus par membre. Seule l'admin (session navigateur, jamais un jeton)
+  les lit : `GET /admin/library/reports?status=`. Ni le créateur ni les autres membres n'y ont accès.
+- **Modérer.** `POST /admin/library/reports/{uuid}/decision {decision: withdraw|warn|dismiss, note?}`. `withdraw` retire
+  la publication (l'univers et ses scénarios publics, ou le seul scénario signalé), la bibliothèque ne la montre plus tout
+  de suite, le hub repasse le niveau en `private` dans le codex avec le jeton du créateur (`codex_private` dit si le codex a
+  répondu) et refuse toute nouvelle publication. `warn` pose un message que le créateur lit dans sa page « Co-création ».
+
+Tests : `tests/test_library.py`, `frontend/src/pages/Library.test.tsx`, `CoCreation.test.tsx`, `AdminHealth.test.tsx`.

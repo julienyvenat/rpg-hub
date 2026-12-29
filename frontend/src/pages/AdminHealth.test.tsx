@@ -166,3 +166,19 @@ it('shows table opening and view switch times against their targets (ART-6, SA-1
   expect(within(panel).getByRole('row', {name: 'Ouverture d’une table 3 2,5 s 4,1 s 3 s 1'})).toBeVisible();
   expect(within(panel).getByRole('row', {name: 'Changement de vue 0 — — 1 s 0'})).toBeVisible();
 });
+it('moderates the public library: the reports are read here, then warned or withdrawn', async () => {
+  stub('admin'); const inner = globalThis.fetch as unknown as (path: string, options?: RequestInit) => Promise<Response>;
+  const library: {path: string; body?: unknown}[] = [];
+  let items = [{id: 'report/6f1c2d3e-0000-4000-8000-000000000001', universe_id: 'universe/aube', scenario_id: null, reporter: 'cora', reason: 'rights', comment: "Monde d'un éditeur", at: '2026-12-29T10:00:00.000Z', status: 'open', handled_by: null, publication: 'published'}];
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path.endsWith('/admin/library/reports')) return new Response(JSON.stringify({items}));
+    if (path.includes('/admin/library/reports/') && options?.method === 'POST') {library.push({path, body: JSON.parse(String(options.body))}); items = []; return new Response('{"status":"withdrawn","codex_private":true}');}
+    return inner(path, options);
+  }));
+  history.replaceState(null, '', '/admin/sante');
+  render(<App/>);
+  expect(await screen.findByText(/droits d'auteur · signalé par cora/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: 'Retirer de la bibliothèque'}));
+  await waitFor(() => expect(library).toEqual([{path: '/api/v1/admin/library/reports/6f1c2d3e-0000-4000-8000-000000000001/decision', body: {decision: 'withdraw', note: ''}}]));
+  expect(await screen.findByText('Aucun signalement à traiter.')).toBeVisible();
+});
