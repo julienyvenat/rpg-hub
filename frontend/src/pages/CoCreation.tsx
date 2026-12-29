@@ -4,10 +4,18 @@ import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
 import {ActionForm, Feedback, field} from '../components/Feedback';
 import {ApiError} from '../utils/api';
-import {uuid, type CoCreators, type MyUniverses, type ShareLevel, type ShareLink, type SharePeople, type UniverseInvitation, type UniverseSharing} from '../types';
+import {uuid, type CoCreators, type MyUniverses, type ShareLevel, type ShareLink, type SharePeople, type UniverseCredits, type UniverseInvitation, type UniverseRole, type UniverseSharing} from '../types';
 const slug = (universe: string) => universe.replace(/^universe\//, '');
 const date = (value: string) => new Date(value).toLocaleDateString('fr-FR');
 const LEVELS: [ShareLevel, string][] = [['private', 'Privé'], ['people', 'Personnes choisies'], ['public', 'Public']];
+const ROLES: Record<UniverseRole, string> = {co_creator: 'co-créateur', contributor: 'contributeur'};
+// Co-création, lot 2 (PU-20) : le créateur, puis tous ses co-créateurs et contributeurs.
+function Credits({universe}: {universe: string}) {
+  const credits = useResource<UniverseCredits>('/universes/'+slug(universe)+'/credits');
+  if (!credits.data) return null;
+  const {creator, co_creators: co, contributors} = credits.data;
+  return <p className="credits">Crédits : {creator ?? 'créateur inconnu'} (création){co.length ? ', '+co.join(', ')+' (co-création)' : ''}{contributors.length ? ', '+contributors.join(', ')+' (contributions)' : ''}</p>;
+}
 // Partage d'univers, lot 0 (PU-1, PU-3) : l'univers se partage sans ses scénarios ; un scénario se partage à part.
 function Level({label, value, save}: {label: string; value: ShareLevel; save: (level: string) => Promise<void>}) {
   return <ActionForm label="Enregistrer" action={async f => save(field(f, 'level'))}><label>{label}<select name="level" defaultValue={value}>{LEVELS.map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label></ActionForm>;
@@ -35,22 +43,24 @@ function Sharing({universe, name}: {universe: string; name: string}) {
     {link && <label>Lien à envoyer (une personne, valable jusqu'au {date(link.expires_at)})<input readOnly value={location.origin+'/profile/universes?partage='+link.token} aria-label={'Lien de partage pour '+name} onFocus={e => e.currentTarget.select()}/></label>}</div>;
 }
 // Créer un univers par chat (UC-4) : le créateur invite des co-créateurs ; un co-créateur rejoint ou quitte un univers.
+// Partage d'univers, lot 2 (PU-17) : ou des contributeurs, dont les modifications attendent sa validation dans le Studio.
 function Owned({universe, name}: {universe: string; name: string}) {
   const {mutate} = useAuth(); const list = useResource<CoCreators>('/universes/'+slug(universe)+'/co-creators');
   const [invitation, setInvitation] = useState<UniverseInvitation | null>(null);
   return <div className="panel"><h3>{name}</h3>
-    {list.data ? (list.data.items.length ? list.data.items.map(c => <div className="member" key={c.user_id}><span>{c.username}<small>co-créateur depuis le {date(c.since)}</small></span><ActionForm label="Retirer" action={async () => {await mutate('/universes/'+slug(universe)+'/co-creators/'+uuid(c.user_id), undefined, 'DELETE'); list.reload();}}><span className="sr-only">Retirer {c.username}</span></ActionForm></div>) : <p>Aucun co-créateur.</p>) : <Feedback error={list.error} loading={!list.error}/>}
-    <ActionForm label="Créer un code d'invitation" action={async () => setInvitation(await mutate<UniverseInvitation>('/universes/'+slug(universe)+'/invitations'))}><span className="sr-only">Inviter un co-créateur dans {name}</span></ActionForm>
-    {invitation && <label>Code à transmettre (usage unique, valable jusqu'au {date(invitation.expires_at)})<input readOnly value={invitation.token} aria-label={'Code d\'invitation pour '+name} onFocus={e => e.currentTarget.select()}/></label>}
+    <Credits universe={universe}/>
+    {list.data ? (list.data.items.length ? list.data.items.map(c => <div className="member" key={c.user_id}><span>{c.username}<small>{ROLES[c.role] ?? ROLES.co_creator} depuis le {date(c.since)}</small></span><ActionForm label="Retirer" action={async () => {await mutate('/universes/'+slug(universe)+'/co-creators/'+uuid(c.user_id), undefined, 'DELETE'); list.reload();}}><span className="sr-only">Retirer {c.username}</span></ActionForm></div>) : <p>Aucun co-créateur ni contributeur.</p>) : <Feedback error={list.error} loading={!list.error}/>}
+    <ActionForm label="Créer un code d'invitation" action={async f => setInvitation(await mutate<UniverseInvitation>('/universes/'+slug(universe)+'/invitations', {role: field(f, 'role') || 'co_creator'}))}><label>Rôle de l'invité<select name="role" aria-label={'Rôle de l\'invité dans '+name} defaultValue="co_creator"><option value="co_creator">Co-créateur : modifie tout directement</option><option value="contributor">Contributeur : propose, vous validez</option></select></label></ActionForm>
+    {invitation && <label>Code à transmettre à un {ROLES[invitation.role] ?? ROLES.co_creator} (usage unique, valable jusqu'au {date(invitation.expires_at)})<input readOnly value={invitation.token} aria-label={'Code d\'invitation pour '+name} onFocus={e => e.currentTarget.select()}/></label>}
     <Sharing universe={universe} name={name}/></div>;
 }
 export default function CoCreation() {
   const {mutate, user} = useAuth(); const mine = useResource<MyUniverses>('/me/universes'); const [params] = useSearchParams();
   const [received, setReceived] = useState('');
   if (!mine.data) return <Feedback error={mine.error} loading={!mine.error}/>;
-  return <><header className="page-heading"><p className="eyebrow">Votre profil</p><h1>Co-création d'univers</h1><p>Invitez d'autres membres à créer avec vous. Un co-créateur peut créer et modifier tout le contenu de l'univers, dans le Studio ou en discutant avec son Claude, mais pas ses réglages (droits des MJ, campagnes). Vous pouvez le retirer à tout moment.</p></header>
+  return <><header className="page-heading"><p className="eyebrow">Votre profil</p><h1>Co-création d'univers</h1><p>Invitez d'autres membres à créer avec vous. Un co-créateur peut créer et modifier tout le contenu de l'univers, dans le Studio ou en discutant avec son Claude, mais pas ses réglages (droits des MJ, campagnes, partage). Un contributeur propose des ajouts ou des changements ; vous ou un co-créateur les validez dans le Studio (onglet « À confirmer »). Vous pouvez retirer un invité à tout moment.</p></header>
     <section><h2>Mes univers</h2>{!mine.data.owned.length && <p className="panel">Vous n'avez encore créé aucun univers.</p>}{mine.data.owned.map(u => <Owned key={u.universe_id} universe={u.universe_id} name={u.name}/>)}</section>
     <section className="panel"><h2>Recevoir un univers partagé</h2><p>Avec le lien envoyé par son créateur, l'univers (ou le scénario) rejoint la liste de ceux que vous pouvez faire jouer à votre groupe.</p><ActionForm label="Recevoir" action={async f => {const value = await mutate<{universe_id: string; scenario_id: string | null}>('/share-links/accept', {token: field(f, 'share').replace(/^.*[?&]partage=/, '')}); setReceived(value.scenario_id ?? value.universe_id);}}><label>Lien de partage<input name="share" required minLength={20} maxLength={400} defaultValue={params.get('partage') ?? ''}/></label></ActionForm>{received && <p role="status" className="notice">Reçu : {received}. Choisissez-le en créant une partie.</p>}</section>
     <section className="panel"><h2>Rejoindre un univers</h2><ActionForm label="Rejoindre" action={async f => {await mutate('/universe-invitations/accept', {token: field(f, 'token')}); mine.reload();}}><label>Code d'invitation<input name="token" required minLength={20} maxLength={128}/></label></ActionForm></section>
-    <section className="panel"><h2>Univers où je co-crée</h2>{!mine.data.co_created.length && <p>Aucun pour l'instant.</p>}{mine.data.co_created.map(u => <div className="member" key={u.universe_id}><span>{u.universe_id}<small>invité par {u.invited_by} le {date(u.since)}</small></span><ActionForm label="Quitter" action={async () => {await mutate('/universes/'+slug(u.universe_id)+'/co-creators/'+uuid(user!.id), undefined, 'DELETE'); mine.reload();}}><span className="sr-only">Quitter {u.universe_id}</span></ActionForm></div>)}</section></>;
+    <section className="panel"><h2>Univers où je co-crée</h2>{!mine.data.co_created.length && <p>Aucun pour l'instant.</p>}{mine.data.co_created.map(u => <div className="member" key={u.universe_id}><span>{u.universe_id}<small>{ROLES[u.role] ?? ROLES.co_creator}, invité par {u.invited_by} le {date(u.since)}</small><Credits universe={u.universe_id}/></span><ActionForm label="Quitter" action={async () => {await mutate('/universes/'+slug(u.universe_id)+'/co-creators/'+uuid(user!.id), undefined, 'DELETE'); mine.reload();}}><span className="sr-only">Quitter {u.universe_id}</span></ActionForm></div>)}</section></>;
 }

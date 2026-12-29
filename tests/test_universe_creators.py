@@ -16,6 +16,7 @@ class FakeCodex:
 
     def __init__(self):
         self.owners = {}
+        self.readers = set()
         self.calls = []
 
     def call(self, service, method, path, user_id, request_id, *, body=None, params=None, anonymous=False):
@@ -29,6 +30,10 @@ class FakeCodex:
         ident = 'universe/'+slug
         if ident not in self.owners:
             raise AccountError('dependency_refused', 409)
+        if not path.endswith('/studio-context'):  # GET de l'univers : ceux qui le lisent (créateur, invités, destinataires)
+            if user_id != self.owners[ident] and (ident, user_id) not in self.readers:
+                raise AccountError('dependency_refused', 404)
+            return {'id': ident, 'owner_sub': self.owners[ident]}
         return {'owner': self.owners[ident] == user_id, 'can_edit': self.owners[ident] == user_id}
 
 
@@ -79,7 +84,7 @@ def invite_and_accept(app, owner='celia', guest='cora', universe='aube'):
     created = browser(app, owner).post(f'/api/v1/universes/{universe}/invitations')
     assert created.status_code == 201, created.text
     accepted = browser(app, guest).post('/api/v1/universe-invitations/accept', json={'token': created.json()['token']})
-    assert accepted.status_code == 200 and accepted.json() == {'universe_id': 'universe/'+universe}
+    assert accepted.status_code == 200 and accepted.json() == {'universe_id': 'universe/'+universe, 'role': 'co_creator'}
     return created.json()['token']
 
 
@@ -220,3 +225,33 @@ def test_open_invitations_are_capped_and_dropped_when_a_co_creator_is_removed(se
     for _ in range(MAX_OPEN_INVITATIONS):
         assert celia.post('/api/v1/universes/aube/invitations').status_code == 201
     assert celia.post('/api/v1/universes/aube/invitations').status_code == 409
+
+
+def test_a_contributor_is_invited_with_its_role_checked_by_the_codex_and_everyone_is_credited(setup):
+    """Partage d'univers, lot 2 (PU-17, PU-20) : rôle contributeur, claim et rôle courant ; crédits pour qui lit l'univers."""
+    app, users, secrets, codex = setup
+    invite_and_accept(app)
+    created = browser(app, 'celia').post('/api/v1/universes/aube/invitations', json={'role': 'contributor'})
+    assert created.status_code == 201 and created.json()['role'] == 'contributor'
+    accepted = browser(app, 'eve').post('/api/v1/universe-invitations/accept', json={'token': created.json()['token']})
+    assert accepted.json() == {'universe_id': 'universe/aube', 'role': 'contributor'}
+    assert browser(app, 'celia').post('/api/v1/universes/aube/invitations', json={'role': 'owner'}).status_code == 422
+    listed = browser(app, 'celia').get('/api/v1/universes/aube/co-creators').json()['items']
+    assert [(i['username'], i['role']) for i in listed] == [('cora', 'co_creator'), ('eve', 'contributor')]
+    assert browser(app, 'eve').get('/api/v1/me/universes').json()['co_created'][0]['role'] == 'contributor'
+    token = codex_user_token(browser(app, 'eve'))
+    assert token['universes'] == {'universe/aube': 'contributor'} and token['name'] == 'eve'
+    assert codex_user_token(browser(app, 'celia'))['name'] == 'celia'  # nom affiché, sans univers co-créé
+    assert 'name' not in claims(browser(app, 'eve').post('/api/v1/auth/token', json={'audience': 'rpg-rules'})
+                                .json()['access_token'])
+    check = service(app, secrets, 'codex').get('/api/v1/identity/universe-check', params={
+        'subject': users['eve'].id, 'universe_id': 'universe/aube'}).json()
+    assert check['active'] is True and check['role'] == 'contributor'
+    # Crédits : quiconque lit l'univers dans le codex ; un étranger reçoit 404, comme pour un univers inconnu.
+    expected = {'universe_id': 'universe/aube', 'creator': 'celia', 'co_creators': ['cora'], 'contributors': ['eve']}
+    codex.readers |= {('universe/aube', users['cora'].id), ('universe/aube', users['eve'].id)}
+    for name in ('celia', 'cora', 'eve'):
+        assert browser(app, name).get('/api/v1/universes/aube/credits').json() == expected
+    codex.readers.discard(('universe/aube', users['eve'].id))
+    assert browser(app, 'eve').get('/api/v1/universes/aube/credits').status_code == 404
+    assert browser(app, 'celia').get('/api/v1/universes/inconnu/credits').status_code == 404

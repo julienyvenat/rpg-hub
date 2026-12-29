@@ -13,6 +13,11 @@ Partage d'univers (CDC « Partage d'univers, monde partagé et co-création », 
 niveau de partage et les personnes choisies ; le hub les règle pour le créateur et porte les LIENS DE PARTAGE : à usage
 unique (7 jours), pour l'univers ou un de ses scénarios. À l'acceptation, le hub ajoute la personne dans le codex avec
 un jeton neuf du créateur, s'il l'est toujours.
+
+Co-création (même CDC, lot 2 : PU-17, PU-20). Une invitation porte un RÔLE : co-créateur (modifie tout directement) ou
+contributeur (propose ; le codex met ses écritures en attente de la validation du créateur ou d'un co-créateur). Le rôle
+voyage dans le claim `universes` et dans la vérification du rôle courant. Crédits : le créateur et tous les invités,
+lisibles par quiconque lit l'univers dans le codex.
 """
 from datetime import datetime, timedelta
 import re
@@ -29,6 +34,7 @@ INVITATION_DAYS = 7
 MAX_CO_CREATORS = 20  # par univers
 MAX_CO_CREATED = 100  # par membre : borne la taille du claim `universes` des jetons du codex
 MAX_OPEN_INVITATIONS = 10  # codes non utilisés et non expirés, par univers
+ROLES = ('co_creator', 'contributor')
 
 
 class UniverseCoCreator(SQLModel, table=True):
@@ -36,6 +42,7 @@ class UniverseCoCreator(SQLModel, table=True):
     user_id: str = Field(foreign_key='user.id', primary_key=True, index=True)
     invited_by: str = Field(foreign_key='user.id')
     active: bool = True
+    role: str = 'co_creator'  # ou 'contributor' (PU-17)
     created_at: datetime = Field(default_factory=now)
 
 
@@ -45,6 +52,7 @@ class UniverseInvitation(SQLModel, table=True):
     creator_id: str = Field(foreign_key='user.id')
     expires_at: datetime
     used: bool = False
+    role: str = 'co_creator'
 
 
 class UniverseShareLink(SQLModel, table=True):  # type: ignore[call-arg]
@@ -96,7 +104,7 @@ class Universes:
         rows = session.exec(select(UniverseCoCreator).where(UniverseCoCreator.user_id == user.id,
                                                             UniverseCoCreator.active == True)  # noqa: E712
                             .order_by(UniverseCoCreator.universe_id).limit(MAX_CO_CREATED)).all()
-        return {row.universe_id: 'co_creator' for row in rows}
+        return {row.universe_id: row.role for row in rows}
 
     def check(self, caller, subject, ident):
         """Rôle COURANT d'un membre sur un univers, pour un service autorisé (hub:membership et appartenance globale)."""
@@ -112,11 +120,13 @@ class Universes:
             row = session.get(UniverseCoCreator, (ident, subject)) if subject.startswith('user/') else None
             user = session.get(User, subject) if row is not None else None
             active = row is not None and row.active and user is not None and user.active
-            return {'subject': subject, 'universe_id': ident, 'active': active, 'role': 'co_creator' if active else None}
+            return {'subject': subject, 'universe_id': ident, 'active': active, 'role': row.role if active else None}
 
     # -- Invitations ---------------------------------------------------------------------------------------------------
 
-    def invite(self, user, ident, request_id):
+    def invite(self, user, ident, request_id, role='co_creator'):
+        if role not in ROLES:
+            raise AccountError('validation_error', 422)
         self._require_owner(user, ident, request_id)
         token = secrets.token_urlsafe(32)
         expires = now()+timedelta(days=INVITATION_DAYS)
@@ -125,9 +135,9 @@ class Universes:
             if len(self._open(session, ident)) >= MAX_OPEN_INVITATIONS:
                 raise AccountError('invitation_limit', 409)
             session.add(UniverseInvitation(token_hash=digest(token), universe_id=ident, creator_id=user.id,
-                                           expires_at=expires))
+                                           expires_at=expires, role=role))
             session.commit()
-        return {'token': token, 'universe_id': ident, 'expires_at': expires.isoformat()}
+        return {'token': token, 'universe_id': ident, 'role': role, 'expires_at': expires.isoformat()}
 
     @staticmethod
     def _open(session, ident):
@@ -142,7 +152,7 @@ class Universes:
             if (invitation is None or invitation.used or utc(invitation.expires_at) <= now() or creator is None
                     or not creator.active):
                 raise AccountError('invitation_invalid', 403)
-            ident, creator_id = invitation.universe_id, invitation.creator_id
+            ident, creator_id, role = invitation.universe_id, invitation.creator_id, invitation.role
         # L'invitation ne vaut que si son auteur est TOUJOURS le créateur de l'univers.
         if not self._owner(creator_id, ident, request_id):
             raise AccountError('invitation_invalid', 403)
@@ -163,10 +173,10 @@ class Universes:
                     if count >= MAX_CO_CREATORS or mine >= MAX_CO_CREATED:
                         raise AccountError('co_creator_limit', 409)
                 row = row or UniverseCoCreator(universe_id=ident, user_id=user.id, invited_by=creator_id)
-                row.active, row.invited_by, row.created_at = True, creator_id, now()
+                row.active, row.invited_by, row.created_at, row.role = True, creator_id, now(), role
                 session.add(row)
             session.commit()
-        return {'universe_id': ident}
+        return {'universe_id': ident, 'role': role}
 
     # -- Liste et retrait ----------------------------------------------------------------------------------------------
 
@@ -176,15 +186,36 @@ class Universes:
             rows = session.exec(select(UniverseCoCreator, User).join(User, User.id == UniverseCoCreator.user_id).where(
                 UniverseCoCreator.universe_id == ident, UniverseCoCreator.active == True)  # noqa: E712
                 .order_by(User.username)).all()
-            return {'universe_id': ident, 'items': [{'user_id': row.user_id, 'username': member.username,
+            return {'universe_id': ident, 'items': [{'user_id': row.user_id, 'username': member.username, 'role': row.role,
                                                      'since': utc(row.created_at).isoformat()} for row, member in rows]}
+
+    def credits(self, user, ident, request_id):
+        """Crédits de l'univers (PU-13, PU-20) : son créateur, puis ses co-créateurs et contributeurs. Pour quiconque lit
+        l'univers dans le codex (créateur, invités, membres qui l'ont reçu), sinon `404`."""
+        try:
+            universe = self.platform.call('codex', 'GET', '/api/v1/universes/'+universe_id(ident).removeprefix('universe/'),
+                                          user.id, request_id)
+        except AccountError as exc:
+            if exc.code == 'dependency_refused':
+                raise AccountError('not_found', 404) from None
+            raise
+        owner = universe.get('owner_sub') if isinstance(universe, dict) else None
+        with Session(self.accounts.engine) as session:
+            creator = session.get(User, owner) if isinstance(owner, str) else None
+            rows = session.exec(select(UniverseCoCreator, User).join(User, User.id == UniverseCoCreator.user_id).where(
+                UniverseCoCreator.universe_id == ident, UniverseCoCreator.active == True,  # noqa: E712
+                User.active == True).order_by(UniverseCoCreator.created_at, User.username)).all()  # noqa: E712
+            team = [(row.role, member.username) for row, member in rows]
+        return {'universe_id': ident, 'creator': creator.username if creator is not None else None,
+                'co_creators': [name for role, name in team if role == 'co_creator'],
+                'contributors': [name for role, name in team if role == 'contributor']}
 
     def mine(self, user):
         with Session(self.accounts.engine) as session:
             rows = session.exec(select(UniverseCoCreator, User).join(User, User.id == UniverseCoCreator.invited_by).where(
                 UniverseCoCreator.user_id == user.id, UniverseCoCreator.active == True)  # noqa: E712
                 .order_by(UniverseCoCreator.universe_id)).all()
-            return {'items': [{'universe_id': row.universe_id, 'invited_by': creator.username,
+            return {'items': [{'universe_id': row.universe_id, 'invited_by': creator.username, 'role': row.role,
                                'since': utc(row.created_at).isoformat()} for row, creator in rows]}
 
     def remove(self, user, ident, target, request_id):
