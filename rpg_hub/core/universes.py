@@ -8,6 +8,11 @@ garde les membres des campagnes :
   ni les réglages de l'univers (droits MJ, campagnes), ni les invitations ;
 - les jetons utilisateur du codex portent la liste des univers co-créés (claim `universes`) ; le codex revérifie le rôle
   COURANT auprès du hub (`/api/v1/identity/universe-check`) à chaque accès : un retrait prend effet immédiatement.
+
+Partage d'univers (CDC « Partage d'univers, monde partagé et co-création », lot 0 : PU-1, PU-3). Le codex garde le
+niveau de partage et les personnes choisies ; le hub les règle pour le créateur et porte les LIENS DE PARTAGE : à usage
+unique (7 jours), pour l'univers ou un de ses scénarios. À l'acceptation, le hub ajoute la personne dans le codex avec
+un jeton neuf du créateur, s'il l'est toujours.
 """
 from datetime import datetime, timedelta
 import re
@@ -19,6 +24,7 @@ from sqlmodel import Field, Session, SQLModel, select
 from .accounts import AccountError, User, digest, now, utc
 
 UNIVERSE = re.compile(r'universe/[a-z0-9]+(?:[_-][a-z0-9]+)*\Z')
+SCENARIO = re.compile(r'scenario/[a-z0-9]+(?:[_-][a-z0-9]+)*\Z')
 INVITATION_DAYS = 7
 MAX_CO_CREATORS = 20  # par univers
 MAX_CO_CREATED = 100  # par membre : borne la taille du claim `universes` des jetons du codex
@@ -39,6 +45,22 @@ class UniverseInvitation(SQLModel, table=True):
     creator_id: str = Field(foreign_key='user.id')
     expires_at: datetime
     used: bool = False
+
+
+class UniverseShareLink(SQLModel, table=True):  # type: ignore[call-arg]
+    """Lien de partage d'un univers ou d'un de ses scénarios (``scenario_id``), créé par son créateur (PU-1, PU-3)."""
+    token_hash: str = Field(primary_key=True)
+    universe_id: str = Field(index=True)
+    scenario_id: str | None = None
+    creator_id: str = Field(foreign_key='user.id')
+    expires_at: datetime
+    used: bool = False
+
+
+def scenario_id(value):
+    if value is not None and (not isinstance(value, str) or len(value) > 128 or not SCENARIO.match(value)):
+        raise AccountError('validation_error', 422)
+    return value
 
 
 def universe_id(value):
@@ -181,4 +203,91 @@ class Universes:
                 for invitation in self._open(session, ident):
                     invitation.used = True
                     session.add(invitation)
+            session.commit()
+
+    # -- Partage d'univers (lot 0) -------------------------------------------------------------------------------------
+
+    def _codex_sharing(self, user_id, ident, method, suffix='', **kwargs):
+        return self.platform.call('codex', method, '/api/v1/universes/'+ident.removeprefix('universe/')+'/sharing'+suffix,
+                                  user_id, kwargs.pop('request_id'), **kwargs)
+
+    def sharing(self, user, ident, request_id):
+        """Niveau de partage, personnes choisies (avec leur nom) et scénarios partagés à part, pour le créateur."""
+        self._require_owner(user, ident, request_id)
+        data = self._codex_sharing(user.id, ident, 'GET', request_id=request_id)
+        subjects = set(data.get('recipients') or []) | {sub for item in data.get('scenarios') or []
+                                                        for sub in item.get('recipients') or []}
+        with Session(self.accounts.engine) as session:
+            names = {row.id: row.username for row in session.exec(select(User).where(User.id.in_(sorted(subjects))))}
+
+        def people(values):
+            return [{'user_id': sub, 'username': names.get(sub)} for sub in values or [] if isinstance(sub, str)]
+        return {'universe_id': ident, 'level': data.get('level', 'private'), 'recipients': people(data.get('recipients')),
+                'scenarios': [{'scenario_id': item.get('scenario_id'), 'level': item.get('level', 'private'),
+                               'recipients': people(item.get('recipients'))} for item in data.get('scenarios') or []]}
+
+    def set_sharing(self, user, ident, level, scenario, request_id):
+        self._require_owner(user, ident, request_id)
+        return self._codex_sharing(user.id, ident, 'PUT', request_id=request_id,
+                                   body={'level': level, 'scenario_id': scenario_id(scenario)})
+
+    def _level(self, user_id, ident, scenario, request_id):
+        data = self._codex_sharing(user_id, ident, 'GET', request_id=request_id)
+        return data.get('level') if scenario is None else next(
+            (item.get('level') for item in data.get('scenarios') or [] if item.get('scenario_id') == scenario), None)
+
+    def share_link(self, user, ident, scenario, request_id):
+        self._require_owner(user, ident, request_id)
+        scenario_id(scenario)
+        # Un lien vers un univers (ou un scénario) encore privé ne donnerait rien : le créateur choisit d'abord un niveau.
+        if self._level(user.id, ident, scenario, request_id) not in ('people', 'public'):
+            raise AccountError('sharing_private', 409)
+        token = secrets.token_urlsafe(32)
+        expires = now()+timedelta(days=INVITATION_DAYS)
+        with Session(self.accounts.engine) as session:
+            self.accounts.transaction(session)
+            if len(self._open_links(session, ident)) >= MAX_OPEN_INVITATIONS:
+                raise AccountError('invitation_limit', 409)
+            session.add(UniverseShareLink(token_hash=digest(token), universe_id=ident, scenario_id=scenario,
+                                          creator_id=user.id, expires_at=expires))
+            session.commit()
+        return {'token': token, 'universe_id': ident, 'scenario_id': scenario, 'expires_at': expires.isoformat()}
+
+    @staticmethod
+    def _open_links(session, ident):
+        rows = session.exec(select(UniverseShareLink).where(UniverseShareLink.universe_id == ident,
+                                                            UniverseShareLink.used == False)).all()  # noqa: E712
+        return [row for row in rows if utc(row.expires_at) > now()]
+
+    def accept_share(self, user, token, request_id):
+        with Session(self.accounts.engine) as session:
+            self.accounts.transaction(session)
+            link = session.get(UniverseShareLink, digest(token))
+            creator = session.get(User, link.creator_id) if link else None
+            if link is None or link.used or utc(link.expires_at) <= now() or creator is None or not creator.active:
+                raise AccountError('invitation_invalid', 403)
+            link.used = True  # usage unique, même si la suite échoue : le créateur en crée un autre
+            session.add(link)
+            session.commit()
+            ident, scenario, creator_id = link.universe_id, link.scenario_id, link.creator_id
+        # Le lien ne vaut que si son auteur est TOUJOURS le créateur de l'univers.
+        if not self._owner(creator_id, ident, request_id):
+            raise AccountError('invitation_invalid', 403)
+        if user.id != creator_id:  # le créateur qui ouvre son propre lien ne s'ajoute pas
+            if self._level(creator_id, ident, scenario, request_id) not in ('people', 'public'):
+                raise AccountError('invitation_invalid', 403)  # repassé en privé depuis : le lien ne donne plus rien
+            self._codex_sharing(creator_id, ident, 'POST', '/recipients', request_id=request_id,
+                                body={'user_sub': user.id, 'scenario_id': scenario})
+        return {'universe_id': ident, 'scenario_id': scenario}
+
+    def remove_recipient(self, user, ident, target, scenario, request_id):
+        self._require_owner(user, ident, request_id)
+        scenario_id(scenario)
+        self._codex_sharing(user.id, ident, 'DELETE', '/recipients/'+target.removeprefix('user/'), request_id=request_id,
+                            params={'scenario_id': scenario} if scenario else None)
+        with Session(self.accounts.engine) as session:  # une personne retirée ne revient pas avec un lien déjà transmis
+            self.accounts.transaction(session)
+            for link in self._open_links(session, ident):
+                link.used = True
+                session.add(link)
             session.commit()

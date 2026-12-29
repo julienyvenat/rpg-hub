@@ -52,3 +52,25 @@ accès aux réglages : droits des MJ, campagnes, délégations de service.
   Une connexion révoquée ou expirée, ou l'option coupée, donne un `403`.
 
 Tests : `tests/test_universe_creators.py`, `frontend/src/pages/CoCreation.test.tsx`.
+
+## Partage d'univers (CDC « Partage d'univers, monde partagé et co-création », lot 0)
+
+Le codex garde le niveau de partage (privé, personnes choisies, public) et les personnes qui reçoivent l'univers ou un
+de ses scénarios, partagé à part ([rpg-codex docs/sharing.md](https://github.com/julienyvenat/rpg-codex/blob/main/docs/sharing.md)).
+Le hub, migration **0020**, règle ce partage pour le créateur et porte les liens de partage.
+
+- **Réglages** (créateur seul, vérifié auprès du codex comme pour les invitations ; sinon `404`) :
+  `GET /api/v1/universes/{slug}/sharing` (personnes avec leur nom), `PUT /api/v1/universes/{slug}/sharing
+  {level, scenario_id?}`, `DELETE /api/v1/universes/{slug}/sharing/recipients/{user_uuid}?scenario_id=`. Retirer une
+  personne annule les liens ouverts de l'univers.
+- **Lien de partage** : `POST /api/v1/universes/{slug}/share-links {scenario_id?}` crée un lien à usage unique, valable
+  7 jours (10 ouverts au plus par univers), seulement si l'univers ou le scénario visé est déjà partagé (`people` ou
+  `public`) : sinon `409` (`sharing_private`), le lien ne donnerait rien. `POST /api/v1/share-links/accept {token}` le consomme. Si son auteur est
+  toujours le créateur, le hub ajoute la personne dans le codex avec un jeton neuf de ce créateur. Le créateur qui
+  ouvre son propre lien ne s'ajoute pas.
+- **Interface** : la page « Co-création » montre, pour chaque univers créé, le niveau de l'univers et de chacun de ses
+  scénarios, les personnes qui l'ont reçu et le bouton « Créer un lien de partage ». Le lien envoyé ouvre
+  `/profile/universes?partage=…`, où la section « Recevoir un univers partagé » est déjà remplie. L'univers reçu
+  apparaît ensuite dans le choix de l'univers d'une nouvelle partie, avec les seuls scénarios partagés à part.
+
+Tests : `tests/test_universe_sharing.py`, `frontend/src/pages/CoCreation.test.tsx`.
