@@ -204,3 +204,30 @@ def test_withdrawing_one_scenario_leaves_the_universe_and_a_warning_reaches_the_
     assert len(browser(app, 'eve').get('/api/v1/library').json()['items']) == 1  # l'avertissement ne retire rien
     assert admin.post(f'/api/v1/admin/library/reports/{ident}/decision', json={'decision': 'warn'}).status_code == 404  # déjà décidé
     assert admin.post('/api/v1/admin/library/reports/00000000-0000-0000-0000-000000000000/decision', json={'decision': 'ban'}).status_code == 422
+
+
+def test_withdrawal_wins_over_a_publication_in_flight_and_over_unpublishing(setup):
+    app, users, codex = setup
+    codex.items = [fiche('universe/aube', users['celia'].id)]
+    admin = admin_client(app)
+    publish(app)
+    report(browser(app, 'cora'))
+    assert browser(app, 'celia').put('/api/v1/universes/aube/sharing', json={'level': 'people'}).status_code == 200  # dépublié avant la décision
+    ident = admin.get('/api/v1/admin/library/reports').json()['items'][0]['id'].removeprefix('report/')
+    assert admin.post(f'/api/v1/admin/library/reports/{ident}/decision', json={'decision': 'withdraw'}).status_code == 200
+    assert publish(app).status_code == 409  # le retrait vaut même après dépublication
+    # retrait survenu entre le contrôle et l'écriture : la publication en cours est annulée
+    library = app.state.library
+    library.record(users['celia'].id, 'universe/aube', '', 'public')
+    codex.level[''] = 'public'
+    universes = app.state.universes
+    original = library.check_publish
+    library.check_publish = lambda *args: None  # simule la course : le contrôle est déjà passé
+    try:
+        with pytest.raises(Exception) as raised:
+            universes.set_sharing(users['celia'], 'universe/aube', 'public', None, 'req', True)
+        assert getattr(raised.value, 'code', '') == 'withdrawn'
+    finally:
+        library.check_publish = original
+    assert codex.level[''] == 'private'
+    assert browser(app, 'eve').get('/api/v1/library').json()['items'] == []

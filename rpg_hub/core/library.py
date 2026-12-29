@@ -80,10 +80,13 @@ class Library:
                     raise AccountError('withdrawn', 409)  # retiré par la modération : pas de nouvelle publication
 
     def record(self, user_id, ident, resource, level):
-        """Appelé une fois le niveau posé dans le codex : garde la déclaration (date, membre) ou dépublie."""
+        """Appelé une fois le niveau posé dans le codex : garde la déclaration (date, membre) ou dépublie. Faux si la
+        modération a retiré la publication entre-temps."""
         with Session(self.accounts.engine) as session:
             self.accounts.transaction(session)
             row = session.get(UniversePublication, (ident, resource))
+            if row is not None and row.status == 'withdrawn':
+                return False  # retiré pendant l'appel au codex : la modération l'emporte
             if level == 'public':
                 row = row or UniversePublication(universe_id=ident, resource_id=resource, creator_id=user_id)
                 row.creator_id, row.status, row.declared_at = user_id, 'published', now()
@@ -92,6 +95,7 @@ class Library:
                 row.status = 'unpublished'
                 session.add(row)
             session.commit()
+        return True
 
     def publications(self, ident):
         """Ce que le créateur voit de l'état de ses publications : statut et avertissement de la modération."""
@@ -289,12 +293,13 @@ class Library:
                 session.add(target)
             if decision == 'withdraw':
                 rows = session.exec(select(UniversePublication).where(
-                    UniversePublication.universe_id == ident, UniversePublication.status == 'published')).all()
-                for row in rows:
+                    UniversePublication.universe_id == ident, UniversePublication.status != 'withdrawn')).all()
+                for row in rows:  # même dépubliée entre-temps, la cible ne peut plus être republiée
                     if not resource or row.resource_id == resource:
+                        if row.status == 'published':
+                            withdrawn.append((row.creator_id, row.resource_id))
                         row.status, row.withdrawn_at = 'withdrawn', now()
                         session.add(row)
-                        withdrawn.append((row.creator_id, row.resource_id))
             for other in session.exec(select(UniverseReport).where(
                     UniverseReport.universe_id == ident, UniverseReport.status == 'open')):
                 if other.id == report.id or decision != 'dismiss' and (

@@ -271,7 +271,9 @@ class Universes:
         self.library.check_publish(ident, resource or '', level, rights_declaration)
         data = self._codex_sharing(user.id, ident, 'PUT', request_id=request_id,
                                    body={'level': level, 'scenario_id': resource})
-        self.library.record(user.id, ident, resource or '', level)
+        if not self.library.record(user.id, ident, resource or '', level):
+            self._codex_sharing(user.id, ident, 'PUT', request_id=request_id, body={'level': 'private', 'scenario_id': resource})
+            raise AccountError('withdrawn', 409)
         return data
 
     def _level(self, user_id, ident, scenario, request_id):
