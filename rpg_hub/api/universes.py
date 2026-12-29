@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import Depends, Path, Query, Request, Response
 from pydantic import Field
 
+from rpg_hub.core.library import Library
 from rpg_hub.core.universes import Universes
 from rpg_hub.core.platform import text as text_value
 
@@ -15,6 +16,7 @@ SCENARIO = r'^scenario/[a-z0-9]+(?:[_-][a-z0-9]+)*$'
 
 def register_universes(app, accounts, settings, Input, mutation):
     universes = Universes(accounts, app.state.platform)
+    app.state.library = Library(accounts, app.state.platform, universes)
     app.state.universes = universes
     app.state.issuer.universes = universes.claims
     platform = app.state.platform
@@ -31,6 +33,8 @@ def register_universes(app, accounts, settings, Input, mutation):
     class Sharing(Input):
         level: Literal['private', 'people', 'public']
         scenario_id: str | None = Field(default=None, pattern=SCENARIO, max_length=128)
+        # PU-23 : « ce contenu est à moi ou libre de droits », exigé pour passer en `public`.
+        rights_declaration: bool = False
 
     class ShareLink(Input):
         scenario_id: str | None = Field(default=None, pattern=SCENARIO, max_length=128)
@@ -75,7 +79,8 @@ def register_universes(app, accounts, settings, Input, mutation):
     @app.put('/api/v1/universes/{slug}/sharing')
     def set_sharing(body: Sharing, request: Request, slug: str = Path(pattern=SLUG, max_length=100),
                     user=Depends(mutation)):
-        return universes.set_sharing(user, 'universe/'+slug, body.level, body.scenario_id, request.state.request_id)
+        return universes.set_sharing(user, 'universe/'+slug, body.level, body.scenario_id, request.state.request_id,
+                                    body.rights_declaration)
 
     @app.post('/api/v1/universes/{slug}/share-links', status_code=201)
     def share_link(body: ShareLink, request: Request, response: Response, slug: str = Path(pattern=SLUG, max_length=100),

@@ -59,7 +59,7 @@ def test_creator_sets_levels_others_cannot(setup):
     app, users, codex = setup
     celia, cora = browser(app, 'celia'), browser(app, 'cora')
     assert celia.put('/api/v1/universes/aube/sharing', json={'level': 'everyone'}).status_code == 422
-    assert celia.put('/api/v1/universes/aube/sharing', json={'level': 'public'}).status_code == 200
+    assert celia.put('/api/v1/universes/aube/sharing', json={'level': 'public', 'rights_declaration': True}).status_code == 200
     assert celia.put('/api/v1/universes/aube/sharing', json={'level': 'people', 'scenario_id': 'scenario/brume'}).status_code == 200
     assert codex.level == {'': 'public', 'scenario/brume': 'people'}
     assert codex.calls[-1][2] == users['celia'].id  # relayé avec le jeton du créateur
@@ -112,7 +112,7 @@ def test_no_link_while_the_target_is_private(setup):
     refused = celia.post('/api/v1/universes/aube/share-links', json={})
     assert refused.status_code == 409 and 'sharing_private' in refused.text
     assert celia.post('/api/v1/universes/aube/share-links', json={'scenario_id': 'scenario/absent'}).status_code == 409
-    assert celia.put('/api/v1/universes/aube/sharing', json={'level': 'public'}).status_code == 200
+    assert celia.put('/api/v1/universes/aube/sharing', json={'level': 'public', 'rights_declaration': True}).status_code == 200
     assert celia.post('/api/v1/universes/aube/share-links', json={}).status_code == 201
 
 

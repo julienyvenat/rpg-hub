@@ -9,9 +9,9 @@ from rpg_hub.config import Settings
 from rpg_hub.core.accounts import User, database_engine
 from rpg_hub.migrations import TABLES, hub_metadata, upgrade_database
 
-HEAD = '0021'
+HEAD = '0022'
 CLAUDE_TABLES = {'claudepreference', 'claudeclient', 'claudegrant', 'claudetoken', 'claudecode', 'claudeplayerhelp'}
-UNIVERSE_TABLES = {'universecocreator', 'universeinvitation', 'universesharelink'}
+UNIVERSE_TABLES = {'universecocreator', 'universeinvitation', 'universesharelink', 'universepublication', 'universereview', 'universereport'}
 PROVIDER_TABLES = {'providercredential', 'providerconsent', 'campaignaiconfig', 'providerlimit', 'provideruse',
                    'provideralert'}
 ONBOARDING_TABLES = {'hostonboarding'}
@@ -42,6 +42,7 @@ def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(
         # 0019 (messages d'erreur guidés v1.1, lot 4) : numéro, état technique et capture des signalements.
         # 0020 (partage d'univers, lot 0) : liens de partage des univers et des scénarios.
         # 0021 (partage d'univers, lot 2) : rôle des invités d'un univers (co-créateur ou contributeur).
+        # 0022 (partage d'univers, lot 4) : publications, avis et signalements de la bibliothèque publique.
         assert set(inspect(engine).get_table_names()) == (TABLES | {'alembic_version', 'gamelobby', 'lobbyseat', 'memoryentry'}
                                                           | CLAUDE_TABLES | UNIVERSE_TABLES | PROVIDER_TABLES
                                                           | ONBOARDING_TABLES | HEALTH_TABLES | SOUVENIR_TABLES | {'playerlimits', 'observer'})

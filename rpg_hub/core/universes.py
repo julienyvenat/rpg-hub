@@ -80,6 +80,7 @@ def universe_id(value):
 class Universes:
     def __init__(self, accounts, platform):
         self.accounts, self.platform = accounts, platform
+        self.library = None  # posée par `Library` : publication, avis et modération (lot 4)
 
     # -- Créateur (vérifié par le codex) -------------------------------------------------------------------------------
 
@@ -259,13 +260,21 @@ class Universes:
         def people(values):
             return [{'user_id': sub, 'username': names.get(sub)} for sub in values or [] if isinstance(sub, str)]
         return {'universe_id': ident, 'level': data.get('level', 'private'), 'recipients': people(data.get('recipients')),
+                'publications': self.library.publications(ident),
                 'scenarios': [{'scenario_id': item.get('scenario_id'), 'level': item.get('level', 'private'),
                                'recipients': people(item.get('recipients'))} for item in data.get('scenarios') or []]}
 
-    def set_sharing(self, user, ident, level, scenario, request_id):
+    def set_sharing(self, user, ident, level, scenario, request_id, rights_declaration=False):
+        """`public` publie dans la bibliothèque (lot 4) : seulement avec la déclaration de droits du créateur (PU-23)."""
         self._require_owner(user, ident, request_id)
-        return self._codex_sharing(user.id, ident, 'PUT', request_id=request_id,
-                                   body={'level': level, 'scenario_id': scenario_id(scenario)})
+        resource = scenario_id(scenario)
+        self.library.check_publish(ident, resource or '', level, rights_declaration)
+        data = self._codex_sharing(user.id, ident, 'PUT', request_id=request_id,
+                                   body={'level': level, 'scenario_id': resource})
+        if not self.library.record(user.id, ident, resource or '', level):
+            self._codex_sharing(user.id, ident, 'PUT', request_id=request_id, body={'level': 'private', 'scenario_id': resource})
+            raise AccountError('withdrawn', 409)
+        return data
 
     def _level(self, user_id, ident, scenario, request_id):
         data = self._codex_sharing(user_id, ident, 'GET', request_id=request_id)

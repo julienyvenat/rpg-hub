@@ -3,6 +3,7 @@ import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
 import {ActionForm, Feedback, field} from '../components/Feedback';
 import {api} from '../utils/api';
+import type {LibraryReport} from '../types';
 import type {HealthStatus} from '../components/HealthLight';
 // Page santé, lot 2 (SA-4 à SA-12) : page réservée à l'admin, en français. Le hub ne fait que relayer le collecteur
 // rpg-sante, qui ne garde ni clé ni montant. Un compte non admin reçoit « Page introuvable » et l'API répond 403.
@@ -44,6 +45,19 @@ function Reports({follow}: {follow: (next: Filters) => void}) {
     {groups.map(g => <div className="report-group" key={(g.session_id ?? '')+g.minute}><h3>{g.session_id ? 'Partie '+g.session_id : 'Hors partie'} · {date(g.minute)} · {g.count} signalement{g.count > 1 ? 's' : ''}</h3>
       {g.items.map(r => <div className="member" key={r.id}><span>{r.text || <em>Sans phrase</em>}<small>{r.number ? `n° ${r.number} · ` : ''}{r.username} · {SCREENS[r.screen] ?? r.screen} · {date(r.at)}</small>{r.state && <TechDetails state={r.state}/>}</span>
         <span>{r.capture && r.number && <a href={`/api/v1/admin/health/reports/${r.number}/capture`} target="_blank" rel="noreferrer" aria-label={`Capture du n° ${r.number}`}>Capture</a>} <button className="secondary" onClick={() => follow(r.logs)}>Journaux du moment</button></span></div>)}</div>)}</section>;
+}
+const REASON_TEXT: Record<string, string> = {rights: "droits d'auteur", content: 'contenu inapproprié', other: 'autre'};
+/** Modération de la bibliothèque publique (partage d'univers, PU-24) : les signalements ne se lisent qu'ici. */
+function LibraryModeration() {
+  const {mutate} = useAuth(); const reports = useResource<{items: LibraryReport[]}>('/admin/library/reports', 30000);
+  const decide = (r: LibraryReport, decision: string) => async (f: FormData) => {await mutate('/admin/library/reports/'+r.id.replace(/^report\//, '')+'/decision', {decision, note: field(f, 'note')}); reports.reload();};
+  return <section className="panel" aria-labelledby="sante-bibliotheque"><h2 id="sante-bibliotheque">Bibliothèque publique : signalements</h2><Feedback error={reports.error}/>
+    {reports.data && !reports.data.items.length && <p>Aucun signalement à traiter.</p>}
+    {reports.data?.items.map(r => <div className="report-group" key={r.id}><h3>{r.universe_id}{r.scenario_id ? ' · '+r.scenario_id : ''}</h3>
+      <p>{REASON_TEXT[r.reason] ?? r.reason} · signalé par {r.reporter ?? 'un membre'} le {date(r.at)}{r.comment && <><br/>{r.comment}</>}</p>
+      <ActionForm label="Avertir le créateur" action={decide(r, 'warn')}><label>Message pour le créateur<input name="note" maxLength={500}/></label></ActionForm>
+      <ActionForm label="Retirer de la bibliothèque" action={decide(r, 'withdraw')}><span className="sr-only">Retirer {r.universe_id}</span></ActionForm>
+      <ActionForm label="Classer sans suite" action={decide(r, 'dismiss')}><span className="sr-only">Classer le signalement de {r.universe_id}</span></ActionForm></div>)}</section>;
 }
 /** État technique de l'écran au moment du signalement (ME-17) : taille, navigateur, version, erreurs et événements. */
 function TechDetails({state}: {state: TechState}) {
@@ -104,6 +118,7 @@ function AdminHealthPage() {
         <td>{(c.failed ?? []).map(f => <div key={f.name}>{github(f.url, f.name)}{f.message ? ' : '+f.message : ''}</div>)}{(c.running ?? []).length > 0 && <div>en cours : {c.running.join(', ')}</div>}{c.error && <div><small>dernier relevé raté ({c.error})</small></div>}</td><td>{date(c.checked_at)}</td></tr>; })}
     </tbody></table></div> : <p>Aucun relevé.</p>}</section>
     <Reports follow={follow}/>
+    <LibraryModeration/>
     <section className="panel" aria-labelledby="sante-journaux"><h2 id="sante-journaux">Journaux</h2>
       <form className="filters" onSubmit={search} key={JSON.stringify(filters)}><label>Service<select name="service" defaultValue={filters.service ?? ''}><option value="">Tous</option>{data.services.map(s => <option key={s.service}>{s.service}</option>)}</select></label><label>Gravité minimale<select name="level" defaultValue={filters.level ?? ''}><option value="">Toutes</option><option value="info">Info</option><option value="warning">Avertissement</option><option value="error">Erreur</option><option value="critical">Critique</option></select></label><label>Partie<input name="session_id" defaultValue={filters.session_id ?? ''}/></label><label>Joueur<input name="user" defaultValue={filters.user ?? ''} placeholder="nom du compte"/></label><label>Identifiant de requête<input name="request_id" defaultValue={filters.request_id ?? ''}/></label><label>Depuis<input name="since" type="datetime-local" defaultValue={localInput(filters.since)}/></label><label>Jusqu'à<input name="until" type="datetime-local" defaultValue={localInput(filters.until)}/></label><button type="submit">Filtrer</button>{Object.keys(filters).length > 0 && <button type="button" className="secondary" onClick={() => setFilters({})}>Effacer les filtres</button>}</form>
       <Feedback error={logError} loading={logs === null}/>

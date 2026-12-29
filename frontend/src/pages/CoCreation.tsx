@@ -4,7 +4,7 @@ import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
 import {ActionForm, Feedback, field} from '../components/Feedback';
 import {ApiError} from '../utils/api';
-import {uuid, type CoCreators, type MyUniverses, type ShareLevel, type ShareLink, type SharePeople, type UniverseCredits, type UniverseInvitation, type UniverseRole, type UniverseSharing} from '../types';
+import {uuid, type CoCreators, type MyUniverses, type Publication, type ShareLevel, type ShareLink, type SharePeople, type UniverseCredits, type UniverseInvitation, type UniverseRole, type UniverseSharing} from '../types';
 const slug = (universe: string) => universe.replace(/^universe\//, '');
 const date = (value: string) => new Date(value).toLocaleDateString('fr-FR');
 const LEVELS: [ShareLevel, string][] = [['private', 'Privé'], ['people', 'Personnes choisies'], ['public', 'Public']];
@@ -17,8 +17,13 @@ function Credits({universe}: {universe: string}) {
   return <p className="credits">Crédits : {creator ?? 'créateur inconnu'} (création){co.length ? ', '+co.join(', ')+' (co-création)' : ''}{contributors.length ? ', '+contributors.join(', ')+' (contributions)' : ''}</p>;
 }
 // Partage d'univers, lot 0 (PU-1, PU-3) : l'univers se partage sans ses scénarios ; un scénario se partage à part.
-function Level({label, value, save}: {label: string; value: ShareLevel; save: (level: string) => Promise<void>}) {
-  return <ActionForm label="Enregistrer" action={async f => save(field(f, 'level'))}><label>{label}<select name="level" defaultValue={value}>{LEVELS.map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label></ActionForm>;
+// Publier (PU-23) : le niveau « Public » met l'univers ou le scénario dans la bibliothèque, après la déclaration de droits.
+function Level({label, value, save, publication}: {label: string; value: ShareLevel; save: (level: string, rights: boolean) => Promise<void>; publication?: Publication}) {
+  return <ActionForm label="Enregistrer" action={async f => save(field(f, 'level'), f.get('rights') === 'on')}><label>{label}<select name="level" defaultValue={value}>{LEVELS.map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label>
+    <label className="check"><input type="checkbox" name="rights"/> Je confirme que ce contenu est à moi ou libre de droits (ni monde d'un éditeur, ni licence protégée). Nécessaire pour le niveau « Public ».</label>
+    {publication?.status === 'published' && <p><small>Publié dans la bibliothèque, déclaration du {date(publication.declared_at)}.</small></p>}
+    {publication?.status === 'withdrawn' && <p className="notice error" role="alert">Retiré de la bibliothèque par la modération : il ne peut plus être publié.</p>}
+    {publication?.warning && publication.status !== 'withdrawn' && <p className="notice error" role="alert">Avertissement de la modération : {publication.warning}</p>}</ActionForm>;
 }
 function People({people, remove}: {people: SharePeople; remove: (userId: string) => Promise<void>}) {
   return <>{people.map(p => <div className="member" key={p.user_id}><span>{p.username ?? p.user_id}<small>a reçu le lien</small></span><ActionForm label="Retirer" action={async () => remove(p.user_id)}><span className="sr-only">Retirer le partage de {p.username}</span></ActionForm></div>)}</>;
@@ -30,12 +35,21 @@ function Sharing({universe, name}: {universe: string; name: string}) {
   const [link, setLink] = useState<ShareLink | null>(null);
   if (!sharing.data) return <Feedback error={sharing.error} loading={!sharing.error}/>;
   const data = sharing.data;
-  const save = (scenario: string | null) => async (level: string) => {await mutate(base+'/sharing', {level, scenario_id: scenario}, 'PUT'); sharing.reload();};
+  const save = (scenario: string | null) => async (level: string, rights: boolean) => {
+    try {await mutate(base+'/sharing', {level, scenario_id: scenario, rights_declaration: rights}, 'PUT');}
+    catch (err) {
+      if (err instanceof ApiError && err.detailCodes.includes('rights_declaration_required')) throw new Error('Cochez la déclaration de droits pour publier : le contenu doit être à vous ou libre de droits.');
+      if (err instanceof ApiError && err.detailCodes.includes('withdrawn')) throw new Error('Retiré par la modération : ce contenu ne peut plus être publié.');
+      throw err;
+    }
+    sharing.reload();
+  };
+  const published = (scenario: string | null) => data.publications.find(p => p.scenario_id === scenario);
   const remove = (scenario: string | null) => async (userId: string) => {await mutate(base+'/sharing/recipients/'+uuid(userId)+(scenario ? '?scenario_id='+encodeURIComponent(scenario) : ''), undefined, 'DELETE'); sharing.reload();};
   const items = (scenarios.data?.items ?? []).map(s => ({id: s.id.replace(/^codex:/, ''), name: s.name}));
   return <div className="sharing"><h4>Partage</h4><p>Ceux qui reçoivent l'univers le font jouer à leur groupe : lore, cartes, lieux, peuples, secrets de l'univers. Jamais vos scénarios ni vos quêtes, qui se partagent à part. Retirer un partage ne change pas les campagnes déjà commencées.</p>
-    <Level label={'Partage de '+name} value={data.level} save={save(null)}/><People people={data.recipients} remove={remove(null)}/>
-    {items.map(s => {const shared = data.scenarios.find(x => x.scenario_id === s.id); return <div key={s.id}><Level label={'Scénario '+s.name} value={shared?.level ?? 'private'} save={save(s.id)}/><People people={shared?.recipients ?? []} remove={remove(s.id)}/></div>;})}
+    <Level label={'Partage de '+name} value={data.level} save={save(null)} publication={published(null)}/><People people={data.recipients} remove={remove(null)}/>
+    {items.map(s => {const shared = data.scenarios.find(x => x.scenario_id === s.id); return <div key={s.id}><Level label={'Scénario '+s.name} value={shared?.level ?? 'private'} save={save(s.id)} publication={published(s.id)}/><People people={shared?.recipients ?? []} remove={remove(s.id)}/></div>;})}
     <ActionForm label="Créer un lien de partage" action={async f => {
       try {setLink(await mutate<ShareLink>(base+'/share-links', {scenario_id: field(f, 'scenario_id') || null}));}
       catch (err) {if (err instanceof ApiError && err.detailCodes.includes('sharing_private')) throw new Error('Choisissez d\'abord « Personnes choisies » ou « Public » pour ce que partage le lien.'); throw err;}
