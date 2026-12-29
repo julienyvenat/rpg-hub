@@ -278,7 +278,6 @@ class Library:
         même cible."""
         if decision not in DECISIONS:
             raise AccountError('validation_error', 422)
-        withdrawn = []
         with Session(self.accounts.engine) as session:
             self.accounts.transaction(session)
             report = session.get(UniverseReport, report_id)
@@ -296,8 +295,6 @@ class Library:
                     UniversePublication.universe_id == ident, UniversePublication.status != 'withdrawn')).all()
                 for row in rows:  # même dépubliée entre-temps, la cible ne peut plus être republiée
                     if not resource or row.resource_id == resource:
-                        if row.status == 'published':
-                            withdrawn.append((row.creator_id, row.resource_id))
                         row.status, row.withdrawn_at = 'withdrawn', now()
                         session.add(row)
             for other in session.exec(select(UniverseReport).where(
@@ -307,13 +304,14 @@ class Library:
                     other.status, other.handled_by, other.handled_at = DECISIONS[decision], admin.id, now()
                     session.add(other)
             session.commit()
-        # Le niveau repasse en privé dans le codex, avec le jeton du créateur ; la bibliothèque n'attend pas : elle ne
-        # montre déjà plus la publication retirée.
-        private = True
-        for creator, key in withdrawn:
-            try:
-                self.platform.call('codex', 'PUT', '/api/v1/universes/'+ident.removeprefix('universe/')+'/sharing',
-                                   creator, request_id, body={'level': 'private', 'scenario_id': key or None})
-            except AccountError:
-                private = False
-        return {'status': DECISIONS[decision], 'codex_private': private if withdrawn else None}
+        if decision != 'withdraw':
+            return {'status': DECISIONS[decision], 'codex_private': None}
+        # Retrait dans le codex, avec le jeton de l'admin (rôle `admin`) : le niveau repasse en privé et le codex refuse
+        # ensuite de le rendre `public`. La bibliothèque n'attend pas : elle ne montre déjà plus la publication retirée.
+        try:
+            self.platform.call('codex', 'PUT', '/api/v1/universes/'+ident.removeprefix('universe/')+'/withdrawal',
+                               admin.id, request_id, body={'withdrawn': True, 'scenario_id': resource or None})
+            private = True
+        except AccountError:
+            private = False
+        return {'status': DECISIONS[decision], 'codex_private': private}

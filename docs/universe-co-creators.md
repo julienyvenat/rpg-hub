@@ -119,7 +119,8 @@ modération dans la page admin (`/admin/sante`, section « Bibliothèque publiqu
   les lit : `GET /admin/library/reports?status=`. Ni le créateur ni les autres membres n'y ont accès.
 - **Modérer.** `POST /admin/library/reports/{uuid}/decision {decision: withdraw|warn|dismiss, note?}`. `withdraw` retire
   la publication (l'univers et ses scénarios publics, ou le seul scénario signalé), la bibliothèque ne la montre plus tout
-  de suite, le hub repasse le niveau en `private` dans le codex avec le jeton du créateur (`codex_private` dit si le codex a
-  répondu) et refuse toute nouvelle publication. `warn` pose un message que le créateur lit dans sa page « Co-création ».
+  de suite, et le hub la retire dans le codex (`PUT /universes/{slug}/withdrawal`, avec le jeton de l'admin qui décide,
+  rôle `admin`) : le niveau y repasse en `private` et le codex refuse ensuite tout retour en `public` (`codex_private` dit
+  si le codex a répondu). Le hub refuse aussi toute nouvelle publication. `warn` pose un message que le créateur lit dans sa page « Co-création ».
 
 Tests : `tests/test_library.py`, `frontend/src/pages/Library.test.tsx`, `CoCreation.test.tsx`, `AdminHealth.test.tsx`.
