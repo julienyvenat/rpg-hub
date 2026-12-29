@@ -114,3 +114,11 @@ def test_no_link_while_the_target_is_private(setup):
     assert celia.post('/api/v1/universes/aube/share-links', json={'scenario_id': 'scenario/absent'}).status_code == 409
     assert celia.put('/api/v1/universes/aube/sharing', json={'level': 'public'}).status_code == 200
     assert celia.post('/api/v1/universes/aube/share-links', json={}).status_code == 201
+
+
+def test_link_of_a_target_set_back_to_private_gives_nothing(setup):
+    app, users, codex = setup
+    token = link(app)
+    assert browser(app, 'celia').put('/api/v1/universes/aube/sharing', json={'level': 'private'}).status_code == 200
+    assert browser(app, 'cora').post('/api/v1/share-links/accept', json={'token': token}).status_code == 403
+    assert codex.recipients == set()

@@ -231,14 +231,16 @@ class Universes:
         return self._codex_sharing(user.id, ident, 'PUT', request_id=request_id,
                                    body={'level': level, 'scenario_id': scenario_id(scenario)})
 
+    def _level(self, user_id, ident, scenario, request_id):
+        data = self._codex_sharing(user_id, ident, 'GET', request_id=request_id)
+        return data.get('level') if scenario is None else next(
+            (item.get('level') for item in data.get('scenarios') or [] if item.get('scenario_id') == scenario), None)
+
     def share_link(self, user, ident, scenario, request_id):
         self._require_owner(user, ident, request_id)
         scenario_id(scenario)
         # Un lien vers un univers (ou un scénario) encore privé ne donnerait rien : le créateur choisit d'abord un niveau.
-        data = self._codex_sharing(user.id, ident, 'GET', request_id=request_id)
-        level = data.get('level') if scenario is None else next(
-            (item.get('level') for item in data.get('scenarios') or [] if item.get('scenario_id') == scenario), None)
-        if level not in ('people', 'public'):
+        if self._level(user.id, ident, scenario, request_id) not in ('people', 'public'):
             raise AccountError('sharing_private', 409)
         token = secrets.token_urlsafe(32)
         expires = now()+timedelta(days=INVITATION_DAYS)
@@ -272,6 +274,8 @@ class Universes:
         if not self._owner(creator_id, ident, request_id):
             raise AccountError('invitation_invalid', 403)
         if user.id != creator_id:  # le créateur qui ouvre son propre lien ne s'ajoute pas
+            if self._level(creator_id, ident, scenario, request_id) not in ('people', 'public'):
+                raise AccountError('invitation_invalid', 403)  # repassé en privé depuis : le lien ne donne plus rien
             self._codex_sharing(creator_id, ident, 'POST', '/recipients', request_id=request_id,
                                 body={'user_sub': user.id, 'scenario_id': scenario})
         return {'universe_id': ident, 'scenario_id': scenario}
