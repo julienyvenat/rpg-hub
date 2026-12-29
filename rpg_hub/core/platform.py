@@ -5,6 +5,7 @@ porte un jeton utilisateur neuf, émis par le hub pour l'acteur de la requête e
 appelé (jamais le jeton du hub). Les erreurs amont deviennent `dependency_unavailable` (503) ou, pour un refus
 explicite, `dependency_refused` (409) : le salon de l'hôte les affiche et propose « Réessayer ».
 """
+from time import monotonic
 import json
 import os
 import re
@@ -286,9 +287,16 @@ class Platform:
         « module » (YVE-505) : une autre édition dont le module de règles fournit la création de personnage ; rpg-characters
         calcule alors la fiche depuis ce module."""
         if campaign.edition_id not in MECHANICS_EDITIONS:
+            # Gardé 5 min par édition : la place du joueur se relit souvent, le module ne change qu'au déploiement.
+            cache = self.__dict__.setdefault('_module_modes', {})
+            known = cache.get(campaign.edition_id)
+            if known and monotonic() < known[0]:
+                return known[1]
             found = self.call('rules', 'GET', '/api/v1/editions/' + campaign.edition_id + '/module/character_creation', None,
                               request_id, anonymous=True, accept=(404,))
-            return 'module' if isinstance(found, dict) and found.get('data') else 'text'
+            mode = 'module' if isinstance(found, dict) and found.get('data') else 'text'
+            cache[campaign.edition_id] = (monotonic() + 300, mode)
+            return mode
         self.call('rules', 'GET', '/api/v1/editions/' + campaign.edition_id, None, request_id, anonymous=True,
                   refuse=lambda status, raw: AccountError('dependency_unavailable', 503) if status == 404 else None)
         return 'rules'
