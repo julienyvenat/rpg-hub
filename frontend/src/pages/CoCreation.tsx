@@ -3,6 +3,7 @@ import {useSearchParams} from 'react-router-dom';
 import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
 import {ActionForm, Feedback, field} from '../components/Feedback';
+import {ApiError} from '../utils/api';
 import {uuid, type CoCreators, type MyUniverses, type ShareLevel, type ShareLink, type SharePeople, type UniverseInvitation, type UniverseSharing} from '../types';
 const slug = (universe: string) => universe.replace(/^universe\//, '');
 const date = (value: string) => new Date(value).toLocaleDateString('fr-FR');
@@ -27,7 +28,10 @@ function Sharing({universe, name}: {universe: string; name: string}) {
   return <div className="sharing"><h4>Partage</h4><p>Ceux qui reçoivent l'univers le font jouer à leur groupe : lore, cartes, lieux, peuples, secrets de l'univers. Jamais vos scénarios ni vos quêtes, qui se partagent à part. Retirer un partage ne change pas les campagnes déjà commencées.</p>
     <Level label={'Partage de '+name} value={data.level} save={save(null)}/><People people={data.recipients} remove={remove(null)}/>
     {items.map(s => {const shared = data.scenarios.find(x => x.scenario_id === s.id); return <div key={s.id}><Level label={'Scénario '+s.name} value={shared?.level ?? 'private'} save={save(s.id)}/><People people={shared?.recipients ?? []} remove={remove(s.id)}/></div>;})}
-    <ActionForm label="Créer un lien de partage" action={async f => setLink(await mutate<ShareLink>(base+'/share-links', {scenario_id: field(f, 'scenario_id') || null}))}><label>Lien pour<select name="scenario_id" aria-label={'Ce que partage le lien de '+name}><option value="">l'univers {name}</option>{items.map(s => <option key={s.id} value={s.id}>le scénario {s.name}</option>)}</select></label></ActionForm>
+    <ActionForm label="Créer un lien de partage" action={async f => {
+      try {setLink(await mutate<ShareLink>(base+'/share-links', {scenario_id: field(f, 'scenario_id') || null}));}
+      catch (err) {if (err instanceof ApiError && err.detailCodes.includes('sharing_private')) throw new Error('Choisissez d\'abord « Personnes choisies » ou « Public » pour ce que partage le lien.'); throw err;}
+    }}><label>Lien pour<select name="scenario_id" aria-label={'Ce que partage le lien de '+name}><option value="">l'univers {name}</option>{items.map(s => <option key={s.id} value={s.id}>le scénario {s.name}</option>)}</select></label></ActionForm>
     {link && <label>Lien à envoyer (une personne, valable jusqu'au {date(link.expires_at)})<input readOnly value={location.origin+'/profile/universes?partage='+link.token} aria-label={'Lien de partage pour '+name} onFocus={e => e.currentTarget.select()}/></label>}</div>;
 }
 // Créer un univers par chat (UC-4) : le créateur invite des co-créateurs ; un co-créateur rejoint ou quitte un univers.

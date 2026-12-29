@@ -234,6 +234,12 @@ class Universes:
     def share_link(self, user, ident, scenario, request_id):
         self._require_owner(user, ident, request_id)
         scenario_id(scenario)
+        # Un lien vers un univers (ou un scénario) encore privé ne donnerait rien : le créateur choisit d'abord un niveau.
+        data = self._codex_sharing(user.id, ident, 'GET', request_id=request_id)
+        level = data.get('level') if scenario is None else next(
+            (item.get('level') for item in data.get('scenarios') or [] if item.get('scenario_id') == scenario), None)
+        if level not in ('people', 'public'):
+            raise AccountError('sharing_private', 409)
         token = secrets.token_urlsafe(32)
         expires = now()+timedelta(days=INVITATION_DAYS)
         with Session(self.accounts.engine) as session:

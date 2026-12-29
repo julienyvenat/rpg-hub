@@ -48,7 +48,9 @@ def setup(creators_setup):  # noqa: F811
 
 
 def link(app, owner='celia', scenario=None):
-    response = browser(app, owner).post('/api/v1/universes/aube/share-links', json={'scenario_id': scenario})
+    client = browser(app, owner)
+    client.put('/api/v1/universes/aube/sharing', json={'level': 'people', 'scenario_id': scenario})
+    response = client.post('/api/v1/universes/aube/share-links', json={'scenario_id': scenario})
     assert response.status_code == 201, response.text
     return response.json()['token']
 
@@ -102,3 +104,13 @@ def test_link_of_a_former_creator_and_removal_cancel_open_links(setup):
     assert codex.recipients == set()
     assert browser(app, 'cora').post('/api/v1/share-links/accept', json={'token': pending}).status_code == 403
     assert browser(app, 'celia').post('/api/v1/universes/aube/share-links', json={'scenario_id': 'npc/x'}).status_code == 422
+
+
+def test_no_link_while_the_target_is_private(setup):
+    app, users, codex = setup
+    celia = browser(app, 'celia')
+    refused = celia.post('/api/v1/universes/aube/share-links', json={})
+    assert refused.status_code == 409 and 'sharing_private' in refused.text
+    assert celia.post('/api/v1/universes/aube/share-links', json={'scenario_id': 'scenario/absent'}).status_code == 409
+    assert celia.put('/api/v1/universes/aube/sharing', json={'level': 'public'}).status_code == 200
+    assert celia.post('/api/v1/universes/aube/share-links', json={}).status_code == 201

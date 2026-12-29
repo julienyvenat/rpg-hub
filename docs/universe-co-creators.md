@@ -64,7 +64,8 @@ Le hub, migration **0020**, règle ce partage pour le créateur et porte les lie
   {level, scenario_id?}`, `DELETE /api/v1/universes/{slug}/sharing/recipients/{user_uuid}?scenario_id=`. Retirer une
   personne annule les liens ouverts de l'univers.
 - **Lien de partage** : `POST /api/v1/universes/{slug}/share-links {scenario_id?}` crée un lien à usage unique, valable
-  7 jours (10 ouverts au plus par univers). `POST /api/v1/share-links/accept {token}` le consomme. Si son auteur est
+  7 jours (10 ouverts au plus par univers), seulement si l'univers ou le scénario visé est déjà partagé (`people` ou
+  `public`) : sinon `409` (`sharing_private`), le lien ne donnerait rien. `POST /api/v1/share-links/accept {token}` le consomme. Si son auteur est
   toujours le créateur, le hub ajoute la personne dans le codex avec un jeton neuf de ce créateur. Le créateur qui
   ouvre son propre lien ne s'ajoute pas.
 - **Interface** : la page « Co-création » montre, pour chaque univers créé, le niveau de l'univers et de chacun de ses
