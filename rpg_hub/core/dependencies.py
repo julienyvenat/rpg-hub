@@ -6,7 +6,7 @@ import re
 import httpx
 from sqlmodel import Session
 from .accounts import AccountError,User
-from .platform import MECHANICS_EDITIONS
+from .platform import MECHANICS_EDITIONS,universe_editions
 from .references import character_reference
 
 
@@ -197,7 +197,8 @@ class Dependencies:
                 raise AccountError('dependency_unavailable',503) from None
             edition={'id':edition_id}
         universe=self.read('codex','/api/v1/universes/'+universe_ref.split('/')[-1],actor,request_id)
-        if not isinstance(edition,dict) or edition.get('id')!=edition_id or not isinstance(universe,dict) or universe.get('id')!=universe_ref.removeprefix('codex:') or universe.get('edition_id')!=edition_id:
+        # SR-7 : la campagne choisit son système parmi ceux de l'univers ; il est ensuite fixé (aucune route ne le change).
+        if not isinstance(edition,dict) or edition.get('id')!=edition_id or not isinstance(universe,dict) or universe.get('id')!=universe_ref.removeprefix('codex:') or edition_id not in universe_editions(universe):
             raise AccountError('invalid_reference',422)
 
     def character(self,character_ref,campaign,actor,request_id):

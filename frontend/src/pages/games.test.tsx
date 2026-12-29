@@ -305,3 +305,22 @@ it('resumes a paused human-GM game from the lobby, in English too (ART-10)', asy
   fireEvent.click(screen.getByRole('button', {name: 'Resume the game'}));
   await waitFor(() => expect(calls.some(c => c.path.endsWith('/resume') && c.options?.method === 'POST')).toBe(true));
 });
+it('picks the campaign rules system among those of the universe (SR-7)', async () => {
+  history.replaceState(null, '', '/play/new');
+  const calls = stub((path, options) => {
+    if (path.endsWith('/games/universes')) return '{"items":[{"id":"codex:universe/pact","name":"Pacte","edition_id":"dnd5e-srd-5.2.1","editions":["dnd5e-srd-5.2.1","sf2e-player-core"]}]}';
+    if (path.includes('/games/scenarios')) return '{"items":[]}';
+    if (path.endsWith('/games') && options?.method === 'POST') return lobby();
+    if (path.includes('/games/1111')) return lobby();
+  });
+  render(<App/>);
+  fireEvent.click(await screen.findByRole('button', {name: /Pacte/}));
+  fireEvent.click(await screen.findByRole('button', {name: /Partie libre/}));
+  fireEvent.click(await screen.findByRole('button', {name: /MJ humain/}));
+  fireEvent.change(await screen.findByLabelText('Système de règles · fixé pour toute la campagne'), {target: {value: 'sf2e-player-core'}});
+  await waitFor(() => expect(calls.some(c => c.path.includes('edition_id=sf2e-player-core'))).toBe(true));
+  fireEvent.click(screen.getByRole('button', {name: 'Démarrer la partie'}));
+  await screen.findByText("Salon de l'hôte");
+  const body = JSON.parse(String(calls.find(c => c.path.endsWith('/games') && c.options?.method === 'POST')?.options?.body));
+  expect(body).toMatchObject({universe_ref: 'codex:universe/pact', edition_id: 'sf2e-player-core'});
+});

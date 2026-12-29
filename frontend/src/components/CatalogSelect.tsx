@@ -1,7 +1,7 @@
 import {useEffect, useId, useRef, useState} from 'react';
 import {api} from '../utils/api';
 import {Feedback} from './Feedback';
-export type Choice = {ref: string; label: string; edition_id?: string};
+export type Choice = {ref: string; label: string; edition_id?: string; editions?: string[]};
 type Catalog = {items: Choice[]; total: number; limit: number; offset: number};
 /** Server references stay in option values. Refresh invalidates the previous choice. */
 export function CatalogSelect({path, label, name, value, change, optional = false}: {

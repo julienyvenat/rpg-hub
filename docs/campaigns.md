@@ -5,8 +5,16 @@ validés par API avant insertion. Origines fixes HTTPS HUB_RULES_ORIGIN,
 HUB_CODEX_ORIGIN, HUB_CHARACTERS_ORIGIN (HTTP loopback dev uniquement).
 Timeout5s,256KiB, aucun redirect/proxy env, JWT dédié côté serveur et UUID
 corrélé ; un service manquant entraîne503. Pas d'accès aux bases distantes.
-Réponses dépendantes attendues : edition data.id, universe id/edition_id,
+Réponses dépendantes attendues : edition data.id, universe id/edition_id/editions,
 character id/owner_sub/campaign_ref/edition_id/universe_ref.
+
+Système de la campagne (CDC « Systèmes de règles multiples », lot 3) : l'hôte choisit
+l'édition parmi les systèmes compatibles de l'univers (`editions` du codex, SR-6 ;
+`[edition_id]` pour un codex antérieur), refus 422 sinon (SR-7). `/ui/universes` et
+`/games/universes` rendent `editions` ; le tableau de bord et « Lancer une partie »
+proposent le choix quand l'univers en a plusieurs. L'assistant de première séance
+(`/prepare`) garde l'édition principale de l'univers. Le système ne change plus
+ensuite (PATCH sans `edition_id`) et aucun personnage n'est converti (SR-8).
 
 Propriétaire MJ fixé ; admin global sans appartenance ne lit ni ne modifie.
 JWT hub:read/write + membership actuel ou cookie hub/Origin/CSRF pour React.

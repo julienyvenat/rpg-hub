@@ -102,6 +102,11 @@ def test_routes_current_membership_csrf_pagination_and_dependencies(setup):
         assert client.get('/api/v1/campaigns?limit=0').status_code==422
         assert client.get('/api/v1/campaigns?limit=1').json()['total']==1
         assert client.get('/api/v1/campaigns?offset=99').json()['items']==[]
+        # SR-7 : le système choisi à la création est fixé pour toute la campagne.
+        moved=client.patch('/api/v1/campaigns/'+identifier,headers=headers,json={'names':{'en':'Adventure'},'gm_type':'human',
+                           'expected_version':created.json()['version'],'edition_id':'other-edition'})
+        assert moved.status_code==422
+        assert client.get('/api/v1/campaigns/'+identifier).json()['edition_id']=='dnd5e-srd-5.2.1'
         class Unavailable:
             def universe(self,*args):raise AccountError('dependency_unavailable',503)
         app.state.dependencies=Unavailable()
@@ -142,6 +147,13 @@ def test_real_gateway_closed_origins_and_payload_checks(setup,monkeypatch):
     responses['/api/v1/universes/demo']['edition_id']='wrong'
     with pytest.raises(AccountError) as exc:gateway.universe('codex:universe/demo','dnd5e-srd-5.2.1',gm,str(uuid4()))
     assert exc.value.status==422
+    # SR-7 : tout système compatible de l'univers convient, et seulement ceux-là.
+    responses['/api/v1/universes/demo']['editions']=['wrong','dnd5e-srd-5.2.1']
+    gateway.universe('codex:universe/demo','dnd5e-srd-5.2.1',gm,str(uuid4()))
+    responses['/api/v1/universes/demo']['editions']=['wrong']
+    with pytest.raises(AccountError) as exc:gateway.universe('codex:universe/demo','dnd5e-srd-5.2.1',gm,str(uuid4()))
+    assert exc.value.status==422
+    del responses['/api/v1/universes/demo']['editions']
     c=campaign(app,gm)
     responses['/api/v1/characters/demo']={'id':'character/demo','owner_sub':alice['sub'],
         'campaign_ref':c.id,'edition_id':c.edition_id,'universe_ref':c.universe_ref,

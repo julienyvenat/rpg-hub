@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 from fastapi import Depends, Query, Request
 
 from rpg_hub.core.accounts import AccountError
+from rpg_hub.core.platform import universe_editions
 
 
 def label(value, fallback):
@@ -41,7 +42,7 @@ def register_choices(app):
                     or len(row['edition_id']) > 128 or not re.fullmatch(r'[a-z0-9]+(?:[._-][a-z0-9]+)*', row['edition_id'])):
                 raise AccountError('dependency_unavailable', 503)
             items.append({'ref': 'codex:' + row['id'], 'label': label(row.get('name'), row['id'].split('/')[1]),
-                          'edition_id': row['edition_id']})
+                          'edition_id': row['edition_id'], 'editions': universe_editions(row)})
         return {'items': items, 'total': page['total'], 'limit': limit, 'offset': offset}
 
     @app.get('/api/v1/ui/characters')

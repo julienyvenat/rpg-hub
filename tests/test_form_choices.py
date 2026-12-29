@@ -30,7 +30,7 @@ def test_universes_use_real_user_audience_and_project_only_choices(world):
     app.state.dependencies.transport=httpx.MockTransport(upstream)
     response=client.get('/api/v1/ui/universes?limit=200&offset=200')
     assert response.status_code==200
-    assert response.json()=={'items':[{'ref':'codex:universe/test','label':'Test','edition_id':'dnd5e-srd-5.2.1'}],'total':201,'limit':200,'offset':200}
+    assert response.json()=={'items':[{'ref':'codex:universe/test','label':'Test','edition_id':'dnd5e-srd-5.2.1','editions':['dnd5e-srd-5.2.1']}],'total':201,'limit':200,'offset':200}
     assert 'SECRET' not in response.text
 
 @pytest.mark.parametrize('bad_id',[None,1,[]])
