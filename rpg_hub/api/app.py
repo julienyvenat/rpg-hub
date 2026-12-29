@@ -303,6 +303,8 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
     register_onboarding(app,accounts,settings,Input)
     from .universes import register_universes
     register_universes(app,accounts,settings,Input,mutation)
+    from .library import register_library
+    register_library(app,accounts,settings,Input,mutation)
     from .journal import register_journal
     register_journal(app,accounts,Input)
     from .memory import register_memory
