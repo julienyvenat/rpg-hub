@@ -20,7 +20,8 @@ class Dependencies:
             if not p.hostname or p.path or p.query or p.fragment or p.username or p.password or (p.scheme!='https' and not(settings.development and p.scheme=='http' and p.hostname in ('localhost','127.0.0.1','::1'))):
                 raise ValueError('Invalid dependency origin')
 
-    def read(self,service,path,actor,request_id):
+    def read(self,service,path,actor,request_id,*,refused=()):
+        """``refused`` : statuts que le service oppose à cet acteur, rendus en 422 comme une référence absente."""
         headers={'X-Request-ID':request_id,'Accept':'application/json'}
         if service!='rules':
             with Session(self.issuer.accounts.engine) as session:
@@ -35,6 +36,8 @@ class Dependencies:
                 with client.stream('GET',self.origins[service]+path,headers=headers) as response:
                     if response.status_code==404:
                         raise AccountError('invalid_reference',422)
+                    if response.status_code in refused:
+                        raise AccountError('invalid_character',422)
                     response.raise_for_status()
                     raw=bytearray()
                     for chunk in response.iter_bytes():
@@ -203,6 +206,9 @@ class Dependencies:
 
     def character(self,character_ref,campaign,actor,request_id):
         character_reference(character_ref)
-        character=self.read('characters','/api/v1/characters/'+character_ref.split('/')[-1],actor,request_id)
+        # Métadonnées d'autorisation seules (YVE-512) : la fiche calculée coûtait plus de 100 ms à chaque présence.
+        # La fiche d'un autre joueur y est refusée (403) : même 422 qu'un propriétaire différent.
+        character=self.read('characters','/api/v1/characters/'+character_ref.split('/')[-1]+'/authority',actor,request_id,
+                            refused=(403,))
         if not isinstance(character,dict) or character.get('id')!=character_ref.removeprefix('characters:') or character.get('owner_sub')!=actor['sub'] or character.get('campaign_ref')!=campaign.id or character.get('edition_id')!=campaign.edition_id or character.get('universe_ref')!=campaign.universe_ref:
             raise AccountError('invalid_character',422)

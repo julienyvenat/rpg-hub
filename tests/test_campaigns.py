@@ -155,18 +155,28 @@ def test_real_gateway_closed_origins_and_payload_checks(setup,monkeypatch):
     assert exc.value.status==422
     del responses['/api/v1/universes/demo']['editions']
     c=campaign(app,gm)
-    responses['/api/v1/characters/demo']={'id':'character/demo','owner_sub':alice['sub'],
-        'campaign_ref':c.id,'edition_id':c.edition_id,'universe_ref':c.universe_ref,
-        'data':{'sheet':{'name':'Alice'}}}
+    # Métadonnées d'autorisation seules (YVE-512) : la fiche calculée n'est jamais demandée pour ce contrôle.
+    authority='/api/v1/characters/demo/authority'
+    responses[authority]={'id':'character/demo','owner_sub':alice['sub'],
+        'campaign_ref':c.id,'edition_id':c.edition_id,'universe_ref':c.universe_ref,'name':'Alice','version':1}
     gateway.character('characters:character/demo',c,alice,str(uuid4()))
-    assert gateway.read('characters','/api/v1/characters/demo',alice,str(uuid4()))==responses['/api/v1/characters/demo']
+    assert captured[-1].url.path==authority
     for field in ('id','owner_sub','campaign_ref','edition_id','universe_ref'):
-        original=responses['/api/v1/characters/demo'][field]
-        responses['/api/v1/characters/demo'][field]='wrong'
+        original=responses[authority][field]
+        responses[authority][field]='wrong'
         with pytest.raises(AccountError) as error:
             gateway.character('characters:character/demo',c,alice,str(uuid4()))
         assert error.value.code=='invalid_character'
-        responses['/api/v1/characters/demo'][field]=original
+        responses[authority][field]=original
+    # La fiche d'un autre joueur de la campagne : rpg-characters refuse ses métadonnées (403), toujours 422.
+    def forbidden(request):
+        captured.append(request)
+        return httpx.Response(403,json={})
+    gateway.transport=httpx.MockTransport(forbidden)
+    with pytest.raises(AccountError) as error:
+        gateway.character('characters:character/demo',c,alice,str(uuid4()))
+    assert error.value.status==422 and error.value.code=='invalid_character'
+    gateway.transport=httpx.MockTransport(respond)
     with pytest.raises(AccountError):gateway.character('characters:character/demo',c,gm,str(uuid4()))
     monkeypatch.setenv('HUB_CODEX_ORIGIN','https://codex.test/redirect?url=evil')
     with pytest.raises(ValueError):Dependencies(app.state.issuer,app.state.settings)

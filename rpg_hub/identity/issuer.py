@@ -109,6 +109,9 @@ class Issuer:
         self.membership = membership or (lambda session, user: {})
         # Univers co-créés (core.universes), ajoutés aux seuls jetons du codex : le codex revérifie le rôle courant.
         self.universes = lambda session, user: {}
+        # Clé de signature analysée, par empreinte du PEM : l'analyser coûte ~60 ms, signer ~1 ms (YVE-512). Le fichier
+        # reste relu et contrôlé à chaque signature.
+        self.parsed = {}
 
     def codex_claims(self, session, user, audience):
         if audience != 'rpg-codex':
@@ -160,12 +163,18 @@ class Issuer:
     def sign(self, session, *, subject, use, audience, scopes, roles, campaigns, presence=None, extra=None, ttl=None):
         keys=session.exec(select(SigningKey).where(SigningKey.active==True)).all()
         if len(keys)!=1:
+            self.parsed={}  # plus de clé active : la clé analysée ne reste pas en mémoire
             raise AccountError('issuer_unavailable',503)
         record=keys[0]
         try:
-            key=serialization.load_pem_private_key(private_bytes(self.key_dir/(record.kid+'.pem')),password=None)
-            if not isinstance(key,rsa.RSAPrivateKey) or key.key_size<2048:
-                raise ValueError()
+            pem=private_bytes(self.key_dir/(record.kid+'.pem'))
+            fingerprint=hashlib.sha256(pem).digest()
+            key=self.parsed.get(fingerprint)
+            if key is None:
+                key=serialization.load_pem_private_key(pem,password=None)
+                if not isinstance(key,rsa.RSAPrivateKey) or key.key_size<2048:
+                    raise ValueError()
+                self.parsed={fingerprint:key}
             public=json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
             if public['n']!=record.public_jwk['n'] or public['e']!=record.public_jwk['e']:
                 raise ValueError()

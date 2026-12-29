@@ -253,6 +253,30 @@ def test_signing_key_read_by_rpg_kit_refuses_unsafe_directory(setup):
     assert app.state.issuer.user_token(cookie,'rpg-characters')['access_token']
 
 
+def test_the_signing_key_is_parsed_once_but_still_read_and_checked_at_every_signature(setup, monkeypatch):
+    """YVE-512 : analyser la clé RSA coûte ~60 ms, signer ~1 ms ; elle l'était à chaque jeton (3 à 4 par ouverture de
+    table). Le fichier reste relu et contrôlé à chaque signature ; seule la clé analysée est gardée, par contenu."""
+    from cryptography.hazmat.primitives import serialization
+    import rpg_hub.identity.issuer as issuer_module
+    app,user,cookie=setup
+    parsed,original=[],serialization.load_pem_private_key
+    def counted(*args,**kwargs):
+        parsed.append(1)
+        return original(*args,**kwargs)
+    monkeypatch.setattr(issuer_module.serialization,'load_pem_private_key',counted)
+    reads,read=[],issuer_module.private_bytes
+    monkeypatch.setattr(issuer_module,'private_bytes',lambda path:reads.append(path) or read(path))
+    tokens=[app.state.issuer.user_token(cookie,'rpg-characters')['access_token'] for _ in range(3)]
+    assert len(parsed)<=1 and len(reads)==3
+    assert all(verify(app,token,'rpg-characters')['sub']==user.id for token in tokens)
+    app.state.issuer.rotate()  # nouvelle clé : analysée à son tour, et c'est elle qui signe
+    rotated=app.state.issuer.user_token(cookie,'rpg-characters')['access_token']
+    assert len(parsed)<=2
+    import jwt
+    assert jwt.get_unverified_header(rotated)['kid']!=jwt.get_unverified_header(tokens[0])['kid']
+    assert verify(app,rotated,'rpg-characters')['sub']==user.id
+
+
 def test_presence_claims_are_checked_on_top_of_rpg_kit(setup):
     from rpg_hub.identity.claims import validate_claims
     app,user,cookie=setup
