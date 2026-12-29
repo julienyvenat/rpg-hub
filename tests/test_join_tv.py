@@ -11,7 +11,7 @@ from rpg_hub.api.app import create_app
 from rpg_hub.config import Settings
 from rpg_hub.core.accounts import AccountError
 from rpg_hub.core.sessions import GameSession
-from fake_services import FakeServices, RULES_EDITION, TEXT_EDITION
+from fake_services import FakeServices, MODULE_EDITION, RULES_EDITION, TEXT_EDITION, module_pregens
 
 ORIGIN = 'https://hub.test'
 PASSWORD = 'A-private-long-password'
@@ -259,6 +259,31 @@ def test_universe_without_rules_plays_with_text_sheets(hub):
     join(c['alice'], other)
     assert c['alice'].put(f'/api/v1/games/{other_ident}/seat', json={'pregen': 'guerriere-naine'}).status_code == 200
     assert [s['data'] for s in fake.sheets.values()][-1] == {'text_sheet': 'Guerrière naine. Solide, protège le groupe au contact.'}
+
+
+def test_module_edition_plays_ready_made_rules_sheets(hub):
+    """YVE-505 : une édition dont le module de règles fournit la création (Starfinder 2e) propose les prêts-à-jouer en
+    variante règles ; rpg-characters choisit les options depuis le module, sans catalogue ni état de jeu 5e."""
+    app, fake, c = hub
+    game, ident = launch(c['hote'], 'kepler', MODULE_EDITION, 'panne')
+    join(c['alice'], game)
+    seat = c['alice'].get(f'/api/v1/games/{ident}/seat').json()
+    assert seat['sheet_mode'] == 'rules' and [p['id'] for p in seat['pregens']] == ['mecanicienne']
+    assert (seat['pregens'][0]['class_ref'], seat['pregens'][0]['species_ref']) == ('class/operative', 'ancestry/human')
+    assert 'edition_id=' + MODULE_EDITION in seat['create_url']
+    seated = c['alice'].put(f'/api/v1/games/{ident}/seat', json={'pregen': 'mecanicienne'})
+    assert seated.status_code == 200, seated.text
+    [sheet] = fake.sheets.values()
+    assert sheet['data'] == {'module_choices': {'class_ref': 'class/operative', 'ancestry_ref': 'ancestry/human',
+                                                'background_ref': 'background/bounty-hunter'}}
+    assert sheet['owner_sub'] == me(c['alice']) and sheet['edition_id'] == MODULE_EDITION
+    assert sheet['description'] == 'Mécanicienne de bord.'
+    assert not any(x[2].endswith('/state') or 'character-mechanics' in x[2] for x in fake.calls)
+    # Sans prêt-à-jouer au profil du module, la liste fixe (5e) ne s'applique pas : aucun prêt-à-jouer proposé.
+    fake.scenarios['kepler']['panne'] = module_pregens()[1:]
+    other, other_ident = launch(c['hote'], 'kepler', MODULE_EDITION, 'panne')
+    join(c['alice'], other)
+    assert c['alice'].get(f'/api/v1/games/{other_ident}/seat').json()['pregens'] == []
 
 
 def test_universe_dependency_accepts_only_a_rules_404(hub):

@@ -12,6 +12,7 @@ import httpx
 from rpg_hub.identity.claims import verify_token
 
 RULES_EDITION, TEXT_EDITION = 'dnd5e-srd-5.2.1', 'songe-libre'
+MODULE_EDITION = 'sf2e-player-core'  # le module de règles fournit la création de personnage (YVE-505)
 ABILITIES = ['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'charisma']
 
 
@@ -37,6 +38,13 @@ def pregens():
              'text_sheet': {'text': 'Mira, conteuse. Atouts : mémoire, charme.'}}]
 
 
+def module_pregens():
+    return [{'id': 'mecanicienne', 'name': {'text': 'Nadia Orsel'}, 'summary': {'text': 'Mécanicienne de bord.'},
+             'class_ref': 'class/operative', 'ancestry_ref': 'ancestry/human', 'background_ref': 'background/bounty-hunter',
+             'text_sheet': {'text': 'Mécanicienne de bord.'}},
+            {'id': 'texte', 'name': {'text': 'Sans profil'}, 'text_sheet': {'text': 'Fiche libre.'}}]
+
+
 def envelope(code):
     """Format d'erreur de rpg-table."""
     return {'error': {'code': code, 'message': 'Request failed', 'details': []}, 'request_id': str(uuid4())}
@@ -49,9 +57,11 @@ class FakeServices:
         self.history, self.scenario_langs = {}, []  # fiche -> campagnes quittées (rpg-characters : une seule histoire de campagne par fiche)
         self.universes = {'demo': {'id': 'universe/demo', 'name': {'text': 'Monde de démonstration'},
                                    'edition_id': RULES_EDITION},
-                          'songe': {'id': 'universe/songe', 'name': {'text': 'Le Songe'}, 'edition_id': TEXT_EDITION}}
-        self.scenarios = {'demo': {'crypte': pregens(), 'vide': []}, 'songe': {'reve': pregens()}}
-        self.editions = {RULES_EDITION}
+                          'songe': {'id': 'universe/songe', 'name': {'text': 'Le Songe'}, 'edition_id': TEXT_EDITION},
+                          'kepler': {'id': 'universe/kepler', 'name': {'text': 'Station Kepler'}, 'edition_id': MODULE_EDITION}}
+        self.scenarios = {'demo': {'crypte': pregens(), 'vide': []}, 'songe': {'reve': pregens()},
+                          'kepler': {'panne': module_pregens()}}
+        self.editions = {RULES_EDITION, MODULE_EDITION}
         self.tv_codes = {'4F7K2M', 'Q9TV3P'}
         self.down, self.portrait_fails = set(), False
         self.transport = httpx.MockTransport(self.handle)
@@ -77,6 +87,10 @@ class FakeServices:
         parts = path.removeprefix('/api/v1/editions/').split('/')
         if parts[0] not in self.editions:
             return httpx.Response(404, json={'error': {'code': 'not_found'}})
+        if parts[1:] == ['module', 'character_creation']:
+            if parts[0] != MODULE_EDITION:
+                return httpx.Response(404, json={'error': {'code': 'not_found'}})
+            return httpx.Response(200, json={'data': {'facet': 'character_creation', 'data': {'level': 1}}})
         return httpx.Response(200, json={'data': mechanics() if parts[1:] == ['character-mechanics'] else {'id': parts[0]}})
 
     def codex(self, request, claims, body, parts):
@@ -107,6 +121,16 @@ class FakeServices:
         if parts == ['characters'] and request.method == 'GET':
             items = [s for s in self.sheets.values() if s['owner_sub'] == owner]
             return httpx.Response(200, json={'items': items, 'total': len(items)})
+        if parts == ['characters', 'pregen'] and request.method == 'POST':  # rpg-characters choisit depuis le module
+            if body['edition_id'] != MODULE_EDITION or set(body['build']) - {'class_ref', 'ancestry_ref', 'background_ref',
+                                                                               'heritage_ref'}:
+                return httpx.Response(422)
+            ident = 'character/' + str(uuid4())
+            self.sheets[ident.split('/')[1]] = {
+                'id': ident, 'name': body['name'], 'description': body.get('description'), 'owner_sub': owner,
+                'version': 1, 'edition_id': body['edition_id'], 'universe_ref': body['universe_ref'],
+                'campaign_ref': body['campaign_ref'], 'sheet_mode': 'rules', 'data': {'module_choices': body['build']}}
+            return httpx.Response(201, json=self.sheets[ident.split('/')[1]])
         if parts == ['characters'] and request.method == 'POST':
             text = body['edition_id'] != RULES_EDITION
             if text != ('text_sheet' in body) or text == ('choices' in body) or body.get('campaign_ref') not in claims['campaigns']:
