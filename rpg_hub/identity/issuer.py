@@ -163,6 +163,7 @@ class Issuer:
     def sign(self, session, *, subject, use, audience, scopes, roles, campaigns, presence=None, extra=None, ttl=None):
         keys=session.exec(select(SigningKey).where(SigningKey.active==True)).all()
         if len(keys)!=1:
+            self.parsed={}  # plus de clé active : la clé analysée ne reste pas en mémoire
             raise AccountError('issuer_unavailable',503)
         record=keys[0]
         try:
