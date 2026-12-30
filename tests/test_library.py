@@ -14,12 +14,17 @@ class LibraryCodex(SharingCodex):
 
     def __init__(self):
         super().__init__()
-        self.items, self.orphans, self.library_calls = [], [], []
+        self.items, self.orphans, self.library_calls, self.withdrawals = [], [], [], []
 
     def call(self, service, method, path, user_id, request_id, *, body=None, params=None, anonymous=False):
         if path == '/api/v1/library':
             self.library_calls.append((user_id, params))
             return {'items': self.items, 'orphan_scenarios': self.orphans}
+        if path.endswith('/withdrawal'):  # retrait : privé, et plus de `public` (le vrai codex le refuse ensuite)
+            self.withdrawals.append((user_id, path, body))
+            keys = [body['scenario_id']] if body['scenario_id'] else [''] + [k for k, v in self.level.items() if v == 'public']
+            self.level.update({key: 'private' for key in keys})
+            return {'withdrawn': body['withdrawn'], 'level': 'private'}
         return super().call(service, method, path, user_id, request_id, body=body, params=params, anonymous=anonymous)
 
 
@@ -128,6 +133,13 @@ def report(client, **more):
     return client.post('/api/v1/library/aube/reports', json={'reason': 'rights', 'comment': 'Monde d\'un éditeur', **more})
 
 
+def admin_id(app):
+    from rpg_hub.core.accounts import User
+    from sqlmodel import select
+    with Session(app.state.accounts.engine) as session:
+        return session.exec(select(User).where(User.username == 'admin')).one().id
+
+
 def admin_client(app):
     from tests.test_universe_creators import ORIGIN
     from fastapi.testclient import TestClient
@@ -169,7 +181,9 @@ def test_withdrawal_removes_the_universe_and_cannot_be_republished(setup):
     first, second = [i['id'] for i in admin.get('/api/v1/admin/library/reports').json()['items']]
     decided = admin.post('/api/v1/admin/library/reports/'+first.removeprefix('report/')+'/decision', json={'decision': 'withdraw'})
     assert decided.status_code == 200 and decided.json() == {'status': 'withdrawn', 'codex_private': True}
-    assert codex.level == {'': 'private', 'scenario/brume': 'private'}  # repassé en privé avec le jeton du créateur
+    # Retrait dans le codex, avec le jeton de l'admin : privé, et plus jamais `public` tant que le retrait tient.
+    assert codex.withdrawals == [(admin_id(app), '/api/v1/universes/aube/withdrawal', {'withdrawn': True, 'scenario_id': None})]
+    assert codex.level == {'': 'private', 'scenario/brume': 'private'}
     assert browser(app, 'eve').get('/api/v1/library').json()['items'] == []  # même si le codex le rendait encore public
     assert browser(app, 'eve').get('/api/v1/library/aube/reviews').status_code == 404
     assert browser(app, 'eve').put('/api/v1/library/aube/review', json={'rating': 5}).status_code == 404
@@ -193,6 +207,8 @@ def test_withdrawing_one_scenario_leaves_the_universe_and_a_warning_reaches_the_
     ident = admin.get('/api/v1/admin/library/reports').json()['items'][0]['id'].removeprefix('report/')
     assert admin.post(f'/api/v1/admin/library/reports/{ident}/decision', json={'decision': 'withdraw'}).status_code == 200
     assert codex.level == {'': 'public', 'scenario/brume': 'private'}
+    assert codex.withdrawals == [(admin_id(app), '/api/v1/universes/aube/withdrawal',
+                                  {'withdrawn': True, 'scenario_id': 'scenario/brume'})]
     statuses = {p['scenario_id']: p['status'] for p in browser(app, 'celia').get('/api/v1/universes/aube/sharing').json()['publications']}
     assert statuses == {None: 'published', 'scenario/brume': 'withdrawn'}
     report(browser(app, 'cora'))
@@ -216,6 +232,7 @@ def test_withdrawal_wins_over_a_publication_in_flight_and_over_unpublishing(setu
     ident = admin.get('/api/v1/admin/library/reports').json()['items'][0]['id'].removeprefix('report/')
     assert admin.post(f'/api/v1/admin/library/reports/{ident}/decision', json={'decision': 'withdraw'}).status_code == 200
     assert publish(app).status_code == 409  # le retrait vaut même après dépublication
+    assert [body for _, _, body in codex.withdrawals] == [{'withdrawn': True, 'scenario_id': None}]  # codex aussi
     # retrait survenu entre le contrôle et l'écriture : la publication en cours est annulée
     library = app.state.library
     library.record(users['celia'].id, 'universe/aube', '', 'public')
