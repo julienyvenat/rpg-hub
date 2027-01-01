@@ -34,8 +34,9 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
             if credentials is None:
                 raise AccountError('unauthorized',401)
             actor=identity.bearer(credentials.credentials,allow_presence=True)
-            if actor.get('purpose') is not None and (request.method!='PUT' or
-                    request.url.path!='/api/v1/sessions/'+actor['session_ref'].removeprefix('session/')+'/presence'):
+            own='/api/v1/sessions/'+actor['session_ref'].removeprefix('session/') if actor.get('purpose') is not None else ''
+            # Jeton de présence (rpg-table) : sa présence, et la clôture de SA séance par le MJ (YVE-544, voir Sessions.update).
+            if actor.get('purpose') is not None and (request.method,request.url.path) not in (('PUT',own+'/presence'),('PATCH',own)):
                 raise AccountError('forbidden',403)
             return actor
         else:

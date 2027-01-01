@@ -187,6 +187,10 @@ class Platform:
     def resume(self, user_id, session_id, request_id):
         self.switch(user_id, session_id, request_id, 'resume', 'running')
 
+    def end(self, user_id, session_id, request_id):
+        """Fin de la table quand la séance est close au hub (YVE-544) : ses écrans affichent « La partie est terminée »."""
+        self.switch(user_id, session_id, request_id, 'end', 'ended')
+
     def switch(self, user_id, session_id, request_id, command, target):
         """Pause ou reprise de la table (rpg-table `docs/session-lifecycle.md`) : commande versionnée, rejouée une fois si la
         table a bougé entre la lecture et l'envoi ; déjà dans l'état voulu, rien n'est envoyé."""

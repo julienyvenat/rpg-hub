@@ -98,6 +98,10 @@ class FakePlatform:
         self.calls.append(('resume', user, session_id))
         self.lifecycles[session_id] = 'running'
 
+    def end(self, user, session_id, rid):
+        self.calls.append(('end', user, session_id))
+        self.lifecycles[session_id] = 'ended'
+
     def create_pregen(self, user, campaign, archetype, rid, mode='rules'):
         self.calls.append(('pregen', user, archetype['name']))
         return 'characters:character/00000000-0000-4000-8000-00000000000' + str(len(self.calls) % 10)
@@ -610,3 +614,20 @@ def test_table_pause_is_versioned_idempotent_and_retried_once():
     calls.clear(); states[:] = [{'status': 'paused', 'version': 8}, 'conflict', {'status': 'paused', 'version': 9}, 'conflict']
     with pytest.raises(AccountError):
         platform.resume('user/mj', 'session/abc', 'rid')
+
+
+def test_closing_the_game_ends_its_table_for_every_screen(hub):
+    """YVE-544 : « Terminer la session » au hub termine aussi la table (au nom du MJ) : chaque écran reçoit la fin."""
+    app, platform = hub
+    platform.running = True
+    with TestClient(app, base_url=ORIGIN) as host:
+        player = TestClient(app, base_url=ORIGIN)
+        hh, ph = login(host, 'hote'), login(player, 'alice')
+        game, ident = ready_game(host, hh, player, ph)
+        assert host.post(f'/api/v1/games/{ident}/start', headers=hh).status_code == 200
+        with Session(app.state.accounts.engine) as db:
+            version = db.get(GameSession, game['session_id']).version
+        closed = host.patch(f'/api/v1/sessions/{ident}', headers=hh, json={'expected_version': version, 'state': 'closed'})
+        assert closed.status_code == 200 and closed.json()['state'] == 'closed'
+        assert ('end', host.get('/api/v1/auth/me').json()['user']['id'], game['session_id']) in platform.calls
+        assert platform.lifecycles[game['session_id']] == 'ended'

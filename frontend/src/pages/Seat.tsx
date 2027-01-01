@@ -1,3 +1,4 @@
+import {useEffect, useRef} from 'react';
 import {Link, useNavigate, useParams, useSearchParams} from 'react-router-dom';
 import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
@@ -14,6 +15,15 @@ const pregenLabel = (p: Pregen) => p.label || [refName(p.class_ref), refName(p.s
 export default function Seat() {
   const {id} = useParams(); const {mutate, user} = useAuth(); const navigate = useNavigate(); const base = '/games/'+id+'/seat';
   const {data, error, reload} = useResource<View>(base, 10000); const lang = useLang(); const t = prepareText(lang); const [params, setParams] = useSearchParams();
+  // YVE-544 : le joueur prêt qui attend ici part seul à la table quand l'hôte démarre ; arrivé sur une partie déjà
+  // lancée, il a le bouton. Le statut « Absent » (présence de plus de 90 s) ne le cache plus.
+  const table = data?.character_ref ? data.table_url : null;
+  const waited = useRef(false);
+  useEffect(() => {
+    if (!data) return;
+    if (!table) {waited.current = true; return;}
+    if (waited.current) {waited.current = false; window.location.assign(table);}
+  }, [data, table]);
   if (!data) return <Feedback error={error} loading={!error}/>;
   // PRS-10 : rpg-characters revient ici avec ?character=<ref> après une création guidée ou en une phrase.
   const created = data.characters.find(c => c.ref === params.get('character'));
@@ -26,6 +36,6 @@ export default function Seat() {
   <section className="panel"><ActionForm label={data.character_ref ? 'Mettre à jour' : 'Je suis prêt'} action={async f => {const [kind, value] = field(f, 'character').split(/:(.*)/s); const seated = await mutate<View>(base, {character_ref: kind === 'ref' ? value : null, pregen: kind === 'pregen' ? value : null, private_audio: f.get('audio') === 'on'}, 'PUT'); if (seated.portrait_step_url && /^https?:\/\//.test(seated.portrait_step_url)) { window.location.assign(seated.portrait_step_url); return; } if (created) setParams({}, {replace: true}); reload();}}>
   <fieldset key={current}><legend>Votre personnage</legend>{created && <p className="notice" role="status">{t('created', {name: created.name || created.ref})}</p>}{data.characters_unavailable && <p className="notice">Vos fiches sont momentanément indisponibles ; un prêt-à-jouer reste possible.</p>}{data.characters.map(c => <label className="checkbox" key={c.ref}><input type="radio" name="character" value={'ref:'+c.ref} defaultChecked={current === 'ref:'+c.ref} required/>{c.name || c.ref}{c.in_campaign && <small>déjà dans cette campagne</small>}{c.continuation && <small>continue dans cette campagne</small>}</label>)}{data.pregens.map(p => <label className="checkbox" key={p.id}><input type="radio" name="character" value={'pregen:'+p.id} defaultChecked={current === 'pregen:'+p.id} required/><span>Prêt-à-jouer : {p.name}, {pregenLabel(p)}{p.summary && <small>{p.summary}</small>}</span></label>)}<p><a className="touch-link" href={withLang(data.create_url)} rel="noreferrer">{t('guided')} →</a></p></fieldset>
   <fieldset><legend>Audio</legend><label className="checkbox"><input type="checkbox" name="audio" defaultChecked={data.private_audio} key={String(data.private_audio)}/>Recevoir l'audio privé sur mon téléphone</label></fieldset></ActionForm>
-  {data.status === 'ready' && (data.table_url ? <p><a className="button" href={data.table_url} rel="noreferrer">Ouvrir la table de jeu →</a></p> : <p role="status">Vous êtes prêt. La table s'ouvrira quand l'hôte démarrera la partie.</p>)}</section>
+  {data.character_ref && (table ? <p><a className="button" href={table} rel="noreferrer">Ouvrir la table de jeu →</a></p> : <p role="status">Vous êtes prêt. La table s'ouvrira quand l'hôte démarrera la partie.</p>)}</section>
   <ObserversPanel base={'/games/'+id} host={false}/></>;
 }
