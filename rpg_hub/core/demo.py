@@ -28,7 +28,7 @@ from .sessions import GameSession
 DEMO_HOST = '@demo'
 
 
-class DemoUniverse(SQLModel, table=True):
+class DemoUniverse(SQLModel, table=True):  # type: ignore[call-arg]
     """Univers de démo `demo-<empreinte>` dont toutes les entités sont créées dans le codex : `start` ne le resème plus."""
     slug: str = Field(primary_key=True)
     completed_at: datetime = Field(default_factory=now)
