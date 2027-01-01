@@ -25,6 +25,8 @@ class Settings:
     # Parcours de l'hôte (PRS-2) : univers et scénario de démo du codex (lot 0). Sans eux, l'option « démo » reste masquée.
     demo_universe_ref: str|None = None
     demo_scenario_ref: str|None = None
+    # Démo en deux clics : prépare l'univers de démo dans le codex au démarrage, en arrière-plan (HUB_DEMO_PREPARE, vrai en production).
+    demo_prepare: bool = False
 
     def __post_init__(self):
         for item in self.trusted_proxies:
@@ -58,7 +60,8 @@ class Settings:
         mode=os.environ.get("HUB_DEVELOPMENT","false")
         registration=os.environ.get("HUB_REGISTRATION_ENABLED","false")
         invitations=os.environ.get("HUB_INVITATIONS_ENABLED","true")
-        if mode not in ("true","false") or registration not in ("true","false") or invitations not in ("true","false"):
+        prepare=os.environ.get("HUB_DEMO_PREPARE","true")
+        if mode not in ("true","false") or registration not in ("true","false") or invitations not in ("true","false") or prepare not in ("true","false"):
             raise ValueError("Invalid hub boolean configuration")
         data=Path(os.environ.get("HUB_DATA_DIR","./var/hub"))
         gateway=os.environ.get("HUB_GM_AGENTS_ORIGIN","https://gm-agents.jdr.yvenat.eu").rstrip("/")+"/claude/mcp"
@@ -69,7 +72,8 @@ class Settings:
                    os.environ.get("HUB_CLAUDE_RESOURCE",gateway),hosts,
                    provider_key_file=os.environ.get("HUB_PROVIDER_KEY_FILE") or None,
                    demo_universe_ref=os.environ.get("HUB_DEMO_UNIVERSE_REF") or None,
-                   demo_scenario_ref=os.environ.get("HUB_DEMO_SCENARIO_REF") or None)
+                   demo_scenario_ref=os.environ.get("HUB_DEMO_SCENARIO_REF") or None,
+                   demo_prepare=prepare=="true")
 
     def uvicorn_proxy_options(self):
         """Uvicorn keyword options: forwarded headers honoured only from trusted proxies."""

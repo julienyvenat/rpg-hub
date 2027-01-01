@@ -238,7 +238,7 @@ class Platform:
         """Univers de démo du MJ de la démo et ses fiches, depuis le paquet du codex (idempotent, comme `preprod seed`)."""
         universe = 'universe/' + slug
         if self.call('codex', 'GET', '/api/v1/universes/' + slug, user_id, request_id, accept=(404,)) is None:
-            self.call('codex', 'POST', '/api/v1/universes', user_id, request_id, body={
+            self.call('codex', 'POST', '/api/v1/universes', user_id, request_id, accept=(409,), body={
                 'id': universe, 'owner_sub': user_id, 'edition_id': package['universe']['edition_id'],
                 'name': package['universe']['name'], 'description': package['universe']['description']})
         for entity in package['entities']:

@@ -27,7 +27,7 @@ def register_games(app, accounts, settings, Input, platform=None):
                   app.state.providers)
     app.state.games, app.state.platform = games, platform
     app.state.sessions.before_start = games.single_active
-    demo = Demo(accounts, games, platform)
+    demo = app.state.demo = Demo(accounts, games, platform)
 
     class Substitute(Input):
         user_id: str | None = Field(pattern=r'^user/[0-9a-f-]{36}$')

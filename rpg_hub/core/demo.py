@@ -7,13 +7,18 @@ séance avec le MJ IA. Le débutant n'est que joueur : aucune donnée de ses vra
 Le contexte de séance dit `demo: true` pour ces seules parties (campagne du MJ de la démo) : c'est ce qui autorise
 gm-agents à les jouer avec le faux fournisseur, sans clé, même en production (exception à FIP-4).
 """
+from datetime import datetime
 import hashlib
 import json
+import logging
 import secrets
+import threading
+from uuid import uuid4
 
-from sqlmodel import Session, select
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Field, Session, SQLModel, select
 
-from .accounts import AccountError, User
+from .accounts import AccountError, User, now
 from .campaigns import Campaign, Membership
 from .games import GameLobby, LobbySeat
 from .sessions import GameSession
@@ -21,6 +26,18 @@ from .sessions import GameSession
 # Compte système hôte de chaque partie de démo : MJ de la campagne, comme la table l'exige de l'hôte d'une partie MJ IA.
 # « @ » est refusé à l'inscription (normalize_username) et son mot de passe aléatoire n'est gardé nulle part.
 DEMO_HOST = '@demo'
+
+
+class DemoUniverse(SQLModel, table=True):
+    """Univers de démo `demo-<empreinte>` dont toutes les entités sont créées dans le codex : `start` ne le resème plus."""
+    slug: str = Field(primary_key=True)
+    completed_at: datetime = Field(default_factory=now)
+
+
+def universe_slug(package):
+    """Un univers par version du contenu : semé une fois, jamais modifié sous une démo en cours."""
+    content = json.dumps([package['universe'], package['entities']], sort_keys=True).encode()
+    return 'demo-' + hashlib.sha256(content).hexdigest()[:12]
 
 
 def text(value, lang):
@@ -37,6 +54,55 @@ def scenario_name(package, lang):
 class Demo:
     def __init__(self, accounts, games, platform):
         self.accounts, self.games, self.platform = accounts, games, platform
+        self.retry_seconds = 5.0  # entre deux essais de la préparation du démarrage, tant que le codex ne répond pas
+        self.preparing, self.stopped = threading.Lock(), threading.Event()
+
+    def complete(self, slug):
+        with Session(self.accounts.engine) as db:
+            return db.get(DemoUniverse, slug) is not None
+
+    def prepare(self, request_id):
+        """Sème l'univers de démo du paquet courant du codex, sauf s'il est déjà noté complet (lève si le codex échoue)."""
+        host = self.host()
+        package = self.platform.demo_package(host, request_id)
+        slug = universe_slug(package)
+        if not self.complete(slug):
+            self.seed(host, slug, package, request_id)
+        return slug
+
+    def seed(self, host, slug, package, request_id):
+        """Semis idempotent, puis note l'univers complet : une préparation interrompue n'est jamais notée."""
+        self.platform.seed_demo(host, slug, package, request_id)
+        with Session(self.accounts.engine) as db:
+            db.add(DemoUniverse(slug=slug))
+            try:
+                db.commit()
+            except IntegrityError:  # l'autre préparation, simultanée, l'a noté avant nous
+                db.rollback()
+
+    def prepare_later(self, retry=False):
+        """Préparation en arrière-plan, une seule à la fois ; `retry` : réessaie à intervalle tant qu'elle échoue."""
+        if self.stopped.is_set() or not self.preparing.acquire(blocking=False):
+            return
+        threading.Thread(target=self.prepare_until_done, args=(retry,), daemon=True, name='demo-prepare').start()
+
+    def prepare_until_done(self, retry):
+        try:
+            while not self.stopped.is_set():
+                try:
+                    self.prepare(str(uuid4()))
+                    return
+                except Exception as error:
+                    logging.getLogger('rpg.hub').warning('demo universe not prepared: %s',
+                                                         getattr(error, 'code', type(error).__name__))
+                if not retry:
+                    return
+                self.stopped.wait(self.retry_seconds)
+        finally:
+            self.preparing.release()
+
+    def stop(self):
+        self.stopped.set()
 
     def host(self):
         """Identifiant du MJ de la démo, créé au premier usage."""
@@ -52,6 +118,8 @@ class Demo:
     def page(self, actor, lang, request_id):
         """Premier clic : le scénario et les personnages prêts du paquet de démo du codex."""
         package = self.platform.demo_package(actor['sub'], request_id)
+        if not self.complete(universe_slug(package)):
+            self.prepare_later()  # sans faire attendre la page : le clic la trouvera prête, ou la terminera lui-même
         return {'scenario': {'id': 'codex:' + package['scenario'], 'name': scenario_name(package, lang)},
                 'characters': [{'id': c['id'], 'name': c['name'], 'label': text(c.get('label'), lang),
                                 'pitch': text(c.get('pitch'), lang)} for c in package['characters']]}
@@ -67,10 +135,9 @@ class Demo:
         host = {'sub': self.host(), 'token_use': 'user', 'scope': []}
         session_id = self.current(actor, host['sub'])
         if session_id is None:
-            # Un univers par version du contenu : semé une fois, jamais modifié sous une démo en cours.
-            content = json.dumps([package['universe'], package['entities']], sort_keys=True).encode()
-            slug = 'demo-' + hashlib.sha256(content).hexdigest()[:12]
-            self.platform.seed_demo(host['sub'], slug, package, request_id)
+            slug = universe_slug(package)
+            if not self.complete(slug):  # préparé à l'avance : le clic n'écrit rien dans le codex
+                self.seed(host['sub'], slug, package, request_id)
             names = {code: prefix + scenario_name(package, code) for code, prefix in (('fr', 'Démo · '), ('en', 'Demo · '))}
             session_id = self.games.create(host, universe_ref='codex:universe/' + slug,
                                            edition_id=package['universe']['edition_id'],
