@@ -54,7 +54,7 @@ def scenario_name(package, lang):
 class Demo:
     def __init__(self, accounts, games, platform):
         self.accounts, self.games, self.platform = accounts, games, platform
-        self.retry_seconds = 5.0  # entre deux essais de la préparation du démarrage, tant que le codex ne répond pas
+        self.retry_seconds = 5.0  # entre deux essais de la préparation du démarrage, tant que le codex ne répond pas (il ne réessaie pas s'il refuse)
         self.preparing, self.stopped = threading.Lock(), threading.Event()
 
     def complete(self, slug):
@@ -66,9 +66,18 @@ class Demo:
         host = self.host()
         package = self.platform.demo_package(host, request_id)
         slug = universe_slug(package)
+        if self.complete(slug) and not self.platform.universe_present(host, slug, request_id):
+            self.forget(slug)  # codex restauré sans son volume, base du hub gardée : la note ne dit plus vrai
         if not self.complete(slug):
             self.seed(host, slug, package, request_id)
         return slug
+
+    def forget(self, slug):
+        with Session(self.accounts.engine) as db:
+            note = db.get(DemoUniverse, slug)
+            if note is not None:
+                db.delete(note)
+                db.commit()
 
     def seed(self, host, slug, package, request_id):
         """Semis idempotent, puis note l'univers complet : une préparation interrompue n'est jamais notée."""
@@ -87,14 +96,19 @@ class Demo:
         threading.Thread(target=self.prepare_until_done, args=(retry,), daemon=True, name='demo-prepare').start()
 
     def prepare_until_done(self, retry):
+        state = None
         try:
             while not self.stopped.is_set():
                 try:
                     self.prepare(str(uuid4()))
                     return
                 except Exception as error:
-                    logging.getLogger('rpg.hub').warning('demo universe not prepared: %s',
-                                                         getattr(error, 'code', type(error).__name__))
+                    code = getattr(error, 'code', type(error).__name__)
+                    if code != state:  # un seul avertissement par changement d'état, pas un par essai
+                        logging.getLogger('rpg.hub').warning('demo universe not prepared: %s', code)
+                    state = code
+                    if code == 'dependency_refused':
+                        return  # le codex refuse : réessayer ne changera rien, la prochaine page de démo relancera
                 if not retry:
                     return
                 self.stopped.wait(self.retry_seconds)

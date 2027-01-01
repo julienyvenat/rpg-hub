@@ -53,6 +53,7 @@ class FakePlatform:
         self.calls, self.universes, self.sheets, self.table = [], {}, {}, {}
         self.codex = {}  # slug -> ids des entités du codex simulé ; `posts` : chaque écriture reçue (univers ou entité)
         self.posts, self.fail_post, self.down, self.gate, self.stale_get = [], None, False, None, False
+        self.refused, self.gets = False, []  # codex qui refuse les écritures (403/404) ; chaque lecture reçue
         self.origins = {'table': 'https://table.test', 'characters': 'https://characters.test'}
 
     def demo_package(self, user, rid):
@@ -71,7 +72,10 @@ class FakePlatform:
         if self.down:
             raise AccountError('dependency_unavailable', 503)
         if method == 'GET':
+            self.gets.append(path)
             return {} if path.rsplit('/', 1)[-1] in self.codex and not self.stale_get else None
+        if self.refused:
+            raise AccountError('dependency_refused', 409)
         if self.gate is not None:
             self.gate.wait(10)
         self.posts.append((method, path))
@@ -91,6 +95,9 @@ class FakePlatform:
                 return None
             raise AccountError('dependency_refused', 409)
         return {}
+
+    def universe_present(self, user, slug, rid):
+        return Platform.universe_present(self, user, slug, rid)
 
     def create_demo_pregen(self, user, campaign, character, rid):
         ident = f'character/00000000-0000-4000-8000-{len(self.sheets):012d}'
@@ -342,3 +349,62 @@ def test_two_simultaneous_preparations_do_not_break_each_other(hub):
     platform.stale_get = True  # l'autre préparation a lu « univers absent » avant que la première l'ait créé
     app.state.demo.prepare('00000000-0000-4000-8000-000000000004')
     assert len(noted(app)) == 1
+
+
+def test_universe_created_by_the_other_preparation_is_accepted_by_the_codex_409(hub):
+    """YVE-551, critère 1 : la seconde préparation lit encore 404, le POST d'univers rend 409 : accepté, pas une erreur."""
+    app, platform = hub
+    host = app.state.demo.host()
+    platform.seed_demo(host, 'demo-x', PACKAGE, 'r1')
+    platform.stale_get = True
+    platform.seed_demo(host, 'demo-x', PACKAGE, 'r2')
+    assert platform.codex['demo-x'] == {e['id'] for e in PACKAGE['entities']}
+
+
+def test_note_of_a_universe_missing_from_the_codex_is_erased_and_the_seeding_redone(hub):
+    """YVE-551, critère 2 : codex restauré sans son volume, base du hub gardée."""
+    app, platform = hub
+    app.state.demo.prepare('00000000-0000-4000-8000-000000000005')
+    (slug,) = noted(app)
+    platform.codex.clear()
+    platform.posts.clear()
+    app.state.demo.prepare('00000000-0000-4000-8000-000000000006')
+    assert noted(app) == [slug] and platform.codex[slug] == {e['id'] for e in PACKAGE['entities']}
+    assert len(platform.posts) == 1 + len(PACKAGE['entities'])
+    platform.gets.clear()
+    with TestClient(app, base_url=ORIGIN) as client:  # le clic ne vérifie rien de plus
+        assert client.post('/api/v1/demo', headers=login(client, 'alice'), json={'character': 'clerc-elfe'}).status_code == 201
+    assert platform.gets == []
+
+
+def test_refused_preparation_stops_and_warns_once_until_the_next_demo_page(tmp_path, caplog):
+    """YVE-551, critère 3 : le codex refuse (403/404) : pas de réessai toutes les 5 s, un seul avertissement."""
+    app, platform = next(build(tmp_path))
+    platform.refused = True
+    demo = app.state.demo
+    demo.retry_seconds = 0.01
+    caplog.set_level('WARNING', logger='rpg.hub')
+    demo.prepare_later(retry=True)
+    wait_for(lambda: not demo.preparing.locked())
+    time.sleep(0.2)
+    packages = lambda: [c[0] for c in platform.calls].count('package')
+    assert packages() == 1 and len([r for r in caplog.records if 'not prepared' in r.message]) == 1
+    with TestClient(app, base_url=ORIGIN) as client:  # la page de démo relance une tentative
+        login(client, 'alice')
+        client.get('/api/v1/demo', params={'lang': 'fr'})
+        wait_for(lambda: packages() == 3 and not demo.preparing.locked())  # page + nouvel essai
+    app.state.accounts.close()
+
+
+def test_unavailable_codex_is_retried_but_warned_once_per_change_of_state(tmp_path, caplog):
+    app, platform = next(build(tmp_path))
+    platform.down = True
+    demo = app.state.demo
+    demo.retry_seconds = 0.01
+    caplog.set_level('WARNING', logger='rpg.hub')
+    demo.prepare_later(retry=True)
+    wait_for(lambda: [c[0] for c in platform.calls].count('package') >= 5)
+    demo.stop()
+    wait_for(lambda: not demo.preparing.locked())
+    assert len([r for r in caplog.records if 'not prepared' in r.message]) == 1
+    app.state.accounts.close()
