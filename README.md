@@ -60,6 +60,8 @@ Les autres comptes : `rpg-hub create-user` (idem). Voir `docs/accounts.md` pour
 rpg-media ; voir `docs/ai-providers.md`.
 `HUB_DEMO_UNIVERSE_REF` et `HUB_DEMO_SCENARIO_REF` : univers et scénario de démo du codex ; sans eux, l'assistant de l'hôte
 masque l'option « démo » (`docs/onboarding.md`).
+`HUB_DEMO_PREPARE` (`true` par défaut, `false` pour couper) : prépare l'univers de démo dans le codex au démarrage du hub,
+en arrière-plan (`docs/campaigns.md`).
 `HUB_SANTE_URL` et `HUB_SANTE_API_TOKEN` : collecteur de la page santé (voyant des membres, page admin `/admin/sante`) ;
 sans eux, le voyant affiche « état inconnu » (`docs/health.md`).
 L'admin saisit le mot de passe au terminal privé. `identity-rotate` crée la

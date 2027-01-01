@@ -78,10 +78,13 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
     async def lifespan(app):
         if not settings.development and not settings.trusted_proxies:
             logging.getLogger("rpg.hub").warning("HUB_TRUSTED_PROXIES is empty: without trusted proxies, per-IP limits are global behind a reverse proxy")
+        if settings.demo_prepare:
+            app.state.demo.prepare_later(retry=True)  # jamais bloquant : le hub démarre même codex arrêté
         try:
             async with app.state.mcp_app.router.lifespan_context(app.state.mcp_app):
                 yield
         finally:
+            app.state.demo.stop()
             accounts.close()
     app=FastAPI(title="RPG Hub",version="0.1.0",docs_url="/api/docs",openapi_url="/api/openapi.json",lifespan=lifespan)
     app.state.accounts=accounts

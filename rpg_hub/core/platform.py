@@ -233,11 +233,15 @@ class Platform:
     def demo_package(self, user_id, request_id):
         return self.call('codex', 'GET', '/api/v1/demo', user_id, request_id)
 
+    def universe_present(self, user_id, slug, request_id):
+        """L'univers existe-t-il encore au codex ? (404 : restauré sans son volume, par exemple.)"""
+        return self.call('codex', 'GET', '/api/v1/universes/' + slug, user_id, request_id, accept=(404,)) is not None
+
     def seed_demo(self, user_id, slug, package, request_id):
         """Univers de démo du MJ de la démo et ses fiches, depuis le paquet du codex (idempotent, comme `preprod seed`)."""
         universe = 'universe/' + slug
-        if self.call('codex', 'GET', '/api/v1/universes/' + slug, user_id, request_id, accept=(404,)) is None:
-            self.call('codex', 'POST', '/api/v1/universes', user_id, request_id, body={
+        if not self.universe_present(user_id, slug, request_id):
+            self.call('codex', 'POST', '/api/v1/universes', user_id, request_id, accept=(409,), body={
                 'id': universe, 'owner_sub': user_id, 'edition_id': package['universe']['edition_id'],
                 'name': package['universe']['name'], 'description': package['universe']['description']})
         for entity in package['entities']:

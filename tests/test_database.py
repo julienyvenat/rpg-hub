@@ -9,7 +9,7 @@ from rpg_hub.config import Settings
 from rpg_hub.core.accounts import User, database_engine
 from rpg_hub.migrations import TABLES, hub_metadata, upgrade_database
 
-HEAD = '0022'
+HEAD = '0023'
 CLAUDE_TABLES = {'claudepreference', 'claudeclient', 'claudegrant', 'claudetoken', 'claudecode', 'claudeplayerhelp'}
 UNIVERSE_TABLES = {'universecocreator', 'universeinvitation', 'universesharelink', 'universepublication', 'universereview', 'universereport'}
 PROVIDER_TABLES = {'providercredential', 'providerconsent', 'campaignaiconfig', 'providerlimit', 'provideruse',
@@ -17,6 +17,7 @@ PROVIDER_TABLES = {'providercredential', 'providerconsent', 'campaignaiconfig', 
 ONBOARDING_TABLES = {'hostonboarding'}
 HEALTH_TABLES = {'healthnotice', 'playerreport', 'reportcapture', 'reportcounter'}
 SOUVENIR_TABLES = {'campaignsouvenir', 'souvenirnotice'}
+DEMO_TABLES = {'demouniverse'}
 
 
 def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(tmp_path):
@@ -43,9 +44,10 @@ def test_versioned_sqlite_migrations_are_idempotent_and_include_only_hub_tables(
         # 0020 (partage d'univers, lot 0) : liens de partage des univers et des scénarios.
         # 0021 (partage d'univers, lot 2) : rôle des invités d'un univers (co-créateur ou contributeur).
         # 0022 (partage d'univers, lot 4) : publications, avis et signalements de la bibliothèque publique.
+        # 0023 (démo préparée à l'avance, YVE-549) : univers de démo complets dans le codex.
         assert set(inspect(engine).get_table_names()) == (TABLES | {'alembic_version', 'gamelobby', 'lobbyseat', 'memoryentry'}
                                                           | CLAUDE_TABLES | UNIVERSE_TABLES | PROVIDER_TABLES
-                                                          | ONBOARDING_TABLES | HEALTH_TABLES | SOUVENIR_TABLES | {'playerlimits', 'observer'})
+                                                          | ONBOARDING_TABLES | HEALTH_TABLES | SOUVENIR_TABLES | {'playerlimits', 'observer'} | DEMO_TABLES)
         with engine.connect() as db:
             assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == HEAD
         assert {'universe_version', 'progression_mode', 'absents_included', 'hit_points_mode', 'ended_at'} <= {
