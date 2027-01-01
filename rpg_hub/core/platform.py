@@ -252,7 +252,7 @@ class Platform:
             'edition_id': campaign.edition_id, 'expected_version': 0, 'operation_id': str(uuid4()),
             'build': character['build']})
         self.call('characters', 'POST', '/api/v1/characters/' + created['id'].split('/')[-1] + '/state', user_id,
-                  request_id, body={'kind': 'initialize', 'expected_version': created['version'],
+                  request_id, body={'kind': 'initialize', 'expected_version': created['version'], 'wear_armor': True,
                                     'operation_id': str(uuid4())})
         return 'characters:' + created['id']
 
@@ -323,5 +323,6 @@ class Platform:
             'class_ref': 'class/' + build['cls'], 'species_ref': 'species/' + build['species'],
             'background_ref': 'background/' + build['background']}})
         self.call('characters', 'POST', '/api/v1/characters/' + created['id'].split('/')[-1] + '/state', user_id, request_id,
-                  body={'kind': 'initialize', 'expected_version': created['version'], 'operation_id': str(uuid4())})
+                  body={'kind': 'initialize', 'expected_version': created['version'], 'wear_armor': True,
+                        'operation_id': str(uuid4())})
         return 'characters:' + created['id']

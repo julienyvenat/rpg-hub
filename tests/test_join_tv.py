@@ -149,12 +149,14 @@ def test_scenario_pregen_is_created_in_the_players_name_and_stays_theirs(hub):
     [sheet] = fake.sheets.values()
     assert sheet['owner_sub'] == alice and sheet['name'] == 'Ysolde' and sheet['campaign_ref'] == game['campaign_id']
     assert sheet['description'] == 'Garde du phare, ne recule jamais.'
-    assert sheet['data']['choices']['class_ref'] == 'class/fighter' and sheet['data']['choices']['species_ref'] == 'species/dwarf'
+    assert sheet['data']['creation']['class_ref'] == 'class/fighter' and sheet['data']['creation']['species_ref'] == 'species/dwarf'
     assert seated.json()['character_ref'] == 'characters:' + sheet['id'] and seated.json()['status'] == 'ready'
     base = '/api/v1/characters/' + sheet['id'].split('/')[1]
     # Le portrait n'est pas lancé en aveugle : le joueur passe par l'étape portrait de rpg-characters (R-3), consigne
     # préremplie, qui associe l'image à sa fiche puis le ramène sur ce siège.
-    assert [x[2] for x in fake.calls if x[0] == 'characters' and x[1] == 'POST'] == ['/api/v1/characters', base + '/state']
+    # YVE-537 : le même calcul que la démo (rpg-characters, équipement de départ), armure de départ portée.
+    assert [x[2] for x in fake.calls if x[0] == 'characters' and x[1] == 'POST'] == ['/api/v1/characters/pregen', base + '/state']
+    assert fake.initialized[sheet['id']]['wear_armor'] is True
     step = urlsplit(seated.json()['portrait_step_url'])
     assert step.path == '/characters/' + sheet['id'].split('/')[1] + '/portrait-step'
     assert parse_qs(step.query) == {'lang': ['fr'], 'prompt': ['Naine en armure, lanterne à la main'],
@@ -237,7 +239,7 @@ def test_no_scenario_falls_back_to_fixed_archetypes(hub):
                                                                                                   'magicien-humain']
     assert c['alice'].put(f'/api/v1/games/{ident}/seat', json={'pregen': 'magicien-humain'}).status_code == 200
     [sheet] = fake.sheets.values()
-    assert sheet['name'] == 'Elarion' and sheet['data']['choices']['class_ref'] == 'class/wizard'
+    assert sheet['name'] == 'Elarion' and sheet['data']['creation']['class_ref'] == 'class/wizard'
     assert not any(x[2].endswith('/portrait-jobs') for x in fake.calls)
 
 

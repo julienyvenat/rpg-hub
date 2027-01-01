@@ -54,7 +54,7 @@ class FakeServices:
     def __init__(self, issuer, origin):
         self.issuer, self.origin = issuer, origin
         self.calls, self.sheets, self.pairings, self.failures, self.bound = [], {}, {}, {}, {}
-        self.history, self.scenario_langs = {}, []  # fiche -> campagnes quittées (rpg-characters : une seule histoire de campagne par fiche)
+        self.history, self.scenario_langs, self.initialized = {}, [], {}  # fiche -> campagnes quittées (rpg-characters : une seule histoire de campagne par fiche)
         self.universes = {'demo': {'id': 'universe/demo', 'name': {'text': 'Monde de démonstration'},
                                    'edition_id': RULES_EDITION},
                           'songe': {'id': 'universe/songe', 'name': {'text': 'Le Songe'}, 'edition_id': TEXT_EDITION},
@@ -121,15 +121,18 @@ class FakeServices:
         if parts == ['characters'] and request.method == 'GET':
             items = [s for s in self.sheets.values() if s['owner_sub'] == owner]
             return httpx.Response(200, json={'items': items, 'total': len(items)})
-        if parts == ['characters', 'pregen'] and request.method == 'POST':  # rpg-characters choisit depuis le module
-            if body['edition_id'] != MODULE_EDITION or set(body['build']) - {'class_ref', 'ancestry_ref', 'background_ref',
-                                                                               'heritage_ref'}:
+        if parts == ['characters', 'pregen'] and request.method == 'POST':  # rpg-characters choisit depuis le profil
+            profile = {'module_choices': {'class_ref', 'ancestry_ref', 'background_ref', 'heritage_ref'},
+                       'creation': {'class_ref', 'species_ref', 'background_ref'}}
+            kind = 'module_choices' if body['edition_id'] == MODULE_EDITION else 'creation'
+            if body['edition_id'] not in (MODULE_EDITION, RULES_EDITION) or set(body['build']) - profile[kind] \
+                    or body.get('campaign_ref') not in claims['campaigns']:
                 return httpx.Response(422)
             ident = 'character/' + str(uuid4())
             self.sheets[ident.split('/')[1]] = {
                 'id': ident, 'name': body['name'], 'description': body.get('description'), 'owner_sub': owner,
                 'version': 1, 'edition_id': body['edition_id'], 'universe_ref': body['universe_ref'],
-                'campaign_ref': body['campaign_ref'], 'sheet_mode': 'rules', 'data': {'module_choices': body['build']}}
+                'campaign_ref': body['campaign_ref'], 'sheet_mode': 'rules', 'data': {kind: body['build']}}
             return httpx.Response(201, json=self.sheets[ident.split('/')[1]])
         if parts == ['characters'] and request.method == 'POST':
             text = body['edition_id'] != RULES_EDITION
@@ -170,6 +173,7 @@ class FakeServices:
                                                  'portrait_asset': None}
             return httpx.Response(201, json=self.sheets[ident.split('/')[1]])
         if parts[2] == 'state':
+            self.initialized[sheet['id']] = body
             return httpx.Response(409 if sheet['sheet_mode'] == 'text' else 200, json={})
         if parts[2] == 'portrait-jobs':
             return httpx.Response(503 if self.portrait_fails else 202, json={'id': 'job/' + str(uuid4())})
