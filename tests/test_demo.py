@@ -5,6 +5,8 @@ système « MJ de la démo », assoit le débutant comme joueur et lance la séa
 `demo: true`, ce qui autorise gm-agents à la jouer avec le faux fournisseur, sans clé.
 """
 from datetime import datetime, timedelta, timezone
+import threading
+import time
 
 from fastapi.testclient import TestClient
 import pytest
@@ -14,7 +16,8 @@ from rpg_hub.api.app import create_app
 from rpg_hub.config import Settings
 from rpg_hub.core.accounts import AccountError, User
 from rpg_hub.core.campaigns import Campaign, Membership
-from rpg_hub.core.demo import DEMO_HOST
+from rpg_hub.core.demo import DEMO_HOST, DemoUniverse
+from rpg_hub.core.platform import Platform
 from rpg_hub.core.sessions import GameSession, SessionParticipant
 
 ORIGIN = 'https://hub.test'
@@ -25,7 +28,9 @@ PACKAGE = {
                  'name': {'fr': 'La Côte des Brumes', 'en': 'The Mist Coast'}, 'description': {'fr': 'Baie.', 'en': 'Bay.'}},
     'scenario': 'scenario/phare-des-brumes',
     'entities': [{'id': 'scenario/phare-des-brumes', 'type': 'scenario',
-                  'name': {'fr': 'Le Phare des Brumes', 'en': 'The Mist Lighthouse'}}],
+                  'name': {'fr': 'Le Phare des Brumes', 'en': 'The Mist Lighthouse'}}]
+                + [{'id': f'npc/figurant-{n}', 'type': 'npc', 'name': {'fr': f'Figurant {n}', 'en': f'Extra {n}'}}
+                   for n in range(14)],
     'passages': [],
     'characters': [
         {'id': 'guerriere-naine', 'name': 'Brunhild', 'label': {'fr': 'Guerrière naine', 'en': 'Dwarf fighter'},
@@ -46,15 +51,46 @@ class FakePlatform:
 
     def __init__(self):
         self.calls, self.universes, self.sheets, self.table = [], {}, {}, {}
+        self.codex = {}  # slug -> ids des entités du codex simulé ; `posts` : chaque écriture reçue (univers ou entité)
+        self.posts, self.fail_post, self.down, self.gate, self.stale_get = [], None, False, None, False
         self.origins = {'table': 'https://table.test', 'characters': 'https://characters.test'}
 
     def demo_package(self, user, rid):
         self.calls.append(('package', user))
+        if self.down:
+            raise AccountError('dependency_unavailable', 503)
         return PACKAGE
 
     def seed_demo(self, user, slug, package, rid):
         self.calls.append(('seed', user, slug))
-        self.universes.setdefault(slug, user)
+        Platform.seed_demo(self, user, slug, package, rid)  # le vrai semis, contre le codex simulé de `call`
+
+    def call(self, service, method, path, user, rid, *, body=None, accept=(), **options):
+        """Transport simulé du codex : compte les écritures, refuse en 409 ce qui existe déjà."""
+        assert service == 'codex'
+        if self.down:
+            raise AccountError('dependency_unavailable', 503)
+        if method == 'GET':
+            return {} if path.rsplit('/', 1)[-1] in self.codex and not self.stale_get else None
+        if self.gate is not None:
+            self.gate.wait(10)
+        self.posts.append((method, path))
+        if self.fail_post is not None and len(self.posts) == self.fail_post:
+            raise AccountError('dependency_unavailable', 503)
+        if path == '/api/v1/universes':
+            slug = body['id'].removeprefix('universe/')
+            existing = slug in self.codex
+            self.codex.setdefault(slug, set())
+            self.universes.setdefault(slug, user)
+        else:
+            entities = self.codex[path.split('/')[4]]
+            existing = body['id'] in entities
+            entities.add(body['id'])
+        if existing:
+            if 409 in accept:
+                return None
+            raise AccountError('dependency_refused', 409)
+        return {}
 
     def create_demo_pregen(self, user, campaign, character, rid):
         ident = f'character/00000000-0000-4000-8000-{len(self.sheets):012d}'
@@ -92,8 +128,12 @@ class FakePlatform:
 
 @pytest.fixture
 def hub(tmp_path):
+    yield from build(tmp_path)
+
+
+def build(tmp_path, **settings):
     platform = FakePlatform()
-    app = create_app(Settings(tmp_path, 'sqlite:///' + str(tmp_path / 'hub.sqlite'), origin=ORIGIN),
+    app = create_app(Settings(tmp_path, 'sqlite:///' + str(tmp_path / 'hub.sqlite'), origin=ORIGIN, **settings),
                      dependencies=Dependencies(), platform=platform)
     accounts = app.state.accounts
     host = accounts.bootstrap('hote', PASSWORD)
@@ -205,3 +245,100 @@ def test_unknown_character_is_refused(hub):
         response = client.post('/api/v1/demo', headers=h, json={'character': 'barde-gnome'})
         assert response.status_code == 422 and 'invalid_character' in response.text, response.text
         assert not [c for c in platform.calls if c[0] in ('seed', 'pregen')]
+
+
+def wait_for(condition, seconds=10):
+    end = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < end, 'condition jamais remplie'
+        time.sleep(0.02)
+
+
+def noted(app):
+    with Session(app.state.accounts.engine) as db:
+        return [row.slug for row in db.exec(select(DemoUniverse))]
+
+
+def test_start_after_preparation_posts_nothing_to_the_codex(hub):
+    """YVE-549, critère 1 : l'univers est semé avant le clic, le clic n'écrit plus rien dans le codex."""
+    app, platform = hub
+    app.state.demo.prepare('00000000-0000-4000-8000-000000000001')
+    assert len(platform.posts) == 1 + len(PACKAGE['entities']) and len(noted(app)) == 1
+    before = list(platform.posts)
+    with TestClient(app, base_url=ORIGIN) as client:
+        for name in ('alice', 'bob'):
+            started = client.post('/api/v1/demo', headers=login(client, name), json={'character': 'guerriere-naine'})
+            assert started.status_code == 201, started.text
+    assert platform.posts == before
+    assert [c[0] for c in platform.calls].count('seed') == 1
+
+
+def test_click_without_preparation_seeds_once_and_notes_it(hub):
+    app, platform = hub
+    with TestClient(app, base_url=ORIGIN) as client:
+        assert client.post('/api/v1/demo', headers=login(client, 'alice'), json={'character': 'clerc-elfe'}).status_code == 201
+        assert len(platform.posts) == 1 + len(PACKAGE['entities']) and len(noted(app)) == 1
+        assert client.post('/api/v1/demo', headers=login(client, 'bob'), json={'character': 'clerc-elfe'}).status_code == 201
+    assert len(platform.posts) == 1 + len(PACKAGE['entities'])  # le second débutant ne sème rien
+
+
+def test_hub_prepares_the_demo_at_startup_and_retries_while_the_codex_is_down(tmp_path):
+    """YVE-549, critère 2 : le hub démarre codex arrêté, réessaie, puis sème sans aucune requête d'utilisateur."""
+    app, platform = next(build(tmp_path, demo_prepare=True))
+    platform.down = True
+    app.state.demo.retry_seconds = 0.01
+    with TestClient(app, base_url=ORIGIN) as client:
+        assert client.get('/api/v1/auth/me', params={'optional': 'true'}).status_code == 200  # démarré malgré tout
+        wait_for(lambda: [c[0] for c in platform.calls].count('package') >= 3)
+        assert noted(app) == [] and platform.posts == []
+        platform.down = False
+        wait_for(lambda: len(noted(app)) == 1)
+    assert len(platform.posts) == 1 + len(PACKAGE['entities'])
+    app.state.accounts.close()
+
+
+def test_hub_prepares_the_demo_at_startup_with_a_reachable_codex(tmp_path):
+    app, platform = next(build(tmp_path, demo_prepare=True))
+    with TestClient(app, base_url=ORIGIN):
+        wait_for(lambda: len(noted(app)) == 1)
+    assert [c[0] for c in platform.calls if c[0] in ('package', 'pregen')] == ['package']  # personne n'a cliqué
+    app.state.accounts.close()
+
+
+def test_interrupted_preparation_is_not_noted_and_the_next_click_finishes_it(hub):
+    """YVE-549, critère 3 : échec au 10e POST, rien n'est noté ; le clic suivant complète l'univers."""
+    app, platform = hub
+    platform.fail_post = 10
+    with pytest.raises(AccountError):
+        app.state.demo.prepare('00000000-0000-4000-8000-000000000002')
+    assert len(platform.posts) == 10 and noted(app) == []
+    with TestClient(app, base_url=ORIGIN) as client:
+        started = client.post('/api/v1/demo', headers=login(client, 'alice'), json={'character': 'guerriere-naine'})
+        assert started.status_code == 201, started.text
+    (slug,) = noted(app)
+    assert platform.codex[slug] == {e['id'] for e in PACKAGE['entities']}
+
+
+def test_demo_page_prepares_in_the_background_without_making_the_page_wait(hub):
+    app, platform = hub
+    platform.gate = threading.Event()
+    with TestClient(app, base_url=ORIGIN) as client:
+        login(client, 'alice')
+        begun = time.monotonic()
+        assert client.get('/api/v1/demo', params={'lang': 'fr'}).status_code == 200
+        assert time.monotonic() - begun < 5 and noted(app) == []  # la page n'a pas attendu le semis
+        platform.gate.set()
+        wait_for(lambda: len(noted(app)) == 1)
+        seeds = [c[0] for c in platform.calls].count('seed')
+        assert client.get('/api/v1/demo', params={'lang': 'fr'}).status_code == 200
+        time.sleep(0.2)
+        assert [c[0] for c in platform.calls].count('seed') == seeds  # univers complet : plus rien à préparer
+
+
+def test_two_simultaneous_preparations_do_not_break_each_other(hub):
+    """Démarrage et clic en même temps : le 409 de l'univers ou d'une entité déjà créés est accepté."""
+    app, platform = hub
+    app.state.demo.prepare('00000000-0000-4000-8000-000000000003')
+    platform.stale_get = True  # l'autre préparation a lu « univers absent » avant que la première l'ait créé
+    app.state.demo.prepare('00000000-0000-4000-8000-000000000004')
+    assert len(noted(app)) == 1

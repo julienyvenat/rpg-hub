@@ -127,6 +127,11 @@ les personnages prêts du paquet de démo du codex (`GET /api/v1/demo` du codex)
   joueur, si bien qu'aucune donnée de ses vraies campagnes n'entre dans la démo ;
 - l'univers `demo-<empreinte du contenu>` appartient à `@demo`, semé depuis le paquet (une fois par version du contenu,
   comme `preprod seed`) ; chaque partie a sa campagne et sa version d'univers ;
+- l'univers est **préparé à l'avance** (YVE-549) : au démarrage du hub (`HUB_DEMO_PREPARE`, vrai par défaut), en arrière-plan,
+  avec de nouveaux essais espacés de 5 s tant que le codex ne répond pas (le démarrage n'est jamais bloqué), et à l'affichage
+  de `GET /api/v1/demo` si ce n'est pas fait. Le hub note dans `demouniverse` (migration 0023) qu'un univers est complet,
+  une fois toutes ses entités créées : `POST /api/v1/demo` ne resème alors rien, sinon il sème (idempotent) puis note ;
+  deux préparations simultanées sont sans danger (409 accepté) ;
 - la fiche du joueur est créée par characters (`POST /api/v1/characters/pregen`, profil du paquet), puis la séance passe
   en cours et la table est préparée ;
 - une démo pas encore close où le joueur est assis est reprise au lieu d'en créer une autre.
