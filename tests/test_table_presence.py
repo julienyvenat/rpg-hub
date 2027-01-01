@@ -193,3 +193,67 @@ def test_presence_claim_contract_is_strict(world,overrides):
     actor=verify_token(grant(world),app.state.issuer.jwks(),issuer=ORIGIN,audience='rpg-hub')
     with pytest.raises((InvalidIdentity,ValueError)):
         validate_claims(actor|overrides)
+
+
+def test_gm_presence_grant_closes_its_own_running_session_and_nothing_else(world):
+    """YVE-544 : « Terminer la séance » sur la table du MJ ferme la séance au hub avec le jeton de présence du MJ ; ce
+    jeton ne sert à rien d'autre (ni un autre champ, ni une autre séance, ni un joueur)."""
+    app,actors,cookies,campaign,games=world
+    app.state.sessions.update(actors[0],games[0].id,2,state='running')
+    closed=[]
+    app.state.sessions.after_close=lambda actor,ident,rid:closed.append((actor['sub'],ident))
+    gm,player=grant(world),grant(world,1)
+    ident=games[0].id.split('/')[1]
+    with TestClient(app,base_url=ORIGIN) as client:
+        headers={'Authorization':'Bearer '+gm}
+        for body in ({'expected_version':3,'state':'closed','voice_enabled':True},{'expected_version':3,'names':{'en':'x'}},
+                     {'expected_version':3,'state':'running'}):
+            assert client.patch('/api/v1/sessions/'+ident,json=body,headers=headers).status_code==403
+        other=games[1].id.split('/')[1]
+        assert client.patch('/api/v1/sessions/'+other,json={'expected_version':2,'state':'closed'},headers=headers).status_code==403
+        assert client.patch('/api/v1/sessions/'+ident,json={'expected_version':3,'state':'closed'},
+                            headers={'Authorization':'Bearer '+player}).status_code==404
+        assert closed==[]
+        response=client.patch('/api/v1/sessions/'+ident,json={'expected_version':3,'state':'closed'},headers=headers)
+        assert response.status_code==200 and response.json()['state']=='closed'
+    assert closed==[(actors[0]['sub'],games[0].id)]
+
+
+def test_closing_survives_a_failing_table_end(world):
+    """La table injoignable ne bloque pas la clôture : ses écrans lisent l'état du hub (YVE-544)."""
+    app,actors,cookies,campaign,games=world
+    app.state.sessions.update(actors[0],games[0].id,2,state='running')
+    def fail(actor,ident,rid):raise AccountError('dependency_unavailable',503)
+    app.state.sessions.after_close=fail
+    assert app.state.sessions.update(actors[0],games[0].id,3,state='closed').state=='closed'
+
+
+def test_presence_consent_of_a_closed_game_is_a_page_not_json(world):
+    """YVE-544 : « Rejoindre » après la clôture montrait `{"error":{"code":"conflict",…"lobby_closed"}}` au joueur."""
+    app,actors,cookies,campaign,games=world
+    app.state.sessions.update(actors[0],games[0].id,2,state='running')
+    app.state.sessions.update(actors[0],games[0].id,3,state='closed')
+    fields={'client_id':'table-presence','redirect_uri':CALLBACK,'code_challenge':CHALLENGE,
+            'code_challenge_method':'S256','state':'s'*43,'session_ref':games[0].id}
+    with TestClient(app,base_url=ORIGIN) as client:
+        client.cookies.set(app.state.settings.cookie_name,cookies[1])
+        page=client.get('/oauth/authorize',params=fields,headers={'Accept':'text/html,application/xhtml+xml'},follow_redirects=False)
+        assert page.status_code==409 and page.headers['content-type'].startswith('text/html')
+        assert 'La partie est terminée' in page.text and '"error"' not in page.text
+        assert '/sessions/'+games[0].id.split('/')[1]+'/journal' in page.text and '/dashboard' in page.text
+        # Un client d'API garde l'enveloppe d'erreur commune.
+        api=client.get('/oauth/authorize',params=fields,follow_redirects=False)
+        assert api.status_code==409 and api.json()['error']['details'][0]['code']=='lobby_closed'
+
+
+def test_other_navigation_errors_are_pages_too(world):
+    """YVE-544 : lien incomplet (422) ouvert par une personne : une page, jamais le JSON ; l'API garde l'enveloppe."""
+    app,actors,cookies,campaign,games=world
+    fields={'client_id':'table-presence','redirect_uri':CALLBACK,'code_challenge_method':'S256','state':'<b>x</b>',
+            'session_ref':games[0].id}
+    with TestClient(app,base_url=ORIGIN) as client:
+        client.cookies.set(app.state.settings.cookie_name,cookies[1])
+        page=client.get('/oauth/authorize',params=fields,headers={'Accept':'text/html'},follow_redirects=False)
+        assert page.status_code==422 and page.headers['content-type'].startswith('text/html')
+        assert 'Cette page n’a pas pu s’ouvrir' in page.text and '"error"' not in page.text and '<b>x</b>' not in page.text
+        assert client.get('/oauth/authorize',params=fields).json()['error']['code']=='validation_error'

@@ -1,5 +1,6 @@
 """Versioned session lifecycle and current membership-filtered lobby presence."""
 from datetime import datetime, timedelta
+import logging
 from uuid import uuid4
 
 from sqlalchemy import Column, JSON, func
@@ -9,6 +10,8 @@ from .accounts import AccountError, BrowserSession, User, now, utc
 from .campaigns import Membership
 from .observability import bind
 from .references import character_reference
+
+LOGGER = logging.getLogger('rpg.hub')
 
 
 class GameSession(SQLModel, table=True):
@@ -40,6 +43,9 @@ class Sessions:
         # Une seule partie active par MJ humain (ART-10) : Games.single_active, branché par l'API des parties. Hors
         # transaction : il interroge la table.
         self.before_start = None
+        # Après la clôture (YVE-544) : la table de la séance est terminée au nom du MJ (Games.end_table). Hors transaction ;
+        # son échec ne rouvre rien, les écrans de la table lisent aussi l'état du hub.
+        self.after_close = None
 
     def member(self, db, actor, ident, gm=False):
         game = db.get(GameSession, ident)
@@ -81,6 +87,10 @@ class Sessions:
                request_id=None):
         if actor['token_use'] != 'user':
             raise AccountError('forbidden', 403)
+        # Le jeton de présence de la table ne fait que clore SA séance (« Terminer la séance » du MJ, YVE-544).
+        if actor.get('purpose') is not None and (state != 'closed' or actor.get('session_ref') != ident or names is not None
+                                                 or scheduled_at is not None or voice_enabled is not None):
+            raise AccountError('forbidden', 403)
         if state == 'running' and self.before_start is not None:
             with Session(self.accounts.engine) as db:  # transition invalide : son refus, sans appeler la table
                 game, _, _ = self.member(db, actor, ident, gm=True)
@@ -117,7 +127,12 @@ class Sessions:
             db.add(game)
             db.commit()
             db.refresh(game)
-            return game
+        if state == 'closed' and self.after_close is not None:
+            try:
+                self.after_close(actor, ident, request_id or str(uuid4()))
+            except AccountError as error:
+                LOGGER.warning('table end failed after closing %s: %s', ident, error.code)
+        return game
 
     def presence(self, actor, ident, character_ref):
         if character_ref is not None:

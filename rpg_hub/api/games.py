@@ -27,6 +27,7 @@ def register_games(app, accounts, settings, Input, platform=None):
                   app.state.providers)
     app.state.games, app.state.platform = games, platform
     app.state.sessions.before_start = games.single_active
+    app.state.sessions.after_close = lambda actor, ident, rid: platform.end(actor['sub'], ident, rid)
     demo = app.state.demo = Demo(accounts, games, platform)
 
     class Substitute(Input):

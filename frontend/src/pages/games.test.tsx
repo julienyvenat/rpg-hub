@@ -324,3 +324,32 @@ it('picks the campaign rules system among those of the universe (SR-7)', async (
   const body = JSON.parse(String(calls.find(c => c.path.endsWith('/games') && c.options?.method === 'POST')?.options?.body));
   expect(body).toMatchObject({universe_ref: 'codex:universe/pact', edition_id: 'sf2e-player-core'});
 });
+const waiting = {session_id: 'session/11111111-1111-1111-1111-111111111111', name: 'La crypte', state: 'open', gm_type: 'ai', universe_ref: 'codex:universe/demo', scenario: null, status: 'absent', character_ref: 'characters:character/x', private_audio: false, characters: [{ref: 'characters:character/x', name: 'Alix', in_campaign: true}], characters_unavailable: false, sheet_mode: 'rules', pregens: [], create_url: 'https://characters.test/new', describe_url: 'https://characters.test/describe', table_url: null};
+const table = 'https://table.test/sessions/11111111-1111-1111-1111-111111111111';
+it('opens the table by itself when the host starts, even after the seat went « Absent » (YVE-544)', async () => {
+  localStorage.setItem('hub-lang', 'fr');
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111/seat');
+  let started = false;
+  stub(path => {if (path.endsWith('/seat')) return JSON.stringify(started ? {...waiting, state: 'running', table_url: table} : waiting);});
+  vi.useFakeTimers({shouldAdvanceTime: true});
+  const assign = vi.fn();
+  render(<App/>);
+  await screen.findByText('Rejoindre la partie');
+  vi.stubGlobal('location', {...window.location, assign});
+  expect(screen.getByText(/La table s'ouvrira quand l'hôte démarrera la partie/)).toBeInTheDocument();
+  started = true;
+  await vi.advanceTimersByTimeAsync(11000);
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(table));
+  expect(screen.getByRole('link', {name: /Ouvrir la table de jeu/})).toHaveAttribute('href', table);
+  vi.useRealTimers();
+});
+it('shows the table button at once on a running game, whatever the presence status (YVE-544)', async () => {
+  localStorage.setItem('hub-lang', 'fr');
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111/seat');
+  stub(path => {if (path.endsWith('/seat')) return JSON.stringify({...waiting, state: 'running', table_url: table});});
+  const assign = vi.fn();
+  vi.stubGlobal('location', {...window.location, assign});
+  render(<App/>);
+  expect(await screen.findByRole('link', {name: /Ouvrir la table de jeu/})).toHaveAttribute('href', table);
+  expect(assign).not.toHaveBeenCalled();  // déjà démarrée à l'arrivée : un bouton, pas de départ imposé
+});
