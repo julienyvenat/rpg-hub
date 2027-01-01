@@ -136,12 +136,12 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
         return (request.method=="GET" and "text/html" in request.headers.get("accept","")
                 and not request.url.path.startswith("/api/"))
 
-    def error_page(request,exc):
+    def error_page(request,status,code=None):
         from html import escape
         from rpg_hub.identity.claude_routes import page
         home='<a class="button" href="/dashboard">Retour à l’accueil</a>'
         session=str(request.query_params.get("session_ref","")).removeprefix("session/")
-        if exc.code=="lobby_closed":
+        if code=="lobby_closed":
             try:
                 journal='<a class="button primary" href="/sessions/'+str(UUID(session))+'/journal">Lire le journal</a>'
             except ValueError:
@@ -152,13 +152,13 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
             response=page("Page indisponible",'<h1>Cette page n’a pas pu s’ouvrir</h1><p>Le lien a peut-être expiré. '
                           'Revenez à l’accueil pour retrouver vos parties.</p><p>'+home+'</p><p><small>Référence : '
                           +escape(str(request.state.request_id))+'</small></p>')
-        response.status_code=exc.status
+        response.status_code=status
         return response
 
     @app.exception_handler(AccountError)
     async def account_error(request,exc):
         if navigation(request) and exc.status!=429:
-            return error_page(request,exc)
+            return error_page(request,exc.status,exc.code)
         headers={"Retry-After":str(exc.retry_after or 900)} if exc.status==429 else {"WWW-Authenticate":"Bearer"} if exc.status==401 else None
         code=HTTP_CODES.get(exc.status,"bad_request")
         details=[{"code":exc.code,**(exc.detail or {})}] if exc.code!=code else []
@@ -166,10 +166,14 @@ def create_app(settings=None,*,dependencies=None,platform=None,provider_transpor
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request,exc):
+        if navigation(request):
+            return error_page(request,422)
         return error(request,"validation_error",422)
 
     @app.exception_handler(HTTPException)
     async def http_error(request,exc):
+        if navigation(request) and exc.status_code!=429:
+            return error_page(request,exc.status_code)
         return error(request,HTTP_CODES.get(exc.status_code,"bad_request"),exc.status_code,exc.headers)
 
     def origin(request:Request):

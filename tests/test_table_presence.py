@@ -244,3 +244,16 @@ def test_presence_consent_of_a_closed_game_is_a_page_not_json(world):
         # Un client d'API garde l'enveloppe d'erreur commune.
         api=client.get('/oauth/authorize',params=fields,follow_redirects=False)
         assert api.status_code==409 and api.json()['error']['details'][0]['code']=='lobby_closed'
+
+
+def test_other_navigation_errors_are_pages_too(world):
+    """YVE-544 : lien incomplet (422) ouvert par une personne : une page, jamais le JSON ; l'API garde l'enveloppe."""
+    app,actors,cookies,campaign,games=world
+    fields={'client_id':'table-presence','redirect_uri':CALLBACK,'code_challenge_method':'S256','state':'<b>x</b>',
+            'session_ref':games[0].id}
+    with TestClient(app,base_url=ORIGIN) as client:
+        client.cookies.set(app.state.settings.cookie_name,cookies[1])
+        page=client.get('/oauth/authorize',params=fields,headers={'Accept':'text/html'},follow_redirects=False)
+        assert page.status_code==422 and page.headers['content-type'].startswith('text/html')
+        assert 'Cette page n’a pas pu s’ouvrir' in page.text and '"error"' not in page.text and '<b>x</b>' not in page.text
+        assert client.get('/oauth/authorize',params=fields).json()['error']['code']=='validation_error'
