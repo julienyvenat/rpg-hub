@@ -1,7 +1,7 @@
 import {render, screen, fireEvent, within} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import App from '../App';
-afterEach(() => {vi.useRealTimers(); vi.unstubAllGlobals(); history.replaceState(null, '', '/');});
+afterEach(() => {vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); history.replaceState(null, '', '/');});
 const me = '{"user":{"id":"user/alice","username":"alice","role":"user"},"csrf_token":"csrf"}';
 const demo = (lang: string) => JSON.stringify({scenario: {id: 'codex:scenario/phare-des-brumes', name: lang === 'fr' ? 'Le Phare des Brumes' : 'The Mist Lighthouse'}, characters: [
   {id: 'guerriere-naine', name: 'Brunhild', label: lang === 'fr' ? 'Guerrière naine' : 'Dwarf fighter', pitch: 'Solide.'},
@@ -79,4 +79,26 @@ it.each([['fr', '/demo', /Jouer Liraël/, /n’a pas pu démarrer/, 'Réessayer'
   const posts = calls.filter(c => c.path.endsWith('/demo') && c.options?.method === 'POST').map(c => JSON.parse(String(c.options?.body)).character);
   expect(posts).toEqual(['clerc-elfe', 'clerc-elfe']);  // le même personnage
   expect(calls.filter(c => c.path.includes('/demo?lang=')).length).toBe(loads);  // page non rechargée
+});
+it.each([['fr', '/demo', /Jouer Liraël/, 'Session expirée, reconnectez-vous', /le service ne répond pas/], ['en', '/demo/en', /Play Liraël/, 'Session expired, please sign in again', /not answering/]])(
+  'says the session expired on a 401 instead of blaming the service (%s, YVE-551)', async (_lang, path, play, message, generic) => {
+  history.replaceState(null, '', path);
+  vi.stubGlobal('location', {...window.location, assign: vi.fn()});
+  // En vrai, le 401 émet aussi `hub:unauthorized` : la session est vidée et la route protégée renvoie vers /login. On coupe
+  // ici cet événement pour ne tester que l'écran d'erreur de la démo (ce que la page affiche si elle reste à l'écran).
+  const dispatch = window.dispatchEvent.bind(window);
+  vi.spyOn(window, 'dispatchEvent').mockImplementation(event => event.type === 'hub:unauthorized' ? true : dispatch(event));
+  stub(() => new Response('{"error":{"code":"unauthenticated"}}', {status: 401}));
+  render(<App/>);
+  fireEvent.click(await screen.findByRole('button', {name: play}));
+  expect(await screen.findByText(message)).toBeInTheDocument();
+  expect(screen.queryByText(generic)).toBeNull();
+});
+it.each([[500], [503]])('keeps the service message on a %i (YVE-551)', async status => {
+  history.replaceState(null, '', '/demo');
+  vi.stubGlobal('location', {...window.location, assign: vi.fn()});
+  stub(() => new Response('{"error":{"code":"dependency_unavailable"}}', {status}));
+  render(<App/>);
+  fireEvent.click(await screen.findByRole('button', {name: /Jouer Liraël/}));
+  expect(await screen.findByText(/le service ne répond pas/)).toBeInTheDocument();
 });
