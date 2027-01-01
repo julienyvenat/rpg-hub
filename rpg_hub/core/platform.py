@@ -63,7 +63,6 @@ class Platform:
     def __init__(self, issuer, settings, *, transport=None):
         self.issuer, self.settings, self.transport = issuer, settings, transport
         self.origins = {name: origin(name, settings) for name in ('rules', 'codex', 'characters', 'table')}
-        self.mechanics_version = os.environ.get('HUB_MECHANICS_VERSION', '1.2.0')
         names = os.environ.get('HUB_PLATFORM_SERVICES')
         self.services = tuple(n.strip() for n in names.split(',') if n.strip()) if names is not None else PLATFORM_SERVICES
 
@@ -304,26 +303,25 @@ class Platform:
     def create_pregen(self, user_id, campaign, pregen, request_id, mode='rules'):
         """Prêt-à-jouer : fiche complète créée par rpg-characters AU NOM du joueur (jeton du joueur : owner_sub = lui),
         initialisée (variante règles) ou en texte seul (R-4). Le portrait (R-5) suit par l'étape portrait de
-        rpg-characters (``Games.seat``) : c'est elle qui associe l'image générée à la fiche."""
+        rpg-characters (``Games.seat``) : c'est elle qui associe l'image générée à la fiche. Variante règles : rpg-characters
+        calcule les choix depuis le profil, équipement de départ compris, comme pour la démo (YVE-537)."""
         from uuid import uuid4
-        from .pregens import choices
         body = {'name': pregen['name'], 'description': pregen.get('summary') or '', 'universe_ref': campaign.universe_ref,
                 'campaign_ref': campaign.id, 'edition_id': campaign.edition_id, 'expected_version': 0,
                 'operation_id': str(uuid4())}
         if mode == 'text':
-            body['text_sheet'] = pregen['text_sheet']
-        elif mode == 'module':
+            created = self.call('characters', 'POST', '/api/v1/characters', user_id, request_id,
+                                body=body | {'text_sheet': pregen['text_sheet']})
+            return 'characters:' + created['id']
+        if mode == 'module':
             # rpg-characters choisit les options depuis le module ; ni catalogue 5e ni état de jeu 5e à initialiser.
             created = self.call('characters', 'POST', '/api/v1/characters/pregen', user_id, request_id,
                                 body=body | {'build': pregen['module_build']})
             return 'characters:' + created['id']
-        else:
-            snapshot = self.call('rules', 'GET', f'/api/v1/editions/{campaign.edition_id}/character-mechanics', user_id,
-                                 request_id, params={'lang': 'en', 'version': self.mechanics_version}, anonymous=True)
-            body['choices'] = choices({'data': snapshot} if 'mechanics' in snapshot else snapshot, **pregen['build'])
-        created = self.call('characters', 'POST', '/api/v1/characters', user_id, request_id, body=body)
-        ident = created['id'].split('/')[-1]
-        if mode != 'text':
-            self.call('characters', 'POST', '/api/v1/characters/' + ident + '/state', user_id, request_id, body={
-                'kind': 'initialize', 'expected_version': created['version'], 'operation_id': str(uuid4())})
+        build = pregen['build']
+        created = self.call('characters', 'POST', '/api/v1/characters/pregen', user_id, request_id, body=body | {'build': {
+            'class_ref': 'class/' + build['cls'], 'species_ref': 'species/' + build['species'],
+            'background_ref': 'background/' + build['background']}})
+        self.call('characters', 'POST', '/api/v1/characters/' + created['id'].split('/')[-1] + '/state', user_id, request_id,
+                  body={'kind': 'initialize', 'expected_version': created['version'], 'operation_id': str(uuid4())})
         return 'characters:' + created['id']
