@@ -88,3 +88,5 @@ l'identifiant de sa dernière requête en échec. Il lit « Merci, c'est transmi
   n'est jamais jointe (ME-20) : le texte dit seulement « Capture : dans le hub (non jointe) ».
 - L'adresse de Paperclip n'est pas une variable de déploiement : demandée au premier clic (http ou https seulement),
   gardée dans le navigateur de l'admin (`localStorage`, `hub-paperclip-url`), modifiable par « Changer l'adresse ».
+- Le hub sert `/admin/sante` comme les autres pages de l'application (la page et l'API vérifient le rôle admin) : le lien des
+  journaux s'ouvre donc dans un nouvel onglet, et un rechargement de la page ne donne plus 404.
