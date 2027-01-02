@@ -12,7 +12,7 @@ dependencies = ["fastapi>=0.115,<1", "opentelemetry-api<1.46", "sqlmodel>=0.0.22
 # rpg-kit (vendor/) is never declared in any dependency list: installed by exact path, see README.
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10", "pypdf>=5,<8"]
+dev = ["pytest>=8,<10", "pypdf>=5,<8", "brotli>=1.1"]  # brotli : lecture des polices WOFF2 dans les tests (lot 6 DA)
 integration = ["mcp>=2.3,<3", "httpx2>=2.10,<3", "Pillow>=10.4", "mutagen>=1.47,<2", "jinja2>=3.1,<4"]
 
 [project.scripts]

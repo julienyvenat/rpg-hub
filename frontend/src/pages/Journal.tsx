@@ -1,12 +1,13 @@
 import {useState} from 'react';
 import {Link, useParams} from 'react-router-dom';
 import {useResource} from '../hooks/useResource';
+import {useUniverseTheme} from '../hooks/useUniverseTheme';
 import {useAuth} from '../context/AuthContext';
 import {ActionForm, Feedback, Pager, field} from '../components/Feedback';
 import {RollSource, rollSource} from '../components/RollSource';
 import type {Context, Entry, Page} from '../types';
 export default function Journal() {
-  const {id} = useParams(); const {mutate} = useAuth(); const base = '/sessions/'+id;
+  const {id} = useParams(); const {mutate} = useAuth(); const base = '/sessions/'+id; useUniverseTheme(base+'/theme');
   const context = useResource<Context>(base+'/context?lang=fr'); const [offset, setOffset] = useState(0);
   const {data, error, reload} = useResource<Page<Entry>>(base+'/journal?limit=20&offset='+offset);
   const [eventId, setEventId] = useState(() => crypto.randomUUID());

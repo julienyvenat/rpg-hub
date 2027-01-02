@@ -3,10 +3,11 @@ import {Link, useParams} from 'react-router-dom';
 import {useAuth} from '../context/AuthContext';
 import {CatalogSelect} from '../components/CatalogSelect';
 import {useResource} from '../hooks/useResource';
+import {useUniverseTheme} from '../hooks/useUniverseTheme';
 import {ActionForm, Feedback} from '../components/Feedback';
 import {uuid, stateName, type Context} from '../types';
 export default function Lobby() {
-  const {id} = useParams(); const {user, mutate} = useAuth(); const base = '/sessions/'+id;
+  const {id} = useParams(); const {user, mutate} = useAuth(); const base = '/sessions/'+id; useUniverseTheme(base+'/theme');
   const {data, error, reload} = useResource<Context>(base+'/context?lang=fr&limit=200', 15000);
   const [presence, setPresence] = useState<{character_ref: string | null} | null>(null);
   const [character, setCharacter] = useState('');

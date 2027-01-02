@@ -132,6 +132,19 @@ class Platform:
             raise AccountError('dependency_unavailable', 503) from None
 
     # ---- codex ----
+    def theme(self, user_id, universe_ref, campaign_ref, request_id):
+        """Thème de l'univers de la campagne (direction artistique, lot 6), lu au codex avec le jeton de l'utilisateur par
+        la route qui ne rend que le thème. None : la charte, aussi quand le codex ne répond pas."""
+        from rpg_hub.core.theme import UNIVERSE, clean_theme
+        if not isinstance(universe_ref, str) or not UNIVERSE.fullmatch(universe_ref):
+            return None
+        try:
+            data = self.call('codex', 'GET', '/api/v1/universes/' + universe_ref.split('/')[-1] + '/art-direction/theme',
+                             user_id, request_id, params={'campaign_ref': campaign_ref})
+        except AccountError:
+            return None
+        return clean_theme(data.get('theme'))
+
     def universes(self, user_id, request_id):
         data = self.call('codex', 'GET', '/api/v1/universes', user_id, request_id, params={'lang': 'fr', 'limit': 200})
         return [{'id': 'codex:' + u['id'], 'name': text(u.get('name')) or u['id'], 'edition_id': u.get('edition_id'),

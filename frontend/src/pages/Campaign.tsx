@@ -8,10 +8,11 @@ import {Souvenir} from '../components/Souvenir';
 import {Link, useParams} from 'react-router-dom';
 import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
+import {useUniverseTheme} from '../hooks/useUniverseTheme';
 import {ActionForm, Feedback, Pager, field} from '../components/Feedback';
 import {uuid, stateName, type Campaign as CampaignType, type Game, type Member, type Page} from '../types';
 export default function Campaign() {
-  const {id} = useParams(); const {user, mutate} = useAuth(); const base = '/campaigns/'+id;
+  const {id} = useParams(); const {user, mutate} = useAuth(); const base = '/campaigns/'+id; useUniverseTheme(base+'/theme');
   const campaign = useResource<CampaignType>(base+'?lang=fr'); const [offset, setOffset] = useState(0);
   const games = useResource<Page<Game>>(base+'/sessions?lang=fr&limit=20&offset='+offset);
   const [memberOffset, setMemberOffset] = useState(0); const members = useResource<Page<Member>>(base+'/members?limit=20&offset='+memberOffset);
