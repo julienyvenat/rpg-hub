@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from 'react';
 import {Link, useNavigate, useParams, useSearchParams} from 'react-router-dom';
 import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
+import {useUniverseTheme} from '../hooks/useUniverseTheme';
 import {AiProviderNotice} from '../components/AiProviderNotice';
 import {Feedback} from '../components/Feedback';
 import {ObserversPanel} from '../components/Observers';
@@ -12,7 +13,7 @@ const refName = (ref: string | null) => ref ? ref.split('/').pop()?.replace(/-/g
 const pregenLabel = (p: Pregen) => p.label || [refName(p.class_ref), refName(p.species_ref)].filter(Boolean).join(' · ') || 'fiche en texte';
 /** « Rejoindre » (R-1 à R-5) : un seul écran — le personnage (existant, prêt-à-jouer ou à créer) et l'audio privé (COM-5). */
 export default function Seat() {
-  const {id} = useParams(); const {mutate, user} = useAuth(); const navigate = useNavigate(); const base = '/games/'+id+'/seat';
+  const {id} = useParams(); const {mutate, user} = useAuth(); const navigate = useNavigate(); const base = '/games/'+id+'/seat'; useUniverseTheme('/sessions/'+id+'/theme');
   const {data, error, reload} = useResource<View>(base, 10000); const lang = useLang(); const t = prepareText(lang); const [params, setParams] = useSearchParams();
   // YVE-544 : le joueur prêt qui attend ici part seul à la table quand l'hôte démarre ; arrivé sur une partie déjà
   // lancée, il a le bouton. Le statut « Absent » (présence de plus de 90 s) ne le cache plus.

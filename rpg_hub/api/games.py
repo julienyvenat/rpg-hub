@@ -162,6 +162,21 @@ def register_games(app, accounts, settings, Input, platform=None):
             settings={'return_delay_minutes': body.return_delay_minutes, 'assistance_all': body.player_assistance})
         return host_view(actor, session_id, request.state.request_id)
 
+    def universe_theme(actor, campaign, request):
+        """Accent et police de titres de l'univers de la partie (direction artistique, lot 6), pour un membre humain."""
+        if actor.get('token_use') != 'user':
+            return {'theme': None}
+        return {'theme': platform.theme(actor['sub'], campaign.universe_ref, campaign.id, request.state.request_id)}
+
+    @app.get('/api/v1/campaigns/{ident}/theme')
+    def campaign_theme(ident: UUID, request: Request, actor=Depends(scoped('hub:read'))):
+        return universe_theme(actor, app.state.campaigns.get(actor, 'campaign/' + str(ident)), request)
+
+    @app.get('/api/v1/sessions/{ident}/theme')
+    def session_theme(ident: UUID, request: Request, actor=Depends(scoped('hub:read'))):
+        _, campaign, _ = app.state.sessions.get(actor, 'session/' + str(ident))
+        return universe_theme(actor, campaign, request)
+
     @app.get('/api/v1/games/{ident}')
     def lobby(ident: UUID, request: Request, actor=Depends(scoped('hub:read'))):
         games.refresh(actor, session_ref(ident), request.state.request_id)
