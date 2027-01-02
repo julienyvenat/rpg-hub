@@ -3,7 +3,7 @@ from datetime import datetime,timedelta
 import secrets
 from uuid import uuid4
 
-from sqlalchemy import Column,JSON,func
+from sqlalchemy import Column,JSON,and_,case,func
 from sqlmodel import Field,Session,SQLModel,select
 
 from .accounts import AccountError,User,digest,now,utc
@@ -29,6 +29,8 @@ class Campaign(SQLModel,table=True):
     hit_points_mode: str = 'average'
     # Fin de la campagne (CDC Exports PDF, PDF-9) : posée une fois par le MJ, elle déclenche le journal souvenir.
     ended_at: datetime|None = None
+    # Création (YVE-572) : ordre de « Vos campagnes », la plus récente d'abord. NULL pour une campagne d'avant la colonne.
+    created_at: datetime|None = Field(default_factory=now,index=True)
 
 
 PROGRESSION_DEFAULT={'mode':'xp','absents_included':True,'hit_points':'average'}
@@ -136,8 +138,23 @@ class Campaigns:
             statement=select(Campaign) if everything else select(Campaign).where(Campaign.id.in_(allocated))
         with Session(self.accounts.engine) as session:
             total=session.exec(select(func.count()).select_from(statement.subquery())).one()
-            rows=session.exec(statement.order_by(Campaign.id).offset(offset).limit(limit)).all()
+            # Les campagnes en cours ou à venir d'abord, les terminées ensuite ; chaque groupe de la plus récente à la plus ancienne.
+            rows=session.exec(statement.order_by(self.finished_clause(),Campaign.created_at.desc(),Campaign.id)
+                              .offset(offset).limit(limit)).all()
             return rows,total
+
+    @staticmethod
+    def finished_clause():
+        """Campagne terminée : sa fin est posée, ou elle a des parties et toutes sont terminées."""
+        from .sessions import GameSession
+        has=select(GameSession.id).where(GameSession.campaign_id==Campaign.id).exists()
+        unfinished=select(GameSession.id).where(GameSession.campaign_id==Campaign.id,GameSession.state!='closed').exists()
+        return case((Campaign.ended_at.is_not(None),True),(and_(has,~unfinished),True),else_=False)
+
+    def finished(self,actor,campaign_ids):
+        """Parmi ces campagnes déjà lues par `list`, celles qui sont terminées."""
+        with Session(self.accounts.engine) as session:
+            return set(session.exec(select(Campaign.id).where(Campaign.id.in_(list(campaign_ids)),self.finished_clause())).all())
 
     def update(self,actor,campaign_id,names,gm_type,version):
         with Session(self.accounts.engine) as session:

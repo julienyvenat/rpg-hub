@@ -180,3 +180,29 @@ def test_real_gateway_closed_origins_and_payload_checks(setup,monkeypatch):
     with pytest.raises(AccountError):gateway.character('characters:character/demo',c,gm,str(uuid4()))
     monkeypatch.setenv('HUB_CODEX_ORIGIN','https://codex.test/redirect?url=evil')
     with pytest.raises(ValueError):Dependencies(app.state.issuer,app.state.settings)
+
+
+def test_list_newest_first_and_finished_campaigns_last_YVE572(setup):
+    """YVE-572 : « Vos campagnes » commence par la plus récente ; une campagne dont toutes les parties sont terminées
+    (ou dont la fin est posée) passe après les autres, sans quitter la liste ni changer de contrat."""
+    from datetime import datetime,timezone
+    from rpg_hub.core.campaigns import Campaign
+    from rpg_hub.core.sessions import GameSession
+    app,(gm,alice,bob)=setup
+    store=app.state.campaigns
+    old,over,new,empty,ended=(campaign(app,gm) for _ in range(5))
+    stamp=lambda day:datetime(2026,12,day,tzinfo=timezone.utc)
+    with Session(app.state.accounts.engine) as session:
+        for day,item in enumerate((old,over,new,empty,ended),1):
+            session.get(Campaign,item.id).created_at=stamp(day)
+        session.get(Campaign,ended.id).ended_at=stamp(20)
+        for item,states in ((old,('closed','planned')),(over,('closed','closed')),(new,('running',))):
+            for state in states:
+                session.add(GameSession(campaign_id=item.id,names={'en':'G'},scheduled_at=stamp(1),state=state))
+        session.commit()
+    rows,total=store.list(gm,50,0)
+    assert total==5
+    assert [row.id for row in rows]==[empty.id,new.id,old.id,ended.id,over.id]
+    assert store.finished(gm,[row.id for row in rows])=={over.id,ended.id}
+    page,_=store.list(gm,2,0)
+    assert [row.id for row in page]==[empty.id,new.id]
