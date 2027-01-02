@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import {Link, useParams} from 'react-router-dom';
 import {useAuth} from '../context/AuthContext';
 import {useResource} from '../hooks/useResource';
+import {useUniverseTheme} from '../hooks/useUniverseTheme';
 import {ActionForm, Feedback, field} from '../components/Feedback';
 import {TvBlock} from '../components/TvBlock';
 import {ObserversPanel} from '../components/Observers';
@@ -50,7 +51,7 @@ const text = makeText({
 });
 /** Salon de l'hôte (P-3, P-5, OT-4) : invitation, télé, statut des joueurs, état de la table et « Réessayer ». */
 export default function GameLobby() {
-  const {id} = useParams(); const {mutate} = useAuth(); const base = '/games/'+id; const lang = useLang();
+  const {id} = useParams(); const {mutate} = useAuth(); const base = '/games/'+id; useUniverseTheme('/sessions/'+id+'/theme'); const lang = useLang();
   const {data, error, reload} = useResource<Lobby>(base, 5000);
   const limits = useResource<LimitsCheck>(base+'/limits-check'); const [check, setCheck] = useState<LimitsCheck | null>(null);
   const [busy, setBusy] = useState(false); const [actionError, setActionError] = useState('');

@@ -145,3 +145,13 @@ et ne sert le faux fournisseur, en production, qu'à ces parties (exception à F
 migration 0024, reprise de la première partie pour les campagnes existantes) et place en dernier les campagnes terminées.
 Chaque élément porte `finished` (additif) : la fin de la campagne est posée, ou elle a des parties et toutes sont
 terminées. Le tableau de bord range ces dernières dans le groupe replié « Parties terminées (N) ».
+
+## Thème de l'univers (CDC « Direction artistique par univers », lot 6)
+
+`GET /api/v1/campaigns/{id}/theme` et `GET /api/v1/sessions/{id}/theme` (membres, `hub:read`) renvoient
+`{"theme": {"accent", "accent_strong", "accent_soft", "on_accent", "title_font"}}` ou `{"theme": null}`. Le hub le lit
+au codex (`GET …/art-direction/theme?campaign_ref=…`) avec le jeton de l'utilisateur. Sans fiche, valeur invalide ou
+codex injoignable, c'est `null`, donc la charte ; un compte de service reçoit toujours `null`. Les pages d'une campagne
+et d'une séance (campagne, salon, journal, salon de la partie, siège) posent ces valeurs sur les variables de la charte
+(`--da-gold…`, `--da-font-title`) et les retirent en les quittant. Les polices de titres sont servies par le hub
+(`frontend/src/title-fonts.css`, identique dans rpg-table et rpg-characters).
