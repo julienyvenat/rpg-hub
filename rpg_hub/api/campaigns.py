@@ -122,7 +122,8 @@ def register_campaigns(app,accounts,settings,Input,dependencies=None):
     @app.get('/api/v1/campaigns',response_model=CampaignPage)
     def listing(lang:Literal['en','fr']='en',limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0),actor=Depends(scoped('hub:read'))):
         rows,total=campaigns.list(actor,limit,offset)
-        return {'items':[view(row,lang) for row in rows],'total':total,'limit':limit,'offset':offset,'lang':lang}
+        done=campaigns.finished(actor,[row.id for row in rows])
+        return {'items':[{**view(row,lang),'finished':row.id in done} for row in rows],'total':total,'limit':limit,'offset':offset,'lang':lang}
 
     @app.post('/api/v1/campaigns',status_code=201,response_model=CampaignView)
     def create(body:Create,request:Request,actor=Depends(scoped('hub:write',True))):

@@ -139,6 +139,13 @@ les personnages prêts du paquet de démo du codex (`GET /api/v1/demo` du codex)
 Le contexte de séance porte `demo` (`true` pour les seules campagnes de `@demo`). gm-agents le lit avec son jeton machine
 et ne sert le faux fournisseur, en production, qu'à ces parties (exception à FIP-4).
 
+## Ordre de la liste (YVE-572)
+
+`GET /api/v1/campaigns` trie les campagnes de la plus récente à la plus ancienne (`created_at`, colonne ajoutée par la
+migration 0024, reprise de la première partie pour les campagnes existantes) et place en dernier les campagnes terminées.
+Chaque élément porte `finished` (additif) : la fin de la campagne est posée, ou elle a des parties et toutes sont
+terminées. Le tableau de bord range ces dernières dans le groupe replié « Parties terminées (N) ».
+
 ## Thème de l'univers (CDC « Direction artistique par univers », lot 6)
 
 `GET /api/v1/campaigns/{id}/theme` et `GET /api/v1/sessions/{id}/theme` (membres, `hub:read`) renvoient

@@ -32,6 +32,8 @@ class CampaignView(View):
     universe_version: str|None = None
     progression: Progression
     ended_at: datetime|None = None
+    # Seulement dans la liste (YVE-572) : toutes les parties sont terminées, ou la fin de la campagne est posée.
+    finished: bool|None = None
 
 
 class CampaignPage(View):
