@@ -57,7 +57,8 @@ def register_frontend(app, settings):
         return FileResponse(directory/'index.html', headers=headers)
 
     for path in ('/', '/login', '/register', '/dashboard', '/play/new', '/prepare', '/profile/claude',
-                 '/profile/universes', '/profile/limits', '/comment-jouer', '/how-to-play', '/demo', '/demo/en'):
+                 '/profile/universes', '/profile/limits', '/comment-jouer', '/how-to-play', '/demo', '/demo/en',
+                 '/admin/sante'):  # SA-12b : le lien des journaux s'ouvre dans un nouvel onglet ; la page vérifie le rôle admin
         app.add_api_route(path, index, methods=['GET'], include_in_schema=False)
 
     @app.get('/campaigns/{ident}', include_in_schema=False)

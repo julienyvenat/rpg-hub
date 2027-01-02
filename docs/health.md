@@ -77,3 +77,16 @@ l'identifiant de sa dernière requête en échec. Il lit « Merci, c'est transmi
   partie et par minute (200 derniers). Ils sont gardés 30 jours.
 - `logs` est le filtre des journaux du moment : `{request_id}` s'il est connu, sinon `{session_id}` (ou `{user}`) avec
   `since = at − 2 min` et `until = at + 2 min`. « Journaux du moment » l'applique à la section Journaux.
+- « Créer une tâche Paperclip » (v1.3, SA-12b, admin seul, page `/admin/sante` ; aucune route ni accès nouveau côté
+  serveur) : le bouton de chaque signalement **copie** un texte de tâche puis ouvre Paperclip dans un nouvel onglet ;
+  l'admin crée la tâche et colle (Paperclip n'ouvre pas de tâche préremplie). Sans clic, rien ne sort du hub : ni
+  presse-papiers, ni onglet, ni requête vers une autre origine. Le texte ne reprend que : la phrase (ou « Sans phrase »),
+  « Signalement n° N », l'écran et l'heure, la partie et la requête, l'état technique (écran, navigateur, version,
+  erreurs, événements) et le lien `<hub>/admin/sante?request_id=…&session_id=…&since=…&until=…` vers les journaux
+  (la page lit ces paramètres à l'ouverture, comme « Journaux du moment »). Ni nom de compte (le filtre `user` n'est
+  pas mis dans le lien), ni jeton, ni cookie ; les clés sont déjà masquées (`[redacted]`) par le serveur. La capture
+  n'est jamais jointe (ME-20) : le texte dit seulement « Capture : dans le hub (non jointe) ».
+- L'adresse de Paperclip n'est pas une variable de déploiement : demandée au premier clic (http ou https seulement),
+  gardée dans le navigateur de l'admin (`localStorage`, `hub-paperclip-url`), modifiable par « Changer l'adresse ».
+- Le hub sert `/admin/sante` comme les autres pages de l'application (la page et l'API vérifient le rôle admin) : le lien des
+  journaux s'ouvre donc dans un nouvel onglet, et un rechargement de la page ne donne plus 404.
