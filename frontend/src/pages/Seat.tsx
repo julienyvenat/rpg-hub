@@ -29,11 +29,11 @@ export default function Seat() {
   const withLang = (url: string) => url + (url.includes('?') ? '&' : '?') + 'lang=' + lang;
   const invent = <a className="touch-link" href={withLang(data.describe_url)} rel="noreferrer">{t('seatInvent')} {t('seatDescribe')} →</a>;
   const none = !data.pregens.length && !data.characters.length;
-  // Un toucher sur « Jouer <nom> » = choisi et prêt ; l'oreillette (COM-5) part avec.
-  async function play(kind: 'ref' | 'pregen', value: string) {
+  // Un toucher sur « Jouer <nom> » = choisi et prêt ; l'oreillette (COM-5) part avec. Un joueur déjà prêt la change seule (même PUT, même personnage).
+  async function play(kind: 'ref' | 'pregen', value: string, private_audio = audio ?? data!.private_audio) {
     setBusy(true); setFailure('');
     try {
-      const seated = await mutate<View>(base, {character_ref: kind === 'ref' ? value : null, pregen: kind === 'pregen' ? value : null, private_audio: audio ?? data!.private_audio}, 'PUT');
+      const seated = await mutate<View>(base, {character_ref: kind === 'ref' ? value : null, pregen: kind === 'pregen' ? value : null, private_audio}, 'PUT');
       if (seated.portrait_step_url && /^https?:\/\//.test(seated.portrait_step_url)) { window.location.assign(seated.portrait_step_url); return; }
       if (created) setParams({}, {replace: true});
       reload();
@@ -46,7 +46,7 @@ export default function Seat() {
   {data.ai_provider && <AiProviderNotice provider={data.ai_provider} leave={async () => {await mutate('/campaigns/'+data.campaign_id.split('/')[1]+'/members/'+user!.id.split('/')[1], undefined, 'DELETE'); navigate('/dashboard');}}/>}
   <section className="panel">{none && <p>{invent}</p>}{created && <p className="notice" role="status">{t('created', {name: created.name || created.ref})}</p>}{data.characters_unavailable && <p className="notice">Vos fiches sont momentanément indisponibles ; un prêt-à-jouer reste possible.</p>}<Feedback error={failure}/>
   {!none && <ul className="choices">{data.pregens.map(p => card('pregen:'+p.id, p.name, p.has_portrait, p.summary || pregenLabel(p), [], 'pregen', p.id, false))}{data.characters.map(c => card('ref:'+c.ref, c.name || c.ref, false, null, [c.in_campaign && 'déjà dans cette campagne', c.continuation && 'continue dans cette campagne'].filter((n): n is string => !!n), 'ref', c.ref, c.ref === data.character_ref))}</ul>}
-  <label className="checkbox"><input type="checkbox" checked={audio ?? data.private_audio} onChange={e => setAudio(e.target.checked)}/>J'ai une oreillette (messages privés lus à l'oreille)</label>
+  <label className="checkbox"><input type="checkbox" checked={audio ?? data.private_audio} disabled={busy} onChange={e => {setAudio(e.target.checked); if (data.character_ref) play('ref', data.character_ref, e.target.checked);}}/>J'ai une oreillette (messages privés lus à l'oreille)</label>
   {!none && !data.character_ref && !created && <p>{invent}</p>}
   <p><a className="touch-link" href={withLang(data.create_url)} rel="noreferrer">{t('guided')} →</a></p>
   {data.character_ref && (table ? <p><a className="button" href={table} rel="noreferrer">Ouvrir la table de jeu →</a></p> : <p role="status">Vous êtes prêt. La table s'ouvrira quand l'hôte démarrera la partie.</p>)}</section>

@@ -348,6 +348,19 @@ it('opens the table by itself when the host starts, even after the seat went « 
   expect(screen.getByRole('link', {name: /Ouvrir la table de jeu/})).toHaveAttribute('href', table);
   vi.useRealTimers();
 });
+it('saves the earpiece setting at once for a player who is already ready (YVE-556)', async () => {
+  localStorage.setItem('hub-lang', 'fr');
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111/seat');
+  const calls = stub((path, options) => {
+    if (path.endsWith('/seat') && options?.method === 'PUT') return JSON.stringify({...waiting, private_audio: true});
+    if (path.endsWith('/seat')) return JSON.stringify(waiting);
+  });
+  render(<App/>);
+  await screen.findByText('Rejoindre la partie');
+  fireEvent.click(screen.getByLabelText(/J'ai une oreillette/));
+  await waitFor(() => expect(calls.some(c => c.options?.method === 'PUT')).toBe(true));
+  expect(JSON.parse(String(calls.find(c => c.options?.method === 'PUT')?.options?.body))).toEqual({character_ref: 'characters:character/x', pregen: null, private_audio: true});
+});
 it('shows the table button at once on a running game, whatever the presence status (YVE-544)', async () => {
   localStorage.setItem('hub-lang', 'fr');
   history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111/seat');
