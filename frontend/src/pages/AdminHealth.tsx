@@ -46,7 +46,9 @@ function Reports({follow}: {follow: (next: Filters) => void}) {
   const [asking, setAsking] = useState<Report | null>(null); const [message, setMessage] = useState(''); const [addressError, setAddressError] = useState('');
   const openPaperclip = (url: string) => window.open(url, '_blank', 'noopener');
   const prepare = (r: Report) => {
-    const done = navigator.clipboard.writeText(taskText(r, window.location.origin, SCREENS[r.screen] ?? r.screen));
+    const text = taskText(r, window.location.origin, SCREENS[r.screen] ?? r.screen);
+    // Sans contexte sécurisé (http sur le réseau local), navigator.clipboard n'existe pas.
+    const done = navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error('clipboard'));
     if (address) openPaperclip(address); else setAsking(r);
     done.then(() => setMessage(`Texte du signalement n° ${r.number} copié.${address ? '' : ' Indiquez l’adresse de Paperclip pour l’ouvrir.'}`), () => setMessage('Copie impossible : le navigateur refuse l’accès au presse-papiers.'));
   };

@@ -217,6 +217,16 @@ it('copies the four elements of the report without the capture nor the account n
   expect(open).toHaveBeenCalledWith('https://paperclip.test/', '_blank', 'noopener');
   expect(await screen.findByText('Texte du signalement n° 41 copié.')).toBeVisible();
 });
+it('still opens Paperclip and says so when the browser has no clipboard, as on plain http (SA-12b)', async () => {
+  const {open} = outside(); stub('admin');
+  Reflect.deleteProperty(navigator, 'clipboard');
+  localStorage.setItem('hub-paperclip-url', 'https://paperclip.test/');
+  history.replaceState(null, '', '/admin/sante');
+  render(<App/>);
+  fireEvent.click((await screen.findAllByRole('button', {name: 'Créer une tâche Paperclip'}))[0]);
+  expect(await screen.findByText(/Copie impossible/)).toBeVisible();
+  expect(open).toHaveBeenCalledWith('https://paperclip.test/', '_blank', 'noopener');
+});
 it('asks for the Paperclip address once, refuses anything but http(s) and keeps the good one (SA-12b)', async () => {
   const {write, open} = outside(); stub('admin');
   history.replaceState(null, '', '/admin/sante');
