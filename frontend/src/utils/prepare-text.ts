@@ -24,7 +24,8 @@ export const prepareText = makeText({
   resume: 'Reprendre « Préparer ta première partie »', begin: 'Préparer ma première partie', resumeHelp: "Tu as commencé à préparer une partie : reprends où tu t'étais arrêté.", beginHelp: 'Un assistant en quatre étapes : univers, MJ, invitations et personnages.',
   yourPart: 'Ta part', yourCharacter: 'Ton personnage est prêt', yourCharacterTodo: "Il te reste à choisir ou créer ton personnage", yourAccount: 'Ton compte est créé',
   sentenceTitle: 'Pas encore de personnage ?', sentence: 'Décris ton personnage en une phrase', sentenceHelp: "L'IA le crée selon les règles ; tu le vérifies et tu peux tout modifier avant de revenir ici.",
-  guided: 'Créer un nouveau personnage pas à pas', created: '{name} est créé : vérifie la sélection puis confirme.',
+  guided: 'Créer un nouveau personnage pas à pas', created: '{name} est créé : touche « Jouer » sous son nom pour confirmer.',
+  seatInvent: 'Tu préfères inventer ?', seatDescribe: 'Décrire mon personnage en une phrase',
 }, {
   title: 'Prepare your first game', eyebrow: 'Step {n} of 4 · {step}', language: 'Français', leave: 'Leave for later',
   leaveHelp: 'Your progress is saved: you can pick it up again from your dashboard.', back: '← Previous step', next: 'Continue',
@@ -50,5 +51,6 @@ export const prepareText = makeText({
   resume: 'Resume "Prepare your first game"', begin: 'Prepare my first game', resumeHelp: 'You started preparing a game: pick up where you left off.', beginHelp: 'A four-step assistant: universe, GM, invitations and characters.',
   yourPart: 'Your part', yourCharacter: 'Your character is ready', yourCharacterTodo: 'You still have to choose or create your character', yourAccount: 'Your account is created',
   sentenceTitle: 'No character yet?', sentence: 'Describe your character in one sentence', sentenceHelp: 'The AI builds it with the rules; you review it and can change anything before coming back here.',
-  guided: 'Create a new character step by step', created: '{name} is created: check the selection, then confirm.',
+  guided: 'Create a new character step by step', created: '{name} is created: tap « Play » under their name to confirm.',
+  seatInvent: 'Prefer to make one up?', seatDescribe: 'Describe my character in one sentence',
 });
