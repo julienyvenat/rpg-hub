@@ -18,7 +18,7 @@ def test_spa_routes_assets_headers_and_api_boundary(tmp_path, monkeypatch):
     with TestClient(app) as client:
         for path in ('/', '/login', '/register', '/dashboard', '/prepare', '/campaigns/'+str(uuid4()),
                      '/sessions/'+str(uuid4())+'/lobby', '/sessions/'+str(uuid4())+'/journal', '/tv/4F7K2M', '/tv/q9tv3p',
-                     '/games/'+str(uuid4())+'/seat', '/comment-jouer', '/how-to-play', '/demo', '/demo/en'):
+                     '/games/'+str(uuid4())+'/seat', '/comment-jouer', '/how-to-play', '/demo', '/demo/en', '/admin/sante'):
             response = client.get(path)
             assert response.status_code == 200 and '<div id="root">' in response.text
             assert response.headers['Cache-Control'] == 'no-store'

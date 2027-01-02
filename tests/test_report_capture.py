@@ -87,6 +87,15 @@ def test_no_key_reaches_the_technical_state(hub):
     assert report(client, headers, state=STATE | {'errors': STATE['errors'] * 21}).status_code == 422
 
 
+def test_no_key_reaches_the_sentence_of_the_player(hub):
+    app, _ = hub
+    host, hh, game, players = game_with_players(app)
+    client, headers = players['alice']
+    number = report(client, headers, text='ma clé sk-ant-api03-abcdefghijklmnopqrstu password=hunter2').json()['number']
+    item = next(item for item in items(host) if item['number'] == number)
+    assert '[redacted]' in item['text'] and 'sk-ant' not in item['text'] and 'hunter2' not in item['text']
+
+
 def test_a_capture_must_be_a_real_image_of_reasonable_size(hub):
     app, _ = hub
     host, hh, game, players = game_with_players(app)
