@@ -1,9 +1,10 @@
 import {render, screen, fireEvent, waitFor, within} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import App from '../App';
+import {taskText, paperclipAddress} from '../utils/healthTask';
 // Capteur de bugs (ME-17) : jsdom ne dessine rien, la capture est simulée.
 vi.mock('html-to-image', () => ({toJpeg: vi.fn(async () => 'data:image/jpeg;base64,/9j/4AAQ')}));
-afterEach(() => {vi.useRealTimers(); vi.unstubAllGlobals(); history.replaceState(null, '', '/'); localStorage.clear();});
+afterEach(() => {Reflect.deleteProperty(navigator, 'clipboard'); vi.useRealTimers(); vi.unstubAllGlobals(); history.replaceState(null, '', '/'); localStorage.clear();});
 const REQUEST = 'b7c1a7e2-5f43-4a43-9a62-4e3a1f0b7c11';
 const measure = {ts: '2026-12-06T10:00:00.000Z', ok: true, latency_ms: 12, version: '3f2c1ab', started_at: '2026-12-06T08:00:00.000Z', dependencies: {database: {status: 'ok', latency_ms: 1}},
   metrics: {connections: {active_sessions: 1, connections: 3, latency_ms_p50: 40, latency_ms_max: 90, sessions: [{session_id: 'session/6f1c', connections: 3, latency_ms_p50: 40}]},
@@ -181,4 +182,73 @@ it('moderates the public library: the reports are read here, then warned or with
   fireEvent.click(screen.getByRole('button', {name: 'Retirer de la bibliothèque'}));
   await waitFor(() => expect(library).toEqual([{path: '/api/v1/admin/library/reports/6f1c2d3e-0000-4000-8000-000000000001/decision', body: {decision: 'withdraw', note: ''}}]));
   expect(await screen.findByText('Aucun signalement à traiter.')).toBeVisible();
+});
+// SA-12b : « Créer une tâche Paperclip » copie le texte du signalement puis ouvre Paperclip ; rien ne sort sans clic.
+function outside() {
+  const write = vi.fn(async (_text: string) => undefined), open = vi.fn();
+  Object.defineProperty(navigator, 'clipboard', {value: {writeText: write}, configurable: true});
+  vi.stubGlobal('open', open);
+  return {write, open};
+}
+it('leaves the clipboard, new tabs and other origins alone until the admin clicks (SA-12b)', async () => {
+  const {write, open} = outside(); const calls = stub('admin');
+  history.replaceState(null, '', '/admin/sante');
+  render(<App/>);
+  expect(await screen.findByText(/n° 41 · alice/)).toBeVisible();
+  expect(screen.getAllByRole('button', {name: 'Créer une tâche Paperclip'})).toHaveLength(2);
+  expect(write).not.toHaveBeenCalled(); expect(open).not.toHaveBeenCalled();
+  expect(calls.every(c => c.path.startsWith('/api/'))).toBe(true);
+});
+it('copies the four elements of the report without the capture nor the account name, then opens Paperclip (SA-12b)', async () => {
+  const {write, open} = outside(); stub('admin');
+  localStorage.setItem('hub-paperclip-url', 'https://paperclip.test/');
+  history.replaceState(null, '', '/admin/sante');
+  render(<App/>);
+  fireEvent.click((await screen.findAllByRole('button', {name: 'Créer une tâche Paperclip'}))[0]);
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+  const text = write.mock.calls[0][0];
+  expect(text).toContain('Signalement n° 41');
+  expect(text).toContain('Phrase du joueur : La carte ne s’affiche plus.');
+  expect(text).toContain('- écran : 390 × 844'); expect(text).toContain('- version : 3f2c1ab');
+  expect(text).toContain('503 service_unavailable'); expect(text).toContain('roll.result');
+  expect(text).toContain(`Journaux : ${window.location.origin}/admin/sante?request_id=${REQUEST}`);
+  expect(text).toContain('Capture : dans le hub (non jointe)');
+  expect(text).not.toContain('alice'); expect(text).not.toContain('data:'); expect(text).not.toContain('/capture');
+  expect(open).toHaveBeenCalledWith('https://paperclip.test/', '_blank', 'noopener');
+  expect(await screen.findByText('Texte du signalement n° 41 copié.')).toBeVisible();
+});
+it('asks for the Paperclip address once, refuses anything but http(s) and keeps the good one (SA-12b)', async () => {
+  const {write, open} = outside(); stub('admin');
+  history.replaceState(null, '', '/admin/sante');
+  render(<App/>);
+  fireEvent.click((await screen.findAllByRole('button', {name: 'Créer une tâche Paperclip'}))[1]);
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+  expect(write.mock.calls[0][0]).toContain('Phrase du joueur : Sans phrase');
+  expect(write.mock.calls[0][0]).not.toContain('Capture :');
+  expect(open).not.toHaveBeenCalled();
+  const input = await screen.findByLabelText('Adresse de Paperclip');
+  fireEvent.change(input, {target: {value: 'javascript:alert(1)'}});
+  fireEvent.click(screen.getByRole('button', {name: 'Enregistrer et ouvrir'}));
+  expect(await screen.findByText('Adresse refusée : http ou https seulement.')).toBeVisible();
+  expect(open).not.toHaveBeenCalled(); expect(localStorage.getItem('hub-paperclip-url')).toBeNull();
+  fireEvent.change(input, {target: {value: 'https://paperclip.test/YVE'}});
+  fireEvent.click(screen.getByRole('button', {name: 'Enregistrer et ouvrir'}));
+  expect(open).toHaveBeenCalledWith('https://paperclip.test/YVE', '_blank', 'noopener');
+  expect(localStorage.getItem('hub-paperclip-url')).toBe('https://paperclip.test/YVE');
+});
+it('applies the logs filters found in the page address (SA-12b)', async () => {
+  const calls = stub('admin');
+  history.replaceState(null, '', `/admin/sante?request_id=${REQUEST}&since=2026-12-06T09%3A58%3A40.000Z&autre=1`);
+  render(<App/>);
+  await waitFor(() => expect(calls.some(c => c.path.endsWith(`/admin/health/logs?request_id=${REQUEST}&since=2026-12-06T09%3A58%3A40.000Z`))).toBe(true));
+  expect(calls.some(c => c.path.includes('autre'))).toBe(false);
+  expect(await screen.findByRole('button', {name: 'Effacer les filtres'})).toBeVisible();
+});
+it('builds a task text that only holds the listed fields, even with a key or an account in the report (SA-12b)', () => {
+  const text = taskText({number: 7, text: 'clé [redacted]', screen: 'player', at: '2026-12-06T10:00:00.000Z', session_id: 'session/1', request_id: null, capture: true, state: null,
+    logs: {user: 'alice', session_id: 'session/1', since: '2026-12-06T09:58:00.000Z'}}, 'https://hub.test', 'écran du joueur');
+  expect(text).toContain('Journaux : https://hub.test/admin/sante?session_id=session%2F1&since=2026-12-06T09%3A58%3A00.000Z');
+  expect(text).not.toContain('alice'); expect(text).toContain('- non relevé');
+  expect(paperclipAddress('javascript:alert(1)')).toBeNull(); expect(paperclipAddress('ftp://x.test')).toBeNull(); expect(paperclipAddress('pas une adresse')).toBeNull();
+  expect(paperclipAddress(' http://paperclip.local:3100 ')).toBe('http://paperclip.local:3100/');
 });

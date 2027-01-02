@@ -5,6 +5,7 @@ import {ActionForm, Feedback, field} from '../components/Feedback';
 import {api} from '../utils/api';
 import type {LibraryReport} from '../types';
 import type {HealthStatus} from '../components/HealthLight';
+import {filtersFromSearch, paperclipAddress, taskText} from '../utils/healthTask';
 // Page santé, lot 2 (SA-4 à SA-12) : page réservée à l'admin, en français. Le hub ne fait que relayer le collecteur
 // rpg-sante, qui ne garde ni clé ni montant. Un compte non admin reçoit « Page introuvable » et l'API répond 403.
 type Measure = {ts: string; ok: boolean; latency_ms: number | null; version: string | null; started_at: string | null; dependencies: Record<string, {status: string; latency_ms: number | null}>; metrics: Metrics};
@@ -40,11 +41,28 @@ const SCREENS: Record<string, string> = {player: 'écran du joueur', host: "cons
 function Reports({follow}: {follow: (next: Filters) => void}) {
   const reports = useResource<{groups: ReportGroup[]}>('/admin/health/reports', 30000);
   const groups = reports.data?.groups ?? [];
+  // SA-12b : l'adresse de Paperclip reste dans le navigateur de l'admin ; rien n'est copié ni ouvert sans clic.
+  const [address, setAddress] = useState(() => paperclipAddress(localStorage.getItem('hub-paperclip-url') ?? ''));
+  const [asking, setAsking] = useState<Report | null>(null); const [message, setMessage] = useState(''); const [addressError, setAddressError] = useState('');
+  const openPaperclip = (url: string) => window.open(url, '_blank', 'noopener');
+  const prepare = (r: Report) => {
+    const done = navigator.clipboard.writeText(taskText(r, window.location.origin, SCREENS[r.screen] ?? r.screen));
+    if (address) openPaperclip(address); else setAsking(r);
+    done.then(() => setMessage(`Texte du signalement n° ${r.number} copié.${address ? '' : ' Indiquez l’adresse de Paperclip pour l’ouvrir.'}`), () => setMessage('Copie impossible : le navigateur refuse l’accès au presse-papiers.'));
+  };
+  const saveAddress = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); const url = paperclipAddress(field(new FormData(event.currentTarget), 'address'));
+    if (!url) return setAddressError('Adresse refusée : http ou https seulement.');
+    localStorage.setItem('hub-paperclip-url', url); setAddress(url); setAsking(null); setAddressError(''); openPaperclip(url);
+  };
   return <section className="panel" aria-labelledby="sante-signalements"><h2 id="sante-signalements">Signalements des joueurs</h2><Feedback error={reports.error}/>
+    {message && <p role="status">{message}</p>}
+    {asking && <form className="filters" onSubmit={saveAddress}><label>Adresse de Paperclip<input name="address" type="url" defaultValue={address ?? ''} placeholder="https://…" required/></label><button type="submit">Enregistrer et ouvrir</button><button type="button" className="secondary" onClick={() => {setAsking(null); setAddressError('');}}>Annuler</button>{addressError && <p className="notice error" role="alert">{addressError}</p>}</form>}
+    {address && !asking && <p><small>Paperclip : {address} · <button type="button" className="link" onClick={() => setAsking({} as Report)}>Changer l’adresse</button></small></p>}
     {reports.data && !groups.length && <p>Aucun signalement.</p>}
     {groups.map(g => <div className="report-group" key={(g.session_id ?? '')+g.minute}><h3>{g.session_id ? 'Partie '+g.session_id : 'Hors partie'} · {date(g.minute)} · {g.count} signalement{g.count > 1 ? 's' : ''}</h3>
       {g.items.map(r => <div className="member" key={r.id}><span>{r.text || <em>Sans phrase</em>}<small>{r.number ? `n° ${r.number} · ` : ''}{r.username} · {SCREENS[r.screen] ?? r.screen} · {date(r.at)}</small>{r.state && <TechDetails state={r.state}/>}</span>
-        <span>{r.capture && r.number && <a href={`/api/v1/admin/health/reports/${r.number}/capture`} target="_blank" rel="noreferrer" aria-label={`Capture du n° ${r.number}`}>Capture</a>} <button className="secondary" onClick={() => follow(r.logs)}>Journaux du moment</button></span></div>)}</div>)}</section>;
+        <span>{r.capture && r.number && <a href={`/api/v1/admin/health/reports/${r.number}/capture`} target="_blank" rel="noreferrer" aria-label={`Capture du n° ${r.number}`}>Capture</a>} <button className="secondary" onClick={() => follow(r.logs)}>Journaux du moment</button> <button className="secondary" onClick={() => prepare(r)}>Créer une tâche Paperclip</button></span></div>)}</div>)}</section>;
 }
 const REASON_TEXT: Record<string, string> = {rights: "droits d'auteur", content: 'contenu inapproprié', other: 'autre'};
 /** Modération de la bibliothèque publique (partage d'univers, PU-24) : les signalements ne se lisent qu'ici. */
@@ -74,7 +92,7 @@ export default function AdminHealth() {
 function AdminHealthPage() {
   const {mutate} = useAuth(); const overview = useResource<Overview>('/admin/health/overview', 30000);
   const [notice, setNotice] = useState<Overview['notice'] | undefined>(undefined);
-  const [filters, setFilters] = useState<Filters>({}); const [logs, setLogs] = useState<LogLine[] | null>(null); const [logError, setLogError] = useState('');
+  const [filters, setFilters] = useState<Filters>(() => filtersFromSearch(window.location.search)); const [logs, setLogs] = useState<LogLine[] | null>(null); const [logError, setLogError] = useState('');
   useEffect(() => {
     const controller = new AbortController(); const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v) as [string, string][]);
     setLogError('');
