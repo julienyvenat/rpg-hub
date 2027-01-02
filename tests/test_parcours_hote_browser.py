@@ -137,11 +137,10 @@ def test_new_host_goes_from_account_to_launch_with_four_players(hub):
             guest_page.get_by_label('Mot de passe', exact=True).fill(PASSWORD)
             guest_page.get_by_role('button', name='Se connecter', exact=True).click()
             guest_page.get_by_text('Rejoindre la partie').wait_for()
-            guest_page.get_by_text('Ta part').wait_for()
-            guest_page.get_by_text('3 joueurs sur 4 ont leur personnage').wait_for()
-            guest_page.get_by_text('Prêt-à-jouer : Elarion').click()
-            guest_page.get_by_role('button', name='Je suis prêt').click()
-            guest_page.get_by_text('Ton personnage est prêt').wait_for()
+            guest_page.get_by_text('MJ humain · rejoindre').wait_for()
+            assert guest_page.get_by_text('Ta part').count() == 0  # la progression reste sur le tableau de bord
+            guest_page.get_by_role('button', name='Jouer Elarion').click()
+            guest_page.get_by_text('Vous êtes prêt.').wait_for()
             # Tout est prêt : le bouton s'allume, l'hôte lance, et arrive sur le salon de la partie.
             page.get_by_text('4 joueurs sur 4 ont leur personnage').wait_for(timeout=15000)
             launch = page.get_by_role('button', name='Lancer la partie')

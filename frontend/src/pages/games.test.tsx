@@ -92,10 +92,15 @@ it('joins through the link then picks a pregen and private audio on one screen',
   await screen.findByText('Rejoindre la partie');
   expect(JSON.parse(String(calls.find(c => c.path.endsWith('/join'))?.options?.body))).toEqual({token: 'abcdefghijklmnopqrstuvwx'});
   expect(screen.getByRole('link', {name: /Créer un nouveau personnage/})).toHaveAttribute('href', 'https://characters.test/characters/new?campaign_ref=c&lang=fr');
-  expect(screen.getByRole('link', {name: /Décris ton personnage en une phrase/})).toHaveAttribute('href', 'https://characters.test/characters/describe?campaign_ref=c&lang=fr');
-  expect(screen.getByText(/Prêt-à-jouer : Brunhild, Guerrière naine/)).toBeVisible();
-  fireEvent.click(screen.getByLabelText(/Recevoir l'audio privé/));
-  fireEvent.click(screen.getByRole('button', {name: 'Je suis prêt'}));
+  const describe = screen.getByRole('link', {name: /Tu préfères inventer \? Décrire mon personnage en une phrase/});
+  expect(describe).toHaveAttribute('href', 'https://characters.test/characters/describe?campaign_ref=c&lang=fr');
+  expect(screen.getByText('Solide')).toBeVisible();
+  expect(screen.getByText(/MJ IA · rejoindre/)).toBeVisible();
+  expect(screen.queryByText('Ta part')).toBeNull(); expect(screen.queryByRole('button', {name: 'Je suis prêt'})).toBeNull();
+  // Les personnages prêts passent avant le lien « en une phrase », en bas de page.
+  expect(screen.getByRole('button', {name: 'Jouer Brunhild'}).compareDocumentPosition(describe) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(screen.getByLabelText(/J'ai une oreillette/));
+  fireEvent.click(screen.getByRole('button', {name: 'Jouer Brunhild'}));
   await waitFor(() => expect(calls.some(c => c.options?.method === 'PUT')).toBe(true));
   expect(JSON.parse(String(calls.find(c => c.options?.method === 'PUT')?.options?.body))).toEqual({character_ref: null, pregen: 'guerriere-naine', private_audio: true});
 });
@@ -151,10 +156,11 @@ it('preselects the character created in rpg-characters on return, and shows scen
     pregens: [{id: 'ysolde', name: 'Ysolde', label: null, summary: 'Garde du phare', class_ref: 'class/fighter', species_ref: 'species/dwarf', background_ref: 'background/soldier', has_portrait: true}], ...create, table_url: null};
   const calls = stub((path, options) => path.endsWith('/seat') ? JSON.stringify(options?.method === 'PUT' ? {...seat, character_ref: 'characters:character/new'} : seat) : undefined);
   render(<App/>);
-  expect(await screen.findByLabelText(/^Nouvelle/)).toBeChecked();
-  expect(screen.getByLabelText(/^Ancien/)).not.toBeChecked();
-  expect(screen.getByText(/Prêt-à-jouer : Ysolde, fighter · dwarf/)).toBeVisible(); expect(screen.getByText('Garde du phare')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', {name: 'Mettre à jour'}));
+  await screen.findByRole('button', {name: 'Jouer Nouvelle'});
+  expect(screen.getByText('Garde du phare')).toBeVisible(); expect(screen.getByRole('button', {name: 'Jouer Ysolde'})).toBeVisible();
+  expect(screen.getAllByText('déjà dans cette campagne')).toHaveLength(2);
+  expect(screen.getByRole('button', {name: 'Jouer Nouvelle'})).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: 'Jouer Nouvelle'}));
   await waitFor(() => expect(calls.some(c => c.options?.method === 'PUT')).toBe(true));
   expect(JSON.parse(String(calls.find(c => c.options?.method === 'PUT')?.options?.body))).toMatchObject({character_ref: 'characters:character/new', pregen: null});
   await waitFor(() => expect(location.search).toBe(''));
@@ -165,8 +171,8 @@ it('ignores a returned character that is not in the compatible list', async () =
     characters: [{ref: 'characters:character/old', name: 'Ancien', in_campaign: false, continuation: false}, {ref: 'characters:character/suite', name: 'Vétéran', in_campaign: false, continuation: true}], characters_unavailable: false, sheet_mode: 'text', pregens: [], ...create, table_url: null};
   stub(path => path.endsWith('/seat') ? JSON.stringify(seat) : undefined);
   render(<App/>);
-  expect(await screen.findByLabelText(/Ancien/)).toBeChecked();
-  expect(screen.getByText('continue dans cette campagne').closest('label')).toHaveTextContent(/^Vétéran/);
+  expect(await screen.findByRole('button', {name: 'Jouer Ancien'})).toBeVisible();
+  expect(screen.getByText('continue dans cette campagne').closest('li')).toHaveTextContent(/Vétéran/);
   expect(screen.getAllByText('continue dans cette campagne')).toHaveLength(1);
 });
 it('never links a TV address that is not http(s)', async () => {
@@ -225,10 +231,9 @@ it('offers the one-sentence creation and preselects the character created there 
   });
   render(<App/>);
   expect(await screen.findByText(/Alix est créé/)).toBeVisible();
-  expect(screen.queryByRole('link', {name: /Décris ton personnage en une phrase/})).toBeNull();
+  expect(screen.queryByRole('link', {name: /Décrire mon personnage en une phrase/})).toBeNull();
   expect(screen.getByRole('link', {name: /Créer un nouveau personnage/})).toHaveAttribute('href', seat.create_url+'&lang=fr');
-  expect(screen.getByRole('radio', {name: /Alix/})).toBeChecked();
-  fireEvent.click(screen.getByRole('button', {name: 'Je suis prêt'}));
+  fireEvent.click(screen.getByRole('button', {name: 'Jouer Alix'}));
   await waitFor(() => expect(calls.some(c => c.options?.method === 'PUT')).toBe(true));
   expect(JSON.parse(String(calls.find(c => c.options?.method === 'PUT')?.options?.body))).toEqual({character_ref: 'characters:character/n', pregen: null, private_audio: false});
   await waitFor(() => expect(location.search).toBe(''));
@@ -352,4 +357,17 @@ it('shows the table button at once on a running game, whatever the presence stat
   render(<App/>);
   expect(await screen.findByRole('link', {name: /Ouvrir la table de jeu/})).toHaveAttribute('href', table);
   expect(assign).not.toHaveBeenCalled();  // déjà démarrée à l'arrivée : un bouton, pas de départ imposé
+});
+
+it('offers the one-sentence description as the first choice when there is no ready-made nor existing character', async () => {
+  localStorage.setItem('hub-lang', 'fr');
+  history.replaceState(null, '', '/games/11111111-1111-1111-1111-111111111111/seat');
+  const seat = {session_id: 'session/11111111-1111-1111-1111-111111111111', name: 'La crypte', state: 'open', gm_type: 'human', universe_ref: 'codex:universe/demo', scenario: null, status: 'joining', character_ref: null, private_audio: false, characters: [], characters_unavailable: false, pregens: [], create_url: 'https://characters.test/new', describe_url: 'https://characters.test/describe', table_url: null};
+  stub(path => path.endsWith('/seat') ? JSON.stringify(seat) : undefined);
+  render(<App/>);
+  const describe = await screen.findByRole('link', {name: /Décrire mon personnage en une phrase/});
+  expect(describe).toHaveAttribute('href', 'https://characters.test/describe?lang=fr');
+  expect(describe.compareDocumentPosition(screen.getByRole('link', {name: /Créer un nouveau personnage/})) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByText(/MJ humain · rejoindre/)).toBeVisible();
+  expect(screen.queryByRole('button', {name: /^Jouer /})).toBeNull();
 });

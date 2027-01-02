@@ -98,3 +98,10 @@ button.link {background: none; border: 0; padding: 0; color: var(--da-gold); tex
 .health-sr {position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;}
 
 .observer-summary { white-space: pre-line; }
+/* YVE-556 : choix du personnage à « Rejoindre », grandes cartes avec un bouton « Jouer <nom> ». */
+.choices {list-style: none; padding: 0; display: grid; gap: .8rem;}
+.choice-card {display: grid; grid-template-columns: 3.5rem 1fr; gap: .4rem .9rem; align-items: center; border: 1px solid var(--da-line); border-radius: 1rem; padding: 1rem;}
+.choice-card.mine {border-color: var(--da-gold);}
+.choice-card .portrait {width: 3.5rem; height: 3.5rem; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--da-gold-soft); font-weight: 700; font-size: 1.4rem;}
+.choice-card .choice-text {display: flex; flex-direction: column; min-width: 0;}
+.choice-card button {grid-column: 1 / -1; width: 100%;}

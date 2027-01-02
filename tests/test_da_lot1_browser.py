@@ -151,7 +151,6 @@ def test_player_screens_at_390px_are_readable_with_44px_targets_and_4_5_contrast
         page.wait_for_load_state('networkidle')
         page.evaluate('document.fonts.ready')
         if shots:
-            page.screenshot(path=f'{shots}/hub-{name}.png', full_page=True)
         found = page.evaluate(AUDIT)
         if found:
             problems[name] = found
@@ -233,13 +232,12 @@ def test_player_screens_at_390px_are_readable_with_44px_targets_and_4_5_contrast
             player.get_by_label('Mot de passe', exact=True).fill(PASSWORD)
             player.get_by_role('button', name='Se connecter', exact=True).click()
             player.get_by_text('Rejoindre la partie').wait_for()
-            player.get_by_text('Prêt-à-jouer : Brunhild').wait_for()
+            player.get_by_role('button', name='Jouer Brunhild').wait_for()
             audit(player, 'rejoindre')
-            tall(player, 'Décris ton personnage en une phrase', 'rejoindre')
+            tall(player, 'Décrire mon personnage en une phrase', 'rejoindre')
             tall(player, 'Créer un nouveau personnage pas à pas →', 'rejoindre')
-            player.get_by_text('Prêt-à-jouer : Elarion').click()
-            player.get_by_role('button', name='Je suis prêt').click()
-            player.get_by_role('button', name='Mettre à jour').wait_for()
+            player.get_by_role('button', name='Jouer Elarion').click()
+            player.get_by_text('Vous êtes prêt.').wait_for()
             audit(player, 'rejoindre-choisi')
             player.goto('/dashboard')
             player.get_by_role('heading', name=f'Bonjour, {PLAYERS[0]}.').wait_for()
