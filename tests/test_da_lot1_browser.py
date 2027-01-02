@@ -151,6 +151,7 @@ def test_player_screens_at_390px_are_readable_with_44px_targets_and_4_5_contrast
         page.wait_for_load_state('networkidle')
         page.evaluate('document.fonts.ready')
         if shots:
+            page.screenshot(path=f'{shots}/hub-{name}.png', full_page=True)
         found = page.evaluate(AUDIT)
         if found:
             problems[name] = found
